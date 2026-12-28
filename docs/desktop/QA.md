@@ -134,3 +134,5 @@ MD-008b expanded process acceptance passed after waiting for active transfer wri
 Locked Linux no-default --features desktop-cli --lib suite with CI=true and pinned filter resources passed 1272/1272, zero ignored, 47.09s. Workflow actionlint and packaging shell syntax passed. New Windows and hosted Linux executable tests have not run. MD-018 concerns the pre-CLI engine.
 
 At 588585b4d the Linux package script passed with two jobs, release LTO disabled and 16 codegen units locally for memory. All compiled process scenarios passed again, including resume at offset 720896 and forced shutdown recovery. Binary and build.txt checksums passed. Five compiler warnings remain. Backup fixture recovered be4695077023505f90b9c0005ef92830b0c8c43c. No hosted CLI, live HTTPS, physical disk exhaustion or Windows hardware verification.
+
+checkpoint-c93cd83b9 on the external drive passed create and separate verify, including isolated bare restore, fsck, archive and checksum comparison. Recovered c93cd83b9a7d86a4d3a4a215788118af5a16d331. Source and history only. No approved distribution binary. Only the local handoff receipt follows.
