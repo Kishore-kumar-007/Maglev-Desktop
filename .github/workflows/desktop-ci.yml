@@ -70,6 +70,17 @@ jobs:
           else
             bash scripts/desktop/check.sh
           fi 2>&1 | tee desktop-test.log
+      - name: Build and exercise the release CLI against loopback HTTP
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: bash scripts/desktop/package-cli.sh
+      - name: Upload verified CLI and checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-cli-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: desktop-package/
+          retention-days: 7
+          if-no-files-found: error
       - name: Summarize native, HTTP and general results
         if: always() && hashFiles('desktop-report.txt') != ''
         run: |

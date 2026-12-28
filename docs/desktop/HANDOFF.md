@@ -12,3 +12,5 @@ MD-008a files desktop/engine/mod.rs, desktop/cli/main.rs, native/maglev-core man
 
 f65a1c221 compiled. scripts/desktop/test-cli.py passed on Linux, resumed at byte 720896. Next add CI binary checks and review state ownership. MD-008b active.
 CLI retry and abrupt termination tests passed. Next validate workflow packaging, finish Linux regression and checkpoint. Native executable CI requires separate push approval.
+
+Packaging step scripts/desktop/package-cli.sh builds the locked release binary and runs the same process suite. Output desktop-package is ignored. Verify SHA256SUMS before use. No CLI tag until both hosted jobs pass.

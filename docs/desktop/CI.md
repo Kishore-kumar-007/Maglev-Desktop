@@ -18,7 +18,7 @@ scripts/desktop/test-ci.py
 scripts/desktop/check.sh
 ```
 
-Watch polls every 15 seconds and exits nonzero on unsuccessful completion. Failed prints failed-step logs. Download writes current-attempt reports under a new temporary directory. Reports expire after seven days. Logs and reports may be public. Never put secrets in fixtures. For MD-008 add a successful-tests-only locked release build with a named --bin target. Stage that executable only (Windows .exe), upload as desktop-cli-HOST-SHA-ATTEMPT and use download with --kind cli. No binary is produced today.
+Watch polls every 15 seconds and exits nonzero on unsuccessful completion. Failed prints failed-step logs. Download writes current-attempt reports under a new temporary directory. Reports expire after seven days. Logs and reports may be public. Never put secrets in fixtures. After core success the workflow builds the locked release CLI and tests that executable in separate processes. Retrieve desktop-cli-HOST-SHA-ATTEMPT with download --kind cli. Check build.txt and run sha256sum -c SHA256SUMS before use. GitHub artifact downloads may require chmod +x maglev-linux-x86_64 on Linux.
 
 ## Inherited workflow audit
 

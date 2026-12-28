@@ -75,3 +75,6 @@ e2e-out/
 
 # Store screenshot renderer scratch (generated pages, bare site screens)
 store/render/out/
+
+# Staged native CLI binary and checksums
+/desktop-package/
