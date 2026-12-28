@@ -20,4 +20,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-014 | Pending | Design checksum and recovery contract |
 | MD-015 | Done | Locked npm install. Engine checks green except .so skip |
 | MD-016 | Pending | Regress, review and recover internal alpha |
-| MD-017 | Active | Reproduce startup hold setup in foreign-file fixture, retest in parallel |
+| MD-017 | Done | Reproduce startup hold setup in foreign-file fixture, retest in parallel |
