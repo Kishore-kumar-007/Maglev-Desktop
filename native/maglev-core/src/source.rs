@@ -80,7 +80,7 @@ pub fn parse_source(raw: &str) -> Result<Source, EngineError> {
             web_seeds: Vec::new(),
         }));
     }
-    if s.starts_with('/') {
+    if s.starts_with('/') || std::path::Path::new(s).is_absolute() {
         return Ok(Source::File(s.to_string()));
     }
     Err(invalid(
@@ -295,6 +295,14 @@ mod tests {
         assert!(!is_fetchable_https("https://nas/a"));
         assert!(!is_fetchable_https("https://router.local/a"));
         assert!(!is_fetchable_https("https://a@example.com/a"));
+    }
+
+    #[test]
+    fn native_absolute_torrent_path_is_a_file() {
+        let path = std::env::temp_dir().join("local.torrent");
+        let text = path.to_str().unwrap();
+        assert_eq!(parse_source(text).unwrap(), Source::File(text.to_owned()));
+        assert!(parse_source("C:relative.torrent").is_err());
     }
 
     #[test]
