@@ -47,15 +47,20 @@ impl Downloads {
                 let (start_paused, space_ok) = self
                     .update(&id, |r, _| (r.start_paused || held, fits(r.size, r.held, free_space(Path::new(&r.folder)))))
                     .unwrap_or((false, true));
-                // The slot is checked and taken under one lock, so two starts can't both pass the cap.
+                // The slot and connection budget are checked and taken under one lock, so two starts can't both pass the cap.
                 let (state, _) = {
-                    let slot_free = self.has_free_slot(&self.inner.lock());
+                    let budget = self.conn_budget();
+                    let allowed = self.budget_for_id(&self.inner.lock(), &id, budget);
+                    let slot_free = allowed.is_some();
                     let gov_allows = self.gov_allows_for(&id);
                     let ev = if start_paused {
                         // It writes nothing yet, so room is checked when it is resumed. A storage pause here would end by
                         // itself once there is room, and start a download the user asked to keep waiting.
                         Event::ProbeOk { slot_free: false, gov_allows: true, space_ok: true }
                     } else {
+                        if let Some(reserved) = allowed {
+                            self.update(&id, |_, live| live.reserved_conns = reserved);
+                        }
                         Event::ProbeOk { slot_free, gov_allows, space_ok }
                     };
                     self.dispatch(&id, ev)
@@ -760,7 +765,10 @@ impl Downloads {
                 let _ = sc.save(&side_path);
             });
         }
-        self.update(id, |r, _| r.held = held);
+        self.update(id, |r, live| {
+            r.held = held;
+            live.reserved_conns = 1;
+        });
         Ok((file, held))
     }
 

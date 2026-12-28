@@ -118,6 +118,7 @@ impl Downloads {
                 sort_folders,
                 video: opts.video.clone().filter(|v| !v.origin.is_empty()),
                 added_at: now_secs(),
+                priority: opts.priority.unwrap_or(0),
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
                 start_paused: opts.paused && block.is_none(),

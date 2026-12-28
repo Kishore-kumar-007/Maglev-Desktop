@@ -96,6 +96,7 @@ impl Downloads {
             clients: Mutex::new(HashMap::new()),
             counter: AtomicU64::new(1),
             max_active: AtomicU32::new(DEFAULT_MAX_ACTIVE_DOWNLOADS),
+            conn_budget: Mutex::new(None),
             start_lock: Mutex::new(()),
             metered: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
@@ -318,6 +319,82 @@ impl Downloads {
 
     pub(super) fn has_free_slot(&self, inner: &Inner) -> bool {
         slot_free(Self::active_count(inner), self.max_active.load(Ordering::Relaxed))
+    }
+
+    /// Optional global/per-host connection limits (desktop adapter only; `None` leaves Android unchanged).
+    #[cfg(feature = "desktop-cli")]
+    pub(super) fn set_conn_budget(self: &Arc<Self>, budget: Option<ConnBudget>) {
+        *self.conn_budget.lock() = budget;
+        self.pump();
+    }
+
+    pub(super) fn conn_budget(&self) -> Option<ConnBudget> {
+        *self.conn_budget.lock()
+    }
+
+    pub(super) fn conn_usage(inner: &Inner, exclude: &str, host: &str) -> (u32, u32) {
+        let mut global = 0u32;
+        let mut per_host = 0u32;
+        for r in inner.records.values().filter(|r| r.state == State::Downloading && r.id != exclude) {
+            let live = inner.live.get(&r.id);
+            let active = live.and_then(|l| l.parts.as_ref()).map(|p| p.active()).unwrap_or(1);
+            let reserved = live.map(|l| l.reserved_conns).unwrap_or(0);
+            let used = active.max(reserved).max(1);
+            global = global.saturating_add(used);
+            if !host.is_empty() && host_of(&r.url).eq_ignore_ascii_case(host) {
+                per_host = per_host.saturating_add(used);
+            }
+        }
+        (global, per_host)
+    }
+
+    /// Checks active-job limit and optional global/per-host connection budgets for `id`.
+    /// Call with `budget = self.conn_budget()` read before locking `inner`.
+    pub(super) fn budget_for_id(&self, inner: &Inner, id: &str, budget: Option<ConnBudget>) -> Option<u32> {
+        if !self.has_free_slot(inner) {
+            return None;
+        }
+        let rec = inner.records.get(id)?;
+        let requested = rec.segments.clamp(1, segments::MAX_PARTS);
+        let Some(budget) = budget else {
+            return Some(requested);
+        };
+        let host = host_of(&rec.url);
+        let (global_used, host_used) = Self::conn_usage(inner, id, &host);
+        let mut allowed = requested;
+        if budget.max_global > 0 {
+            let left = budget.max_global.saturating_sub(global_used);
+            if left == 0 {
+                return None;
+            }
+            allowed = allowed.min(left);
+        }
+        if budget.max_per_host > 0 {
+            let left = budget.max_per_host.saturating_sub(host_used);
+            if left == 0 {
+                return None;
+            }
+            allowed = allowed.min(left);
+        }
+        Some(allowed.max(1))
+    }
+
+    pub(super) fn effective_segments(&self, id: &str, requested: u32) -> u32 {
+        let budget = self.conn_budget();
+        let inner = self.inner.lock();
+        let Some(budget) = budget else {
+            return requested;
+        };
+        let host = inner.records.get(id).map(|r| host_of(&r.url)).unwrap_or_default();
+        let (global_used, host_used) = Self::conn_usage(&inner, id, &host);
+        let mut allowed = requested.clamp(1, segments::MAX_PARTS);
+        if budget.max_global > 0 {
+            allowed = allowed.min(budget.max_global.saturating_sub(global_used).max(1));
+        }
+        if budget.max_per_host > 0 {
+            allowed = allowed.min(budget.max_per_host.saturating_sub(host_used).max(1));
+        }
+        allowed.max(1)
     }
 
     pub fn set_proxy(&self, proxy: Option<String>) {

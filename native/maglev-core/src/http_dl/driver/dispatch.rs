@@ -123,7 +123,7 @@ impl Downloads {
                 queued.push(r);
             }
         }
-        queued.sort_by(|a, b| (a.added_at, &a.id).cmp(&(b.added_at, &b.id)));
+        queued.sort_by(|a, b| (std::cmp::Reverse(a.priority), a.added_at, &a.id).cmp(&(std::cmp::Reverse(b.priority), b.added_at, &b.id)));
         let max = self.max_active.load(Ordering::Relaxed);
         let free = if max == 0 { usize::MAX } else { (max as usize).saturating_sub(Self::active_count(&inner)) };
         rows.extend(queued.into_iter().take(free).map(need));
@@ -331,6 +331,7 @@ impl Downloads {
         if next != State::Downloading {
             live.bps = 0;
             live.stalled = false;
+            live.reserved_conns = 0;
         }
 
         for e in &effects {

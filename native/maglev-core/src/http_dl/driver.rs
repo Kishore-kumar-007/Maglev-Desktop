@@ -228,6 +228,8 @@ struct Live {
     stalled: bool,
     /// The positions of a download that runs over several connections right now.
     parts: Option<Arc<PartsShared>>,
+    /// Connections reserved by this download while active (used only when `Downloads::conn_budget` is set).
+    reserved_conns: u32,
     /// The last `held` the timing pass saw; bytes between two readings are what was downloaded.
     acct: Option<u64>,
     /// Bytes written that came over mobile data and are not yet counted by the timing pass (Boost).
@@ -837,22 +839,40 @@ fn persisted_page_url(url: &str) -> Option<String> {
     (!kept.trim().is_empty()).then_some(kept)
 }
 
+/// Optional global and per-host connection limits for multi-download desktop callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnBudget {
+    /// Maximum concurrent connections across all active downloads (`0` = unlimited).
+    pub max_global: u32,
+    /// Maximum concurrent connections per host across all active downloads (`0` = unlimited).
+    pub max_per_host: u32,
+}
+
 /// Writes the resume record of a download that stops now: one offset, or the offsets of every segment when it runs
 /// over several connections.
-fn write_record_sidecar(rec: &DlRecord, live: &Live) {
+fn write_record_sidecar(rec: &mut DlRecord, live: &Live) {
     if !(can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty()) {
         return;
     }
     let path = sidecar_path(Path::new(&rec.folder), &rec.name);
     let mut sc = Sidecar::new(&sidecar_url(rec), &rec.name, rec.size, rec.validator.clone()).with_origin(sidecar_origin(rec));
-    match &live.parts {
-        Some(p) => sc.segments = p.snapshot(),
+    let from_parts = match &live.parts {
+        Some(p) => {
+            sc.segments = p.snapshot();
+            true
+        }
         None => match single_pos_to_write(Sidecar::load(&path).as_ref(), rec.held) {
-            Some(pos) => sc.set_single_pos(pos),
+            Some(pos) => {
+                sc.set_single_pos(pos);
+                false
+            }
             None => return,
         },
+    };
+    if sc.save(&path).is_ok() && from_parts {
+        // Keep `rec.held` aligned with the authoritative segment snapshot just committed to disk.
+        rec.held = sc.held();
     }
-    let _ = sc.save(&path);
 }
 
 /// With no split run live, the single offset to record, or None to keep the sidecar on disk.
@@ -1673,6 +1693,8 @@ pub struct Downloads {
     counter: AtomicU64,
     /// `NativeConfig.max_active_downloads`; 0 = no limit.
     max_active: AtomicU32,
+    /// Optional global and per-host connection limits (set by the desktop adapter; `None` on Android).
+    conn_budget: Mutex<Option<ConnBudget>>,
     /// Held while a download takes a slot, so the cap can't be passed by two starts at once.
     start_lock: Mutex<()>,
     /// The active network is metered, as the engine last said. Splits bytes only.

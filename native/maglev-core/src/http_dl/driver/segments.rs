@@ -426,6 +426,7 @@ impl Downloads {
         }) else {
             return Parts::Single;
         };
+        let requested = self.effective_segments(id, requested);
         let want = split_count(&SplitFacts {
             requested,
             size: total,
@@ -540,9 +541,10 @@ impl Downloads {
         let mut segs = segs;
         let mut conns = segs.len().max(1);
         if !fresh {
-            let requested = self.update(id, |r, _| r.segments).unwrap_or(1) as usize;
-            conns = conns.min(requested.max(1));
+            let requested = self.effective_segments(id, self.update(id, |r, _| r.segments).unwrap_or(1));
+            conns = conns.min(requested.max(1) as usize);
         }
+        self.update(id, |_, live| live.reserved_conns = conns as u32);
         if boost_client.is_some() && fresh {
             let by_size = usize::try_from(total / MIN_PART_BYTES).unwrap_or(usize::MAX);
             let planned = (conns * 2).min(MAX_PARTS as usize).min(by_size).max(conns);

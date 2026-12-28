@@ -38,6 +38,7 @@ impl Downloads {
             tag: Option<String>,
             dead: bool,
             added_at: i64,
+            priority: i32,
             folder: String,
             size: Option<u64>,
             held: u64,
@@ -59,6 +60,7 @@ impl Downloads {
                             .map(|l| l.task.as_ref().map(|t| t.is_finished()).unwrap_or(true))
                             .unwrap_or(true),
                     added_at: r.added_at,
+                    priority: r.priority,
                     folder: r.folder.clone(),
                     size: r.size,
                     held: r.held,
@@ -125,7 +127,10 @@ impl Downloads {
             // running before the engine started, with no check, so each lift checked below must count them: let go
             // after a newer checked lift, one would start next to it with no room counted for it.
             let startup_last = |f: &Fact| f.tag.as_deref() != Some(crate::engine::STARTUP_HOLD);
-            lifted.sort_by(|a, b| (startup_last(a.0), a.0.added_at, &a.0.id).cmp(&(startup_last(b.0), b.0.added_at, &b.0.id)));
+            lifted.sort_by(|a, b| {
+                (startup_last(a.0), std::cmp::Reverse(a.0.priority), a.0.added_at, &a.0.id)
+                    .cmp(&(startup_last(b.0), std::cmp::Reverse(b.0.priority), b.0.added_at, &b.0.id))
+            });
             for (f, r) in lifted {
                 let folder = Path::new(&f.folder);
                 // Checked only when the lift lets it write: not the startup hold, and no other rule still holding it
@@ -174,23 +179,38 @@ impl Downloads {
             }
         }
 
-        // Queued downloads start in `added_at` order while slots are free and nothing blocks.
+        // Queued downloads start in priority (highest first) then FIFO `added_at` order while slots and budgets allow.
         {
-            let mut queued: Vec<(i64, String)> = facts
+            let mut queued: Vec<(std::cmp::Reverse<i32>, i64, String)> = facts
                 .iter()
                 .filter(|f| matches!(f.state, State::Queued) || self.state_of(&f.id) == Some(State::Queued))
                 .filter(|f| self.gov_allows_for(&f.id))
-                .map(|f| (f.added_at, f.id.clone()))
+                .map(|f| (std::cmp::Reverse(f.priority), f.added_at, f.id.clone()))
                 .collect();
             queued.sort();
             queued.dedup();
-            for (_, id) in queued {
-                // Check the slot and take it under one lock, so a probe finishing now can't pass the cap too.
+            for (_, _, id) in queued {
+                // Check the slot/budget and take it under one lock, so a probe finishing now can't pass the cap too.
                 let _start = self.start_lock.lock();
-                if !self.has_free_slot(&self.inner.lock()) {
+                let budget = self.conn_budget();
+                let (can_start, global_full, reserved) = {
+                    let inner = self.inner.lock();
+                    let active_full = !self.has_free_slot(&inner);
+                    let allowed = self.budget_for_id(&inner, &id, budget);
+                    let global_conn_full = allowed.is_none()
+                        && !active_full
+                        && budget.is_some_and(|b| b.max_global > 0 && Self::conn_usage(&inner, &id, "").0 >= b.max_global);
+                    (allowed.is_some(), active_full || global_conn_full, allowed.unwrap_or(0))
+                };
+                if global_full {
                     break;
                 }
+                if !can_start {
+                    // Per-host cap only blocked this host; let other queued hosts run.
+                    continue;
+                }
                 if self.state_of(&id) == Some(State::Queued) {
+                    self.update(&id, |_, live| live.reserved_conns = reserved);
                     self.dispatch(&id, Event::SlotFree { gov_allows: true });
                 }
             }

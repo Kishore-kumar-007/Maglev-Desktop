@@ -1395,11 +1395,11 @@ fn a_secret_link_never_reaches_the_sidecar_the_saved_list_or_the_snapshot() {
         r.debrid_job_id = Some("dj_1".into());
         r.file_key = Some("f.bin".into());
     });
-    let (rec, live) = {
+    let (mut rec, live) = {
         let inner = d.inner.lock();
         (inner.records["dl_s"].clone(), Live::default())
     };
-    write_record_sidecar(&rec, &live);
+    write_record_sidecar(&mut rec, &live);
     let side = std::fs::read_to_string(sidecar_path(&d.default_dir, "f.bin")).unwrap();
     d.save();
     let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap();

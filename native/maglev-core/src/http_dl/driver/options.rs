@@ -57,6 +57,7 @@ pub struct DownloadOptions {
     pub folder: Option<String>,
     pub paused: bool,
     pub segments: Option<u32>,
+    pub priority: Option<i32>,
     pub headers: Option<HeaderOptions>,
     pub expected_hash: Option<ExpectedHash>,
     pub down_limit_bps: Option<u64>,
