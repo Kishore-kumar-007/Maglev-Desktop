@@ -249,7 +249,8 @@ impl Downloads {
         // Never reopen the published file or follow a substituted staging link for writing.
         if let Some((part, target)) = self.update(&id, |r, _| {
             let dir = Path::new(&r.folder);
-            r.checksum_required.then(|| (part_path(dir, &r.name), final_path(dir, &r.name)))
+            (r.checksum_required || cfg!(feature = "desktop-cli") && self.session.is_none())
+                .then(|| (part_path(dir, &r.name), final_path(dir, &r.name)))
         }).flatten() {
             if !checksum::writable_part(&part, &target) {
                 self.dispatch(&id, Event::Eacces);

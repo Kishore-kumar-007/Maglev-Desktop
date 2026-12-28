@@ -142,7 +142,7 @@ async fn run(cmd: Command) -> Result<u8, String> {
         if tty {
             eprint!("\r\x1b[2K{msg}");
             let _ = io::stderr().flush();
-        } else if msg != last {
+        } else if msg != last && state != "finished" {
             eprintln!("{msg}");
             last.clone_from(&msg);
         }
@@ -150,7 +150,7 @@ async fn run(cmd: Command) -> Result<u8, String> {
             if tty {
                 eprintln!()
             }
-            db.stop(&id)?;
+            db.stop(&id).await?;
             if state == "finished" {
                 println!("{msg}");
                 return Ok(0);
@@ -166,12 +166,12 @@ async fn run(cmd: Command) -> Result<u8, String> {
         tokio::select! {
             input=&mut pause, if listening=>{
                 if input.is_err(){listening=false;continue}
-                db.stop(&id)?;
+                db.stop(&id).await?;
                 eprintln!("Saved {}",line(&db.info(&id)?));
                 return Ok(130)
             }
             signal=&mut interrupt=>{
-                db.stop(&id)?;
+                db.stop(&id).await?;
                 signal.map_err(|e|e.to_string())?;
                 eprintln!("\nSaved {}",line(&db.info(&id)?));
                 return Ok(130)

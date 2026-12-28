@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise real processes and a disposable range server. No public downloads."""
+import json
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -17,6 +18,7 @@ data = bytes(range(256)) * 40960
 digest = hashlib.sha256(data).hexdigest()
 requests = []
 partial = threading.Event()
+retry_ready = threading.Event()
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -24,6 +26,9 @@ class Fixture(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path.startswith("/retry") and not retry_ready.is_set():
+            self.send_error(404)
+            return
         request = self.headers.get("Range")
         ranged = request and not self.path.startswith(("/ignore", "/unknown"))
         a, b = 0, len(data)-1
@@ -43,7 +48,7 @@ class Fixture(BaseHTTPRequestHandler):
         try:
             for pos in range(a, b+1, 65536):
                 self.wfile.write(data[pos:min(b+1, pos+65536)])
-                if self.path.startswith("/pause"):
+                if self.path.startswith(("/pause", "/crash")):
                     if pos >= 1048576:
                         partial.set()
                     time.sleep(.025)
@@ -121,4 +126,36 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     exact(out/"pause.bin")
     assert "SHA-256 verified" in command("info", job)
     print("lock, pause, history, restart and verified reuse passed", saved)
+    failure = command("download", base+"retry.bin", "--output", out, code=1)
+    retry_id = re.search(r"dl_[a-f0-9]+", failure)[0]
+    retry_ready.set()
+    command("retry", retry_id)
+    exact(out/"retry.bin")
+    print("retry after failed probe passed", flush=True)
+
+    # Hard termination can only promise reuse through the last committed sidecar.
+    partial.clear()
+    proc = sp.Popen([binary, "download", base+"crash.bin", "--output", out,
+                     "--connections", "1", "--sha256", digest],
+                    stdin=sp.DEVNULL, stderr=sp.PIPE)
+    try:
+        assert partial.wait(15)
+        side = out/"crash.bin.maglev-dl.json"
+        deadline = time.monotonic()+12
+        while time.monotonic() < deadline:
+            if side.exists() and json.loads(side.read_bytes())["segments"][0]["pos"] > 0:
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError("missing persisted progress")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+    row = next(line for line in command("list").splitlines() if "crash.bin" in line)
+    requests.clear()
+    command("resume", row.split()[0])
+    assert any(a > 0 for _, a, b in requests), requests
+    exact(out/"crash.bin")
+    print("abrupt exit and sidecar recovery passed")
     server.shutdown()

@@ -29,5 +29,5 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-023 | Done | Linux and fixture checks passed, HDD checkpoint-db0e8f511 recovered. Local push review only |
 | MD-024 | Done | Sanitized publication, hosted checks and checkpoint-49ffb3d79 verified |
 | MD-025 | Pending | D-004 investigated. Model crash-safe no-replace publication and test exFAT and FAT32 before implementation |
-| MD-008a | Active | HTTP adapter and foreground CLI. Build and exercise locked state |
+| MD-008a | Done | HTTP adapter and foreground CLI. Build and exercise locked state |
 | MD-008b | Active | Separate process HTTP acceptance and native CI packages |

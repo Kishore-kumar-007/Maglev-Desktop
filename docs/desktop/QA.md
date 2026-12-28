@@ -128,3 +128,5 @@ Disposable recovery fixture passed at 2612ef7586bb0cb4121c5fd87f5b1db2ee0be901. 
 MD-024 receipt. External checkpoint-49ffb3d79 create and independent verify exited 0. Both restored 49ffb3d79a463adaac3094f1d46e5878c9c19251. Bundle, isolated fsck, checksums, archive and QA/changelog comparison passed. No approved binaries. Only this receipt and handoff follow the checkpoint.
 
 MD-008a Linux debug executable f65a1c221 passed compiled process acceptance including Ctrl+C, owner exclusion, 720896 previously saved bytes reused, SHA-256, segmented transfers, dropped connection, unknown size, ignored ranges, duplicate filename and wrong digest. Windows executable pending.
+
+MD-008b expanded process acceptance passed after waiting for active transfer writes before unlocking. Retry after HTTP 404 and restart from a committed sidecar after forced process termination both passed. Original cases still passed, including resume at 720896.

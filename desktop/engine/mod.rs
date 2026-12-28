@@ -97,7 +97,7 @@ impl Desktop {
             if v["id"] != id
                 && matches!(
                     v["state"].as_str(),
-                    Some("queued" | "verifying" | "downloading" | "resolving")
+                    Some("queued" | "verifying" | "downloading" | "resolving" | "paused")
                 )
             {
                 self.jobs
@@ -171,9 +171,16 @@ impl Desktop {
         }
         Ok(v)
     }
-    pub fn stop(&self, id: &str) -> Result<()> {
+    pub async fn stop(&self, id: &str) -> Result<()> {
+        let turn = self
+            .jobs
+            .update(id, |_, live| live.turn.clone())
+            .ok_or("Unknown download ID")?;
         self.jobs.pause(id).map_err(failure)?;
         self.jobs.shutdown();
+        // Aborting a Tokio task cannot interrupt an in-flight blocking write.
+        // Keep the process lock until that job has left its transfer section.
+        let _idle = turn.lock().await;
         if !self.jobs.save() {
             return Err("Could not save download state".into());
         }

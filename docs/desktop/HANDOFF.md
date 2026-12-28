@@ -11,3 +11,4 @@ Codex MD-008 active on desktop-dev from e8b118949. Build foreground Rust CLI via
 MD-008a files desktop/engine/mod.rs, desktop/cli/main.rs, native/maglev-core manifest and HTTP driver. Build with cargo build --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-default-features --features desktop-cli --bin maglev. First build E0382 in rendering corrected. MD-008b next implement and run python3 scripts/desktop/test-cli.py native/maglev-core/target/debug/maglev against loopback.
 
 f65a1c221 compiled. scripts/desktop/test-cli.py passed on Linux, resumed at byte 720896. Next add CI binary checks and review state ownership. MD-008b active.
+CLI retry and abrupt termination tests passed. Next validate workflow packaging, finish Linux regression and checkpoint. Native executable CI requires separate push approval.
