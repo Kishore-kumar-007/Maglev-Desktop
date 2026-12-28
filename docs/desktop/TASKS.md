@@ -23,4 +23,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-017 | Done | Reproduce startup hold setup in foreign-file fixture, retest in parallel |
 | MD-018 | Blocked | Native Windows 10 verification. Follow QA.md on Windows, record compiler and runtime separately |
 | MD-019 | Pending | Model and implement the MD-014 integrity contract before verified CLI completion |
-| MD-020 | Pending | Independent Antigravity review of the alpha restore and tag SHA |
+| MD-020 | Done | Antigravity independently verified external HDD desktop-v0.0.2-alpha (`backup.py verify` exit 0, fsck 52502 objects); restored SHA matches tag and expected 1eec6abfb59ca3034606239b0e35f5e7af8bf2ad; shared HEAD unchanged at 40d5f81dd, see QA.md |
