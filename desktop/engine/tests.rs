@@ -826,3 +826,142 @@ async fn aggregate_speed_and_graceful_shutdown_preserves_queue_and_retry() {
     db2.shutdown().await.unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn slow_consumer_receives_terminal_events_and_never_blocks_shutdown() {
+    let data = fixture_bytes(128 * 1024, 101);
+    let srv = start_server(data.clone(), 64 * 1024, Duration::ZERO, false).await;
+    let (root, state, out) = temp_pair("slowsub");
+    let mut c = cfg(&state, ConcurrencyLimits::default());
+    c.event_buffer = 16;
+    let db = Desktop::open_with_config(Handle::current(), c).unwrap();
+    let mut sub = db.subscribe();
+
+    // Flood progress events without reading from `sub.events`.
+    for i in 0..30u64 {
+        let mut stats = db.snapshot().stats;
+        stats.total_downloaded = i;
+        db.hub.send_event(EventKind::Progress, None, None, stats);
+    }
+    // Add and finish a job, then shut down without draining `sub.events` first.
+    let id = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/term.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: None,
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(15), || {
+        let _ = db.tick();
+        db.info(&id).is_ok_and(|j| j.state == "finished")
+    })
+    .await;
+    let t_sd = Instant::now();
+    db.shutdown().await.unwrap();
+    assert!(
+        t_sd.elapsed() < Duration::from_secs(5),
+        "slow consumer must not block shutdown"
+    );
+
+    let mut events = Vec::new();
+    while let Ok(evt) = sub.events.try_recv() {
+        events.push(evt);
+    }
+    assert!(
+        events.iter().any(|e| e.missed > 0),
+        "expected dropped Progress events to report missed count: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.kind == EventKind::Completed && e.job_id.as_deref() == Some(id.as_str())),
+        "Completed event must survive Progress backpressure: {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| e.kind == EventKind::Shutdown),
+        "Shutdown event must survive Progress backpressure: {events:?}"
+    );
+    let snap = sub.snapshot.borrow().clone();
+    assert!(snap.stats.shutting_down);
+    assert_eq!(snap.stats.finished_jobs, 1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_cancel_preserves_siblings_and_global_budget_holds() {
+    let data = fixture_bytes(512 * 1024, 137);
+    let digest = hex_sha256(&data);
+    let srv = start_server(data.clone(), 16 * 1024, Duration::from_millis(30), false).await;
+    let (root, state, out) = temp_pair("cancel_global");
+    let unrelated = out.join("keep_me.txt");
+    fs::write(&unrelated, b"do not touch").unwrap();
+
+    // Global cap of 2 connections must hold even when max_active=3 and connections=4.
+    let limits = ConcurrencyLimits {
+        max_active: 3,
+        default_connections: 4,
+        max_global_connections: 2,
+        max_per_host_connections: 4,
+    };
+    let db = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+    let victim = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/victim.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(4),
+            sha256: Some(digest.clone()),
+            priority: 1,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    let sibling = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/sibling.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(4),
+            sha256: Some(digest.clone()),
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(10), || {
+        let _ = db.tick();
+        db.info(&victim)
+            .is_ok_and(|j| j.state == "downloading" && j.downloaded > 0)
+    })
+    .await;
+    db.cancel(&victim, true).await.unwrap();
+    wait_until(Duration::from_secs(20), || {
+        let snap = db.tick().unwrap();
+        assert!(
+            snap.stats.active_connections <= 2,
+            "global connection budget exceeded: {:?}",
+            snap.stats
+        );
+        db.info(&sibling).is_ok_and(|j| j.state == "finished")
+    })
+    .await;
+    assert!(
+        srv.max_overlap.load(Ordering::Relaxed) <= 2,
+        "server observed {} > 2 concurrent body connections",
+        srv.max_overlap.load(Ordering::Relaxed)
+    );
+    assert_eq!(fs::read(&unrelated).unwrap(), b"do not touch");
+    assert_eq!(
+        hex_sha256(&fs::read(out.join("sibling.bin")).unwrap()),
+        digest
+    );
+    assert!(!out.join("victim.bin").exists());
+    assert!(!out.join("victim.bin.part").exists());
+    // Refusing cancel on finished sibling must leave sibling.bin intact.
+    assert!(db.cancel(&sibling, true).await.is_err());
+    assert!(out.join("sibling.bin").exists());
+    db.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(&root);
+}

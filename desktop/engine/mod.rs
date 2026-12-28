@@ -94,8 +94,20 @@ impl EventHub {
         stats: AggregateStats,
     ) {
         let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        // Reserve tail capacity so slow consumers drop throttled Progress events before
+        // losing terminal/state transitions, while never blocking the engine or shutdown.
+        let reserve = if self.buffer > 1 {
+            (self.buffer / 4).clamp(1, 8)
+        } else {
+            0
+        };
+        let is_progress = kind == EventKind::Progress;
         let mut subs = self.subscribers.lock();
         subs.retain_mut(|sub| {
+            if is_progress && reserve > 0 && sub.tx.capacity() <= reserve {
+                sub.missed = sub.missed.saturating_add(1);
+                return !sub.tx.is_closed();
+            }
             let evt = EngineEvent {
                 seq,
                 missed: sub.missed,
