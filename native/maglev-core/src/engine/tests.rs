@@ -156,7 +156,6 @@ fn rules_apply_promptly_to_other_torrents_while_a_move_runs() {
 
     let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
     let engine = MaglevEngine::new(cfg, sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
-    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
 
     // Single-file local torrents with no trackers, so no network traffic runs.
     let add = |file: &str, bencoded: &[u8], queued: bool| -> String {
@@ -193,6 +192,9 @@ fn rules_apply_promptly_to_other_torrents_while_a_move_runs() {
         b"d4:infod6:lengthi16384e4:name5:b.bin12:piece lengthi16384e6:pieces20:abcdefghijabcdefghijee",
         false,
     );
+    // Release the startup hold only after both fixtures finish `add_resolved`, preventing a
+    // governance tick from starting a handle mid-add ("torrent is already live").
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
     assert_ne!(tid, mid);
     assert_eq!(engine.meta.lock().get(&tid).and_then(|m| m.paused_by.as_deref()), None);
 
