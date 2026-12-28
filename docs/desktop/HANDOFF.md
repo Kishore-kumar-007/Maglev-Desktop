@@ -1,5 +1,5 @@
 # Current handoff
 
-Codex writing on feature/desktop-foundation from 7148be44b. MD-003 active. See TASKS and QA for checkpoints.
+Codex writing on feature/desktop-foundation from 7148be44b. MD-005 active. See TASKS and QA for checkpoints.
 
-MD-002 audit recorded in UPSTREAM and ARCHITECTURE. Add scripts/desktop/check.sh then run locked check and test sequentially with two jobs, capture exits and failures. Backup pending.
+MD-003 host retry ongoing. MD-004 Windows runner blocked, scripts/desktop/check.ps1 guard verified. Implement Linux backup CLI and run disposable corruption, mount, collision and isolated recovery checks before a real checkpoint.
