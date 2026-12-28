@@ -1,0 +1,22 @@
+# Verification record
+
+Run from the repository root. Inspect manifests first. If no appropriate lockfile exists, document the issue before changing dependency resolution.
+
+```sh
+rustc -Vv
+cargo -V
+cargo check --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-default-features
+cargo test --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-default-features
+```
+
+| Check | Result | Evidence required |
+|---|---|---|
+| Linux core | Unrun | Commit, toolchain, exit status and test counts |
+| Native Windows core | Unrun | Windows version, target, build and test results |
+| Backup recovery | Unrun | Restored commit, integrity checks and destination type |
+| AG takeover | Unrun | Independent command, result and updated handoff |
+
+Cross-compilation alone cannot verify Windows runtime behavior. Record fixture results separately from real external-drive results.
+
+For Phase 1 use a deterministic local HTTP fixture with known bytes. Test range support, ignored Range, changed ETag, disconnect, restart, duplicate names and insufficient space. Assert exact size and SHA-256. Verify partial bytes were actually reused for a valid resume and never appended to a full response.
+Confirmed main = origin/main at 7148be44ba77cec3b0fb4d9a60d6e3652b7a110d, 53 GiB free. Only prepared AGENTS.md and ignored desktop docs in scope.
