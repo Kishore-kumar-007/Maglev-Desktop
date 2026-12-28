@@ -6,8 +6,8 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 |---|---|---|
 | MD-001 | Done | Confirm checkout, base commit, branch and scoped docs commit |
 | MD-002 | Done | Record toolchain, remotes, CI triggers and dependency audit |
-| MD-003 | Active | Reproducible Linux check and test results with real core |
-| MD-004 | Done | Windows check script and native Windows result or documented blocker |
+| MD-003 | Done | Baseline measured. Check and serial tests pass. Parallel failure D-001 remains open |
+| MD-004 | Done | Script guarded on Linux. Native Windows blocked pending Windows session |
 | MD-005 | Done | Fixture and HDD checkpoint-f393b70d6 verified, see QA.md |
 | MD-006 | Done | Four shared skills and standalone commands validated |
 | MD-007 | Pending | AG resumes without chat history and independently verifies one checkpoint |
