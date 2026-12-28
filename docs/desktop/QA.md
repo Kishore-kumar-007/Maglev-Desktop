@@ -20,3 +20,4 @@ Cross-compilation alone cannot verify Windows runtime behavior. Record fixture r
 
 For Phase 1 use a deterministic local HTTP fixture with known bytes. Test range support, ignored Range, changed ETag, disconnect, restart, duplicate names and insufficient space. Assert exact size and SHA-256. Verify partial bytes were actually reused for a valid resume and never appended to a full response.
 Confirmed main = origin/main at 7148be44ba77cec3b0fb4d9a60d6e3652b7a110d, 53 GiB free. Only prepared AGENTS.md and ignored desktop docs in scope.
+MD-002 passed remote identity and source inspection. See UPSTREAM and ARCHITECTURE. Windows unavailable.
