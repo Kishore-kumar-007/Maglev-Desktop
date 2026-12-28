@@ -652,11 +652,12 @@ mod tests {
 
     #[test]
     fn export_path_must_be_an_absolute_torrent_file() {
-        assert!(check_export_path("/sdcard/Download/Maglev/a.torrent").is_ok());
-        assert!(check_export_path("/sdcard/Download/Maglev/a.TORRENT").is_ok());
+        let root = std::env::temp_dir();
+        assert!(check_export_path(root.join("Download/Maglev/a.torrent").to_str().unwrap()).is_ok());
+        assert!(check_export_path(root.join("Download/Maglev/a.TORRENT").to_str().unwrap()).is_ok());
         assert!(check_export_path("a.torrent").is_err());
-        assert!(check_export_path("/sdcard/a.txt").is_err());
-        assert!(check_export_path("/sdcard/Download/").is_err());
+        assert!(check_export_path(root.join("a.txt").to_str().unwrap()).is_err());
+        assert!(check_export_path(root.join("Download/").to_str().unwrap()).is_err());
         assert!(check_export_path("").is_err());
     }
 }

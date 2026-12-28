@@ -366,26 +366,27 @@ mod tests {
 
     #[test]
     fn destination_checks() {
-        let old = Path::new("/a/Show");
+        let root = std::env::temp_dir();
+        let old = &root.join("a/Show");
         // same folder
         assert_eq!(
-            check_destination(Path::new("/a"), old, Path::new("/a/Show"), true)
+            check_destination(&root.join("a"), old, &root.join("a/Show"), true)
                 .unwrap_err()
                 .code,
             ErrorCode::Unsupported
         );
         // into itself (multi-file only)
         assert_eq!(
-            check_destination(Path::new("/a/Show/inner"), old, Path::new("/a/Show/inner/Show"), true)
+            check_destination(&root.join("a/Show/inner"), old, &root.join("a/Show/inner/Show"), true)
                 .unwrap_err()
                 .code,
             ErrorCode::Unsupported
         );
         // a single file may move into a sub folder of its current folder
         assert!(check_destination(
-            Path::new("/a/Show/inner"),
-            Path::new("/a/Show"),
-            Path::new("/a/Show/inner"),
+            &root.join("a/Show/inner"),
+            &root.join("a/Show"),
+            &root.join("a/Show/inner"),
             false
         )
         .is_ok());
@@ -397,7 +398,7 @@ mod tests {
             ErrorCode::InvalidSource
         );
         // a normal move, trailing slash on the old folder does not matter
-        assert!(check_destination(Path::new("/b"), Path::new("/a/Show/"), Path::new("/b/Show"), true).is_ok());
+        assert!(check_destination(&root.join("b"), &root.join("a/Show/"), &root.join("b/Show"), true).is_ok());
     }
 
     #[test]

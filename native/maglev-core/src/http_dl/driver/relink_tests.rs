@@ -844,7 +844,7 @@ async fn a_finished_file_that_matches_the_link_waits_for_keep_or_download_again(
     let (dir, port) = (tmp("fin-same"), serve().await);
     std::fs::write(dir.join("same.bin"), vec![7u8; LEN]).unwrap();
     let d = build(&dir, &[]);
-    d.add(&format!("http://127.0.0.1:{port}/same.bin"), &format!(r#"{{"folder":"{}"}}"#, dir.display())).unwrap();
+    d.add(&format!("http://127.0.0.1:{port}/same.bin"), &json!({"folder": dir}).to_string()).unwrap();
     let r = wait_until(&d, |r| r.existing.is_some()).await;
     let e = r.existing.clone().unwrap();
     assert_eq!((r.name.as_str(), e.own, e.checked, e.size), ("same.bin", true, true, Some(LEN as u64)));
@@ -871,7 +871,7 @@ async fn download_again_saves_under_a_new_name_and_leaves_the_old_file() {
     let (dir, port) = (tmp("fin-again"), serve().await);
     std::fs::write(dir.join("same.bin"), vec![7u8; LEN]).unwrap();
     let d = build(&dir, &[]);
-    d.add(&format!("http://127.0.0.1:{port}/same.bin"), &format!(r#"{{"folder":"{}"}}"#, dir.display())).unwrap();
+    d.add(&format!("http://127.0.0.1:{port}/same.bin"), &json!({"folder": dir}).to_string()).unwrap();
     let r = wait_until(&d, |r| r.existing.is_some()).await;
     wait_for_paused(&d).await;
     d.resolve_existing(&r.id, "again").unwrap();
@@ -886,7 +886,7 @@ async fn a_file_of_the_same_name_and_size_with_other_bytes_is_never_taken_for_th
     let (dir, port) = (tmp("fin-diff"), serve().await);
     std::fs::write(dir.join("same.bin"), vec![9u8; LEN]).unwrap();
     let d = build(&dir, &[]);
-    d.add(&format!("http://127.0.0.1:{port}/same.bin"), &format!(r#"{{"folder":"{}"}}"#, dir.display())).unwrap();
+    d.add(&format!("http://127.0.0.1:{port}/same.bin"), &json!({"folder": dir}).to_string()).unwrap();
     let done = wait_until(&d, |r| r.state == State::Finished).await;
     assert_eq!(done.name, "same (1).bin");
     assert_eq!(std::fs::read(dir.join("same.bin")).unwrap(), vec![9u8; LEN]);
@@ -902,7 +902,7 @@ async fn maglevs_own_part_of_the_same_link_is_continued_under_its_name() {
     sc.set_single_pos(1000);
     sc.save(&sidecar_path(&dir, "same.bin")).unwrap();
     let d = build(&dir, &[]);
-    d.add(&url, &format!(r#"{{"folder":"{}"}}"#, dir.display())).unwrap();
+    d.add(&url, &json!({"folder": dir}).to_string()).unwrap();
     let done = wait_until(&d, |r| r.state == State::Finished).await;
     assert_eq!(done.name, "same.bin");
     assert!(done.existing.is_none());
@@ -918,7 +918,8 @@ async fn a_playlist_add_skips_a_finished_video_file_without_asking() {
     let (dir, port) = (tmp("skip"), serve().await);
     std::fs::write(dir.join("clip.mp4"), vec![1u8; 10]).unwrap();
     let d = build(&dir, &[]);
-    let opts = format!(r#"{{"folder":"{}","sort":false,"name":"clip.mp4","video":{{"origin":"youtube:a","key":"1080","skip_existing":true}}}}"#, dir.display());
+    let opts = json!({"folder": dir, "sort": false, "name": "clip.mp4",
+        "video": {"origin": "youtube:a", "key": "1080", "skip_existing": true}}).to_string();
     let e = d.add(&format!("http://127.0.0.1:{port}/same.bin"), &opts).unwrap_err();
     assert_eq!(e.code, ErrorCode::Duplicate);
     assert!(d.inner.lock().records.is_empty());

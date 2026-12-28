@@ -1566,7 +1566,7 @@ mod tests {
         let old = r#"{"version":1,"downloads":[{"id":"dl_o","url":"https://x.test/index.m3u8","name":"Clip 720p.ts",
             "folder":"FOLDER_HERE","state":"Verifying","mux_needed":false,
             "stream":{"kind":"hls","variant_id":"v1","audio_id":null,"segments_done":3,"segments_total":3}}]}"#;
-        let file: StoreFile = serde_json::from_str(&old.replace("FOLDER_HERE", &d.to_string_lossy())).unwrap();
+        let file: StoreFile = serde_json::from_str(&old.replace(r#""FOLDER_HERE""#, &serde_json::to_string(&d).unwrap())).unwrap();
         assert!(!file.downloads[0].remux_to_mp4);
         assert!(!file.downloads[0].mux_needed);
         // Its finish is the plain rename: the name keeps `.ts`.
