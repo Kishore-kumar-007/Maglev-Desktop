@@ -25,6 +25,10 @@ partial = threading.Event()
 retry_ready = threading.Event()
 
 
+class FixtureServer(ThreadingHTTPServer):
+    request_queue_size = 64
+
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -147,9 +151,10 @@ def check_tty_single_completion(url, out_dir):
     assert stdout_text.count(" finished ") == 1, stdout_text
     assert " finished " not in stderr_text.split("\x1b[2K")[-1], stderr_text
     assert stdout_text.count("SHA-256 verified") == 1, stdout_text
+    exact(out_dir / "tty.bin")
 
 
-with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+with tempfile.TemporaryDirectory() as tmp, FixtureServer(("127.0.0.1", 0), Fixture) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     os.environ["MAGLEV_STATE_DIR"] = str(Path(tmp) / "state")
     out = Path(tmp) / "out with spaces"
@@ -174,7 +179,6 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     exact(out / "scheme.bin")
     assert out_s.count(" finished ") == 1 and "MB" in out_s and " finished " not in err_s, (out_s, err_s)
     check_tty_single_completion(base + "tty.bin", out)
-    exact(out / "tty.bin")
     print("syntax, URL validation, duplicate flags, uppercase scheme and single completion passed", flush=True)
 
     # Unsupported media/webpage links and empty reason elimination
@@ -237,7 +241,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
                     segs = json.loads(pause_side.read_bytes())["segments"]
                     if sum(max(0, s["pos"] - s["start"]) for s in segs) >= 524288:
                         break
-                except (ValueError, KeyError):
+                except (ValueError, KeyError, OSError):
                     pass
             time.sleep(0.03)
         else:
@@ -297,8 +301,12 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         side = out / "crash.bin.maglev-dl.json"
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline:
-            if side.exists() and json.loads(side.read_bytes())["segments"][0]["pos"] > 0:
-                break
+            if side.exists():
+                try:
+                    if json.loads(side.read_bytes())["segments"][0]["pos"] > 0:
+                        break
+                except (ValueError, KeyError, IndexError, OSError):
+                    pass
             time.sleep(0.05)
         else:
             raise AssertionError("missing persisted progress")
@@ -367,7 +375,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
                     p2 = json.loads(s2.read_bytes())["segments"][0]["pos"]
                     if p1 > 0 and p2 > 0:
                         break
-                except (ValueError, KeyError, IndexError):
+                except (ValueError, KeyError, IndexError, OSError):
                     pass
             time.sleep(0.05)
         else:
