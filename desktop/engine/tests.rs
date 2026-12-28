@@ -1,0 +1,828 @@
+use super::*;
+use sha2::{Digest, Sha256};
+use std::sync::atomic::AtomicUsize;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+fn hex_sha256(data: &[u8]) -> String {
+    let digest = Sha256::digest(data);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+fn fixture_bytes(len: usize, seed: u8) -> Vec<u8> {
+    (0..len)
+        .map(|i| ((i.wrapping_mul(31) + seed as usize) & 0xff) as u8)
+        .collect()
+}
+
+struct TestServer {
+    port: u16,
+    max_overlap: Arc<AtomicUsize>,
+    fail_404: Arc<AtomicBool>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn start_server(
+    data: Vec<u8>,
+    chunk_size: usize,
+    chunk_delay: Duration,
+    same_disposition: bool,
+) -> TestServer {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let data = Arc::new(data);
+    let max_overlap = Arc::new(AtomicUsize::new(0));
+    let current_overlap = Arc::new(AtomicUsize::new(0));
+    let fail_404 = Arc::new(AtomicBool::new(false));
+    let max_c = Arc::clone(&max_overlap);
+    let cur_c = Arc::clone(&current_overlap);
+    let f404 = Arc::clone(&fail_404);
+
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let data = Arc::clone(&data);
+            let max_c = Arc::clone(&max_c);
+            let cur_c = Arc::clone(&cur_c);
+            let f404 = Arc::clone(&f404);
+            tokio::spawn(async move {
+                let mut req_buf = vec![0u8; 4096];
+                let n = match sock.read(&mut req_buf).await {
+                    Ok(n) if n > 0 => n,
+                    _ => return,
+                };
+                let req = String::from_utf8_lossy(&req_buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                if path.starts_with("/fail") && f404.load(Ordering::Relaxed) {
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await;
+                    return;
+                }
+                if path.starts_with("/html") {
+                    let body = b"<html><body>Watch video</body></html>";
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = sock.write_all(hdr.as_bytes()).await;
+                    let _ = sock.write_all(body).await;
+                    return;
+                }
+                let mut start = 0usize;
+                let mut end = data.len().saturating_sub(1);
+                let mut ranged = false;
+                for line in req.lines() {
+                    if let Some(val) = line
+                        .strip_prefix("Range: bytes=")
+                        .or_else(|| line.strip_prefix("range: bytes="))
+                    {
+                        ranged = true;
+                        if let Some((a, b)) = val.trim().split_once('-') {
+                            start = a.parse().unwrap_or(0);
+                            end = b.parse().unwrap_or(end).min(end);
+                        }
+                    }
+                }
+                let body_len = if data.is_empty() {
+                    0
+                } else {
+                    end.saturating_sub(start) + 1
+                };
+                let disp = if same_disposition {
+                    "Content-Disposition: attachment; filename=\"same.bin\"\r\n"
+                } else {
+                    ""
+                };
+                let hdr = if ranged {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {body_len}\r\n{disp}Connection: close\r\n\r\n",
+                        data.len()
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nContent-Length: {}\r\n{disp}Connection: close\r\n\r\n",
+                        data.len()
+                    )
+                };
+                if sock.write_all(hdr.as_bytes()).await.is_err() {
+                    return;
+                }
+                // Count real overlapping body transfers (exclude 1-byte range probes).
+                let count_overlap = body_len > 1;
+                struct DropDec(Arc<AtomicUsize>, bool);
+                impl Drop for DropDec {
+                    fn drop(&mut self) {
+                        if self.1 {
+                            self.0.fetch_sub(1, Ordering::Relaxed);
+                        }
+                    }
+                }
+                if count_overlap {
+                    let cur = cur_c.fetch_add(1, Ordering::Relaxed) + 1;
+                    max_c.fetch_max(cur, Ordering::Relaxed);
+                }
+                let _guard = DropDec(Arc::clone(&cur_c), count_overlap);
+
+                let mut pos = start;
+                while pos <= end && !data.is_empty() {
+                    let hi = (pos + chunk_size).min(end + 1);
+                    if sock.write_all(&data[pos..hi]).await.is_err() {
+                        break;
+                    }
+                    pos = hi;
+                    if pos <= end && !chunk_delay.is_zero() {
+                        tokio::time::sleep(chunk_delay).await;
+                    }
+                }
+            });
+        }
+    });
+
+    TestServer {
+        port,
+        max_overlap,
+        fail_404,
+        task,
+    }
+}
+
+fn temp_pair(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!(
+        "maglev-desktop-test-{tag}-{}-{}",
+        std::process::id(),
+        now_secs()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let state = root.join("state");
+    let out = root.join("out");
+    fs::create_dir_all(&out).unwrap();
+    (root, state, out)
+}
+
+fn cfg(state: &Path, limits: ConcurrencyLimits) -> DesktopConfig {
+    DesktopConfig {
+        state_dir: Some(state.to_path_buf()),
+        limits,
+        event_buffer: 16,
+        event_interval: Duration::from_millis(50),
+    }
+}
+
+async fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if pred() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    panic!("condition not reached within {timeout:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_queue_advancement_collisions_and_events() {
+    let data = fixture_bytes(512 * 1024, 7);
+    let digest = hex_sha256(&data);
+    let srv = start_server(data.clone(), 32 * 1024, Duration::from_millis(15), false).await;
+    let (root, state, out) = temp_pair("queue");
+    let db =
+        Desktop::open_with_config(Handle::current(), cfg(&state, ConcurrencyLimits::default()))
+            .unwrap();
+    let mut sub = db.subscribe();
+
+    let mut ids = Vec::new();
+    for i in 1..=4 {
+        let id = db
+            .add_request(AddRequest {
+                url: format!("http://127.0.0.1:{}/f{i}.bin", srv.port),
+                folder: out.clone(),
+                connections: Some(1),
+                sha256: Some(digest.clone()),
+                priority: 0,
+                start_paused: false,
+            })
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+
+    let mut saw_queued = false;
+    let mut saw_completed = 0usize;
+    let mut saw_progress = false;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        let snap = db.tick().unwrap();
+        if snap.stats.queued_jobs >= 1 {
+            saw_queued = true;
+            assert!(snap.jobs.iter().any(|j| j.queue_position == Some(1)));
+        }
+        while let Ok(evt) = sub.events.try_recv() {
+            if evt.kind == EventKind::Progress {
+                saw_progress = true;
+            }
+            if evt.kind == EventKind::Completed {
+                saw_completed += 1;
+            }
+        }
+        if snap.stats.finished_jobs == 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    while let Ok(evt) = sub.events.try_recv() {
+        if evt.kind == EventKind::Completed {
+            saw_completed += 1;
+        }
+    }
+    assert!(saw_queued, "fourth job should have queued behind 3 active");
+    assert!(saw_progress, "expected throttled progress event");
+    assert_eq!(saw_completed, 4);
+    assert!(
+        srv.max_overlap.load(Ordering::Relaxed) >= 3,
+        "expected 3 real overlapping transfers"
+    );
+    for i in 1..=4 {
+        let p = out.join(format!("f{i}.bin"));
+        assert_eq!(hex_sha256(&fs::read(&p).unwrap()), digest);
+    }
+    let snap = db.snapshot();
+    assert_eq!(snap.stats.active_jobs, 0);
+    assert_eq!(snap.stats.queued_jobs, 0);
+    assert_eq!(snap.stats.finished_jobs, 4);
+    assert_eq!(snap.stats.total_known_bytes, Some((data.len() * 4) as u64));
+
+    // Remove history only; files on disk must stay untouched.
+    db.remove_completed(&ids[0]).unwrap();
+    assert!(out.join("f1.bin").exists());
+    assert!(db.cancel(&ids[1], true).await.is_err());
+    assert!(out.join("f2.bin").exists());
+
+    // Simultaneous writer lock rejected.
+    assert!(Desktop::open_with_config(
+        Handle::current(),
+        cfg(&state, ConcurrencyLimits::default())
+    )
+    .is_err());
+    db.shutdown().await.unwrap();
+    assert!(db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/after.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: None,
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .is_err());
+    // Idempotent second shutdown and clean reopen after lock release.
+    db.shutdown().await.unwrap();
+    drop(db);
+    let reopened =
+        Desktop::open_with_config(Handle::current(), cfg(&state, ConcurrencyLimits::default()))
+            .unwrap();
+    assert_eq!(reopened.snapshot().stats.finished_jobs, 3);
+    reopened.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pause_one_keeps_others_running_and_preserves_manual_pause_across_restart() {
+    let data = fixture_bytes(512 * 1024, 19);
+    let digest = hex_sha256(&data);
+    let srv = start_server(data.clone(), 16 * 1024, Duration::from_millis(25), false).await;
+    let (root, state, out) = temp_pair("pauseone");
+    let limits = ConcurrencyLimits {
+        max_active: 2,
+        default_connections: 1,
+        max_global_connections: 4,
+        max_per_host_connections: 4,
+    };
+    let db = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+    let id1 = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/p1.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(digest.clone()),
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    let id2 = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/p2.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(digest.clone()),
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+
+    wait_until(Duration::from_secs(10), || {
+        let _ = db.tick();
+        db.info(&id1)
+            .is_ok_and(|j| j.state == "downloading" && j.downloaded > 0)
+            && db.info(&id2).is_ok_and(|j| j.state == "downloading")
+    })
+    .await;
+
+    // Add id3 once id1 and id2 occupy both slots so id3 deterministically queues.
+    let id3 = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/p3.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(digest.clone()),
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+
+    let paused = db.pause(&id1).await.unwrap();
+    assert_eq!(paused.state, "paused");
+    assert_eq!(paused.paused_by.as_deref(), Some("user"));
+    let saved_bytes = paused.downloaded;
+    assert!(saved_bytes > 0);
+
+    // Wait for id2 and queued id3 to finish while id1 stays manually paused.
+    wait_until(Duration::from_secs(20), || {
+        let _ = db.tick();
+        db.info(&id2).is_ok_and(|j| j.state == "finished")
+            && db.info(&id3).is_ok_and(|j| j.state == "finished")
+    })
+    .await;
+    assert_eq!(db.info(&id1).unwrap().state, "paused");
+    db.shutdown().await.unwrap();
+    drop(db);
+
+    // Reopen: manual pause and exact committed byte count must persist.
+    let db2 = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+    let j1 = db2.info(&id1).unwrap();
+    assert_eq!(j1.state, "paused");
+    assert_eq!(j1.downloaded, saved_bytes);
+    db2.tick().unwrap();
+    assert_eq!(
+        db2.info(&id1).unwrap().state,
+        "paused",
+        "scheduler must not resume manually paused job"
+    );
+    db2.resume(&id1).unwrap();
+    wait_until(Duration::from_secs(20), || {
+        let _ = db2.tick();
+        db2.info(&id1).is_ok_and(|j| j.state == "finished")
+    })
+    .await;
+    assert_eq!(hex_sha256(&fs::read(out.join("p1.bin")).unwrap()), digest);
+    db2.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pause_all_resume_all_priority_collisions_and_failure_recovery() {
+    let data = fixture_bytes(256 * 1024, 31);
+    let digest = hex_sha256(&data);
+    let srv = start_server(data.clone(), 32 * 1024, Duration::from_millis(5), true).await;
+    srv.fail_404.store(true, Ordering::Relaxed);
+    let (root, state, out) = temp_pair("prio");
+    let limits = ConcurrencyLimits {
+        max_active: 1,
+        default_connections: 1,
+        max_global_connections: 2,
+        max_per_host_connections: 2,
+    };
+    let db = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+
+    // Queue three paused jobs with distinct priorities + one failing job.
+    let low = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/a.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(digest.clone()),
+            priority: 0,
+            start_paused: true,
+        })
+        .await
+        .unwrap();
+    let high = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/b.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(digest.clone()),
+            priority: 10,
+            start_paused: true,
+        })
+        .await
+        .unwrap();
+    let fail = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/fail.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: None,
+            priority: 5,
+            start_paused: true,
+        })
+        .await
+        .unwrap();
+
+    let resumed = db.resume_all().unwrap();
+    assert_eq!(resumed, vec![high.clone(), fail.clone(), low.clone()]);
+    wait_until(Duration::from_secs(20), || {
+        let _ = db.tick();
+        db.info(&high).is_ok_and(|j| j.state == "finished")
+            && db.info(&low).is_ok_and(|j| j.state == "finished")
+            && db.info(&fail).is_ok_and(|j| j.state == "error")
+    })
+    .await;
+    // Concurrent same-name disposition files must never overwrite each other.
+    assert!(out.join("same.bin").exists());
+    let dest_h = PathBuf::from(db.info(&high).unwrap().destination_path.unwrap());
+    let dest_l = PathBuf::from(db.info(&low).unwrap().destination_path.unwrap());
+    assert_ne!(dest_h, dest_l);
+    assert_eq!(hex_sha256(&fs::read(&dest_h).unwrap()), digest);
+    assert_eq!(hex_sha256(&fs::read(&dest_l).unwrap()), digest);
+
+    // Retry the failed job after the server recovers.
+    srv.fail_404.store(false, Ordering::Relaxed);
+    db.retry(&fail).unwrap();
+    wait_until(Duration::from_secs(20), || {
+        let _ = db.tick();
+        db.info(&fail).is_ok_and(|j| j.state == "finished")
+    })
+    .await;
+
+    // Pause all with nothing active is safe; cancel without delete keeps .part.
+    let _ = db.pause_all().await.unwrap();
+    let bad = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/bad.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some("0".repeat(64)),
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(20), || {
+        let _ = db.tick();
+        db.info(&bad)
+            .is_ok_and(|j| j.state == "error" && j.verification_state == "mismatch")
+    })
+    .await;
+    let bad_part = out.join("same (3).bin.part");
+    assert!(out.read_dir().unwrap().any(|e| e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .ends_with(".part")));
+    db.cancel(&bad, false).await.unwrap();
+    assert!(out.read_dir().unwrap().any(|e| e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .ends_with(".part")));
+    let _ = bad_part;
+    db.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v010_record_compatibility_and_bounded_event_lag() {
+    let data = fixture_bytes(128 * 1024, 53);
+    let digest = hex_sha256(&data);
+    let srv = start_server(data.clone(), 64 * 1024, Duration::ZERO, false).await;
+    let (root, state, out) = temp_pair("compat");
+    fs::create_dir_all(&state).unwrap();
+
+    // Write a v0.1.0-alpha style record without `priority`, plus a matching partial file & sidecar.
+    let part = out.join("legacy.bin.part");
+    fs::write(&part, &data[..32 * 1024]).unwrap();
+    let sc = Sidecar::new(
+        &format!("http://127.0.0.1:{}/legacy.bin", srv.port),
+        "legacy.bin",
+        Some(data.len() as u64),
+        Some("\"v1\"".into()),
+    );
+    let mut sc = sc;
+    sc.set_single_pos(32 * 1024);
+    sc.save(&sidecar_path(&out, "legacy.bin")).unwrap();
+    let legacy_store = json!({
+        "version": 1,
+        "downloads": [{
+            "id": "dl_0000000000aa",
+            "url": format!("http://127.0.0.1:{}/legacy.bin", srv.port),
+            "final_url": format!("http://127.0.0.1:{}/legacy.bin", srv.port),
+            "name": "legacy.bin",
+            "folder": out.to_string_lossy(),
+            "state": { "Paused": "User" },
+            "paused_tag": "user",
+            "size": data.len(),
+            "held": 32768,
+            "validator": "\"v1\"",
+            "resumable": true,
+            "added_at": 1700000000,
+            "down_limit_bps": 0,
+            "segments": 1,
+            "parts_ok": true,
+            "checksum_required": true,
+            "expected_sha256": Sha256::digest(&data).to_vec(),
+            "verify_pending": false,
+            "timing": { "active_ms": 0, "finished_at": 0, "session_bytes": 0, "bytes_wifi": 0, "bytes_mobile": 0, "boost_mobile_bytes": 0 }
+        }]
+    });
+    fs::write(
+        state.join("maglev-downloads.json"),
+        serde_json::to_vec(&legacy_store).unwrap(),
+    )
+    .unwrap();
+
+    let mut config = cfg(&state, ConcurrencyLimits::default());
+    config.event_buffer = 1;
+    let db = Desktop::open_with_config(Handle::current(), config).unwrap();
+    let sub = db.subscribe();
+    let j = db.info("dl_0000000000aa").unwrap();
+    assert_eq!(j.state, "paused");
+    assert_eq!(j.priority, 0);
+    assert_eq!(j.downloaded, 32 * 1024);
+    assert!(j.checked);
+    db.resume("dl_0000000000aa").unwrap();
+    wait_until(Duration::from_secs(20), || {
+        let _ = db.tick();
+        db.info("dl_0000000000aa")
+            .is_ok_and(|j| j.state == "finished")
+    })
+    .await;
+    assert_eq!(
+        hex_sha256(&fs::read(out.join("legacy.bin")).unwrap()),
+        digest
+    );
+    assert!(db.info("dl_0000000000aa").unwrap().verified);
+    let _ = sub.snapshot.borrow().clone();
+    db.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn per_host_budget_and_repeated_start_shutdown_cycles() {
+    let data = fixture_bytes(256 * 1024, 91);
+    let srv_cycles = start_server(data.clone(), 16 * 1024, Duration::from_millis(20), false).await;
+    let (root, state, out) = temp_pair("budget");
+    let limits = ConcurrencyLimits {
+        max_active: 3,
+        default_connections: 1,
+        max_global_connections: 6,
+        max_per_host_connections: 1,
+    };
+
+    // Repeated open -> start_pump -> add -> shutdown cycles must not leak locks or panic.
+    for cycle in 0..3 {
+        let db =
+            Arc::new(Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap());
+        db.start_pump().unwrap();
+        let _id = db
+            .add_request(AddRequest {
+                url: format!("http://127.0.0.1:{}/cycle{cycle}.bin", srv_cycles.port),
+                folder: out.clone(),
+                connections: Some(1),
+                sha256: None,
+                priority: 0,
+                start_paused: false,
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        db.shutdown().await.unwrap();
+        drop(db);
+    }
+    drop(srv_cycles);
+
+    // Fresh state + fresh server: with max_per_host_connections = 1, only one download to
+    // 127.0.0.1 may transfer at once even though max_active = 3.
+    let (root2, state2, out2) = temp_pair("perhost");
+    let srv = start_server(data.clone(), 16 * 1024, Duration::from_millis(60), false).await;
+    let db = Desktop::open_with_config(Handle::current(), cfg(&state2, limits)).unwrap();
+    let _ = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/host_a.bin", srv.port),
+            folder: out2.clone(),
+            connections: Some(1),
+            sha256: None,
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    let _ = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/host_b.bin", srv.port),
+            folder: out2.clone(),
+            connections: Some(1),
+            sha256: None,
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(20), || {
+        let snap = db.tick().unwrap();
+        assert!(
+            snap.stats.active_jobs <= 1,
+            "per-host cap violated: {:?}",
+            snap.stats
+        );
+        snap.stats.finished_jobs == 2
+    })
+    .await;
+    assert_eq!(srv.max_overlap.load(Ordering::Relaxed), 1);
+    db.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&root2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bounded_event_subscriber_reports_missed_count_and_recovers_via_snapshot() {
+    let data = fixture_bytes(128 * 1024, 17);
+    let srv = start_server(data.clone(), 64 * 1024, Duration::ZERO, false).await;
+    let (root, state, out) = temp_pair("lag");
+    let mut c = cfg(&state, ConcurrencyLimits::default());
+    c.event_buffer = 1;
+    let db = Desktop::open_with_config(Handle::current(), c).unwrap();
+    let mut sub = db.subscribe();
+    for i in 0..4 {
+        db.add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/lag{i}.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: None,
+            priority: 0,
+            start_paused: true,
+        })
+        .await
+        .unwrap();
+    }
+    // Drain the single buffered event, then trigger one more so `missed > 0` is observable.
+    assert!(sub.events.try_recv().is_ok());
+    db.add_request(AddRequest {
+        url: format!("http://127.0.0.1:{}/lag_final.bin", srv.port),
+        folder: out.clone(),
+        connections: Some(1),
+        sha256: None,
+        priority: 0,
+        start_paused: true,
+    })
+    .await
+    .unwrap();
+    let mut saw_missed = false;
+    while let Ok(evt) = sub.events.try_recv() {
+        if evt.missed > 0 {
+            saw_missed = true;
+        }
+    }
+    let latest = sub.snapshot.borrow().clone();
+    assert_eq!(latest.stats.total_jobs, 5);
+    assert!(saw_missed, "expected buffer=1 to report missed events");
+    db.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aggregate_speed_and_graceful_shutdown_preserves_queue_and_retry() {
+    let data = fixture_bytes(512 * 1024, 73);
+    let digest = hex_sha256(&data);
+    let srv = start_server(data.clone(), 16 * 1024, Duration::from_millis(60), false).await;
+    srv.fail_404.store(true, Ordering::Relaxed);
+    let (root, state, out) = temp_pair("shutdownq");
+    let limits = ConcurrencyLimits {
+        max_active: 2,
+        default_connections: 1,
+        max_global_connections: 4,
+        max_per_host_connections: 4,
+    };
+    let db = Arc::new(Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap());
+    db.start_pump().unwrap();
+
+    let id1 = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/s1.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(digest.clone()),
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    let id2 = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/s2.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(digest.clone()),
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    // Wait until both active slots are genuinely downloading before queueing id3 and fail.
+    let mut saw_positive_speed = false;
+    wait_until(Duration::from_secs(10), || {
+        let snap = db.snapshot();
+        if snap.stats.total_down_bps > 0 && snap.stats.active_jobs >= 2 {
+            saw_positive_speed = true;
+        }
+        snap.stats.active_jobs >= 2 && snap.jobs.iter().filter(|j| j.downloaded > 0).count() >= 2
+    })
+    .await;
+    let id3 = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/s3.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(digest.clone()),
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    let fail_id = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/fail_s.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: None,
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+
+    // Wait until s3 resolves into the queue and fail_s hits 404 while s1/s2 remain active.
+    wait_until(Duration::from_secs(10), || {
+        let snap = db.tick().unwrap();
+        if snap.stats.total_down_bps > 0 && snap.stats.active_jobs >= 2 {
+            saw_positive_speed = true;
+        }
+        snap.stats.active_jobs >= 2 && snap.stats.queued_jobs >= 1 && snap.stats.failed_jobs >= 1
+    })
+    .await;
+    assert!(
+        saw_positive_speed,
+        "expected non-zero aggregate speed during active transfers: {:?}",
+        db.snapshot().stats
+    );
+
+    // Graceful shutdown while active transfers and queued entries are in flight.
+    db.shutdown().await.unwrap();
+    drop(db);
+
+    // Reopen: all four records must still exist and finish cleanly after server recovers.
+    srv.fail_404.store(false, Ordering::Relaxed);
+    let db2 = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+    assert_eq!(db2.snapshot().stats.total_jobs, 4);
+    for id in [&id1, &id2, &id3, &fail_id] {
+        let j = db2.info(id).unwrap();
+        if j.state == "error" {
+            db2.retry(id).unwrap();
+        } else if j.state == "paused" {
+            db2.resume(id).unwrap();
+        }
+    }
+    wait_until(Duration::from_secs(20), || {
+        let snap = db2.tick().unwrap();
+        snap.stats.finished_jobs == 4
+    })
+    .await;
+    for name in ["s1.bin", "s2.bin", "s3.bin", "fail_s.bin"] {
+        assert!(out.join(name).exists(), "missing {name}");
+    }
+    for name in ["s1.bin", "s2.bin", "s3.bin"] {
+        assert_eq!(hex_sha256(&fs::read(out.join(name)).unwrap()), digest);
+    }
+    db2.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
