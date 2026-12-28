@@ -2125,9 +2125,11 @@ mod tests {
         let d = manager(&dir);
         let t0 = Instant::now();
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
-        // The engine's own count of running parts, once the server has refused all four.
+        // The fourth refusal is counted before its reply reaches the client.
+        // Sample from the first retry request, before taking the engine snapshot.
         let mut most_after = 0u64;
         loop {
+            let retrying = closed_ranges(&stats).len() > 4;
             let snap = d.snapshots();
             let cur = snap.first().cloned().unwrap_or(Value::Null);
             if cur["state"] == "finished" {
@@ -2135,7 +2137,7 @@ mod tests {
             }
             assert!(cur["state"] != "error", "download failed: {cur}");
             assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
-            if stats.refused.load(Ordering::SeqCst) >= 4 {
+            if retrying {
                 most_after = most_after.max(cur["segments_active"].as_u64().unwrap_or(0));
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
