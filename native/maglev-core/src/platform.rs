@@ -151,6 +151,34 @@ mod tests {
         drop(f);
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn recovery_distinguishes_changed_timestamps_and_preserves_collisions() {
+        use crate::takeover::{rename_no_replace, Stamp};
+        use std::fs::{self, File};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let dir = std::env::temp_dir().join(format!("maglev-stamp-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let part = dir.join("resume.part");
+        let output = dir.join("resume");
+        let file = File::create_new(&part).unwrap();
+        file.write_all_at(b"retry", 0).unwrap();
+        let at = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        file.set_modified(at).unwrap();
+        let before = Stamp::of(&file).unwrap();
+        assert_eq!(before.mtime_s, 1_700_000_000);
+        file.set_modified(at + Duration::from_secs(4)).unwrap();
+        drop(file);
+        let after = Stamp::of(&File::open(&part).unwrap()).unwrap();
+        assert_eq!(before.size, after.size);
+        assert_ne!(before, after);
+        fs::write(&output, b"original").unwrap();
+        assert!(rename_no_replace(&part, &output).is_err());
+        assert_eq!(fs::read(&part).unwrap(), b"retry");
+        assert_eq!(fs::read(&output).unwrap(), b"original");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     fn locked_partial_is_retained_for_retry() {

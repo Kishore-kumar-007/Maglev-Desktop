@@ -66,11 +66,9 @@ MD-017 focused cargo test --lib -- a_foreign_file_holds_the_torrent a_mobile_pee
 
 MD-011 Arch host lacks rustup, MinGW GCC and Windows rust-std. After fetching target crates, `cargo check --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-default-features --target x86_64-pc-windows-gnu --tests` exited 101 (windows-link E0463 missing core). No Windows source compilation reached. Linux targeted storage run passed 26/26, including new positional and copy collision regressions. Unix mode-bit and symlink fixtures are Unix-only.
 
-### Windows 10 dual boot
+### Windows verification
 
-1. Stop Linux writers and use the same checkout if it is accessible from Windows. Otherwise transfer only a reviewed git archive of the tested tag to a temporary native NTFS build directory, compare SHA256 with the source archive and discard build output after capturing results. Keep the Linux checkout authoritative. Never mount a live Linux filesystem unsafely.
-2. Use an x64 Developer PowerShell with Visual Studio C++ tools, Windows SDK, CMake and stable x86_64-pc-windows-msvc Rust (record rustc -Vv). From the root run `powershell -NoProfile -File scripts/desktop/check.ps1`. Capture OS, SHA, both exits, test counts and first failure. Run `cargo test --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-default-features --lib platform::` for the lock, Unicode and volume fixtures.
-3. In disposable directories verify same and different drive identities, locked .part retry, no-clobber collisions, read-only and out-of-space errors, interrupted sidecar replacement and cross-volume rollback. Record unexercised cases separately. Linux cross-checks need matching Windows rust-std plus MinGW C tools and do not cover MSVC or runtime behavior.
+Superseded by [hosted CI](CI.md). MD-018 requires review of actual native MSVC results. No separate Windows development tree. Windows 10 hardware and multiple physical disks remain separate manual coverage.
 
 ### Dependency checks
 
@@ -95,3 +93,7 @@ MD-016 receipt. HDD desktop-v0.0.2-alpha independently recovered 1eec6abfb59ca30
 ### MD-020 · Independent Antigravity verification of desktop-v0.0.2-alpha
 
 Resumed on feature/desktop-engine-stabilization at 40d5f81ddac49c2777fd3885a145c71d5a07939d (clean working tree, no staged or unstaged diffs). On Linux with the configured external HDD mounted (`maglev.backupDir`), ran `git rev-parse 'desktop-v0.0.2-alpha^{commit}'` (exit 0, `1eec6abfb59ca3034606239b0e35f5e7af8bf2ad`) and `scripts/desktop/backup.py verify "$(git config --local --get maglev.backupDir)/desktop-v0.0.2-alpha"` (exit 0; checksums, manifest inventory, `history.bundle is okay`, `git fsck --full` over 52502 objects, `source.tar` digest, and `QA.md`/`CHANGELOG.md` comparison all passed; printed `Verified desktop-v0.0.2-alpha 1eec6abfb59ca3034606239b0e35f5e7af8bf2ad`). Restored SHA matched both the annotated tag commit and expected SHA `1eec6abfb59ca3034606239b0e35f5e7af8bf2ad` (distinct from post-backup receipt `HEAD` `40d5f81ddac49c2777fd3885a145c71d5a07939d`, which remained unchanged). All existing backups and source files preserved; no MD-008, Rust edits, pushes, or releases.
+
+## MD-021 and MD-022
+
+Workflow passed actionlint 1.7.12. Linux storage, name, four-part HTTP and recovery subset passed 6/6. New timestamp and collision fixture included. Hosted Linux and Windows unrun. Authenticated gh 2.108.0 returned no desktop-dev runs. Two local mock tests passed including wrong SHA, workflow, failed logs and artifact selection. Live logs, watch and downloads await first run. maglev-ci passed quick_validate.py.

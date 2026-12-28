@@ -1,0 +1,79 @@
+name: Desktop Rust
+on:
+  push:
+    branches: [desktop-dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native ${{ matrix.host }}
+    if: github.ref == 'refs/heads/desktop-dev'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+          - os: windows-2025
+            host: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      HOST_TRIPLE: ${{ matrix.host }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Select repository Rust version without Android targets
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf 'commit=%s\nhost=%s\n' "$GITHUB_SHA" "$HOST_TRIPLE" > desktop-report.txt
+          df -h .
+          version=$(awk -F '"' '/^channel = / {print $2}' native/maglev-core/rust-toolchain.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          rustup toolchain install "$version-$HOST_TRIPLE" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$version-$HOST_TRIPLE" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: desktop-crates-v1-${{ matrix.host }}-${{ hashFiles('native/maglev-core/Cargo.lock', 'native/maglev-core/rust-toolchain.toml') }}
+          restore-keys: desktop-crates-v1-${{ matrix.host }}-
+      - name: Locked core and native regression suite
+        run: |
+          rustc -Vv | tee -a desktop-report.txt
+          rustc -Vv | tr -d '\r' | grep -Fx "host: $HOST_TRIPLE"
+          cargo -V | tee -a desktop-report.txt
+          cargo fetch --locked --target "$HOST_TRIPLE" --manifest-path native/maglev-core/Cargo.toml
+          export CARGO_NET_OFFLINE=true
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            pwsh -NoProfile -File scripts/desktop/check.ps1
+          else
+            bash scripts/desktop/check.sh
+          fi 2>&1 | tee desktop-test.log
+      - name: Summarize native, HTTP and general results
+        if: always() && hashFiles('desktop-report.txt') != ''
+        run: |
+          if test -f desktop-test.log; then
+            awk '/^test result:|^cargo (test|check) exit |^error\[E[0-9]+\]|^test .* FAILED/ ||
+                 /^test (platform::|takeover::|relocate::|http_dl::.*(http_only|checksum|four_parts|restore|sanitise_prefixes))/ {print}' desktop-test.log >> desktop-report.txt
+          fi
+          cat desktop-report.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && hashFiles('desktop-report.txt') != ''
+        with:
+          name: desktop-report-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: desktop-report.txt
+          retention-days: 7
+          if-no-files-found: error
