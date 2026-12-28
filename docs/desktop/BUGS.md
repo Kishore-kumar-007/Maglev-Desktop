@@ -11,3 +11,7 @@ MD-010 diagnosis confirmed test interference. MaglevEngine::new reset the global
 ## D-002 · Corrected fixture · MD-017
 
 Parallel run two after the Boost guard failed at engine/tests.rs:470. The foreign-file test expected no pause but retained the startup hold, so a governance tick could legitimately assign it. Release STARTUP_HOLD in this fixture as a real caller does. No production change. Both affected tests passed together.
+
+## D-003 · Open platform verification gap · MD-018
+
+No hosted native Windows run exists yet. Archive the actual run SHA, MSVC diagnostics and test counts before closing. Exercise locked files, local crash recovery and same-volume hard links on the runner. Track Windows 10 power loss, removable media and real multi-drive behavior separately. Checked downloads on filesystems without hard links currently retain the part and report a permission error. Do not fall back to overwriting a destination.

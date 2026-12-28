@@ -13,14 +13,14 @@ Read [scope](PROJECT.md), [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md)
 
 ## Everyday operation after setup
 
-Codex and Antigravity share the same checkout, one writer at a time. Read .agents/skills/maglev-{resume,handoff,test,backup}/SKILL.md directly if discovery is unavailable. All commands run from the Git root.
+Codex and Antigravity share the same checkout, one writer at a time. Read .agents/skills/maglev-{resume,handoff,test,backup,ci}/SKILL.md directly if discovery is unavailable. All commands run from the Git root.
 
 | Task | Direct commands |
 |---|---|
 | Resume | `scripts/desktop/workspace.sh`, `git diff`, `git diff --cached`. Inspect untracked files before claiming the task. |
 | Handoff | Update TASKS, QA and HANDOFF with exact next command. Run `scripts/desktop/workspace.sh` and stop writing. |
 | Linux core | `scripts/desktop/check.sh` |
-| Native Windows | `powershell -NoProfile -File scripts/desktop/check.ps1` |
+| Hosted Windows and Linux | `scripts/desktop/ci.py list`, then [CI.md](CI.md) for SHA checks and logs from Arch |
 | Recovery drill | `scripts/desktop/test-backup.py` |
 | Backup | Follow [RELEASE.md](RELEASE.md) for create, verify and isolated restore. |
 

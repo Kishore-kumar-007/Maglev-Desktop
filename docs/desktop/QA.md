@@ -102,3 +102,11 @@ MD-019 TLC Checksum.cfg passed 22 states with Java 21. Model covers bounded canc
 MD-019 first locked Linux check passed. Initial fixture compile failed E0277 (RustCrypto output lacks LowerHex). Replaced dynamic formatting with independent Python hashlib fixture. Targeted checksum filter passed 7/7 including interrupted verification, collision, resumed corruption and complete 416. Further local resume coverage pending.
 
 A pre-write guard initially compiled in the probe instead of transfer (E0599/E0069). Moved it to transfer setup. Final targeted Linux checksum filter passed 8/8 including pause across manager restart without credentials, collision retry, replaced part and independent known SHA-256. Seven new tests plus the original machine mismatch test. rustfmt --edition 2021 --check on platform.rs and driver/checksum.rs passed.
+
+## MD-023 · Local validation of 2f68f2794
+
+Arch Linux rustc 1.100.1, scripts/desktop/check.sh with cached crates, two jobs, no defaults. Locked check and tests exited 0. Parallel suite passed 1271 in 47.06 s with zero failed and zero ignored. Original 1260 plus three MD-016 additions, one timestamp and collision fixture and seven checksum tests. Zero doc tests. Default locked check passed separately. No Actions execution or native Windows results. CI will select the repository pin 1.100.0.
+
+actionlint 1.7.12, bash -n, two ci.py mocks, targeted rustfmt and git diff --check passed. The disposable backup exercise recovered 5394b7ae6a5dde533103fd06427db74a3d74c273. Report retrieval from GitHub still requires an approved push.
+
+Locked no-default Clippy --tests --no-deps exited 0 with 70 warnings (same count as MD-016). The no-default Linux graph includes sha2 0.11.0 and same-file 1.0.6 with no JNI. npm run check -- --area engine,downloads --no-models --jobs 1 --quiet passed 54/54. Sandbox Java detection failed. Host Java 21 rerun of link-downloads/Checksum.cfg passed 22 states. No Android binaries built or device checks performed.
