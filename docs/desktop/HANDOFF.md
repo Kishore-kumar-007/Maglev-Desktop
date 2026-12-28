@@ -2,4 +2,6 @@
 
 Shared desktop-dev tracks origin/desktop-dev. MD-018 passed on 3ae4169d2, run 52325358978. One corrective push used. Local documentation follows the tested code. Earlier receipts identify private history. Do not merge or publish legacy branches or tags. Local hooks and the private ID map live under .git.
 
-MD-024 next verify an external recovery checkpoint of the active sanitized history via RELEASE.md. No more remote actions planned. D-004 remains open. No CLI or GUI.
+MD-024 complete. External checkpoint-49ffb3d79 restored 49ffb3d79a463adaac3094f1d46e5878c9c19251. Only this documentation receipt follows it. No approved builds. Codex released the checkout.
+
+Next run scripts/desktop/workspace.sh then scripts/desktop/ci.py sha 52325358978 --commit 3ae4169d2 from Arch. Review D-004 before targeting exFAT/FAT32. Physical multi-drive, Windows 10 hardware and power loss remain pending. No more pushes, CLI or GUI work without new authorization.

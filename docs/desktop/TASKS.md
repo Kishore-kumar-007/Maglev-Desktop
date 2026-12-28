@@ -27,5 +27,5 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-021 | Done | Audit inherited Actions, pin hosted jobs, validate workflow and native storage fixtures |
 | MD-022 | Done | Read-only gh helpers and shared skill, exercise errors and SHA checks |
 | MD-023 | Done | Linux and fixture checks passed, HDD checkpoint-db0e8f511 recovered. Local push review only |
-| MD-024 | Active | Published sanitized desktop-dev and verified CI. Verify external recovery next |
+| MD-024 | Done | Sanitized publication, hosted checks and checkpoint-49ffb3d79 verified |
 | MD-025 | Pending | D-004 investigated. Model crash-safe no-replace publication and test exFAT and FAT32 before implementation |
