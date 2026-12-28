@@ -11,7 +11,7 @@ cargo test --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-defa
 
 | Check | Result | Evidence to retain |
 |---|---|---|
-| Linux core | Check passed, parallel tests failed, serial passed | Commit, toolchain, exit status and test counts |
+| Linux core | Foundation parallel failure corrected, see MD-016 | Commit, toolchain, exit status and test counts |
 | Native Windows core | Blocked | Windows version, target, build and test results |
 | Backup recovery | Passed | Restored commit, integrity checks and destination type |
 | AG takeover | Passed | Fixture test-backup.py exit 0; fixture HEAD matches restored SHAs; shared HEAD unchanged (a51581135) |
@@ -20,7 +20,7 @@ Cross-compilation alone cannot verify Windows runtime behavior. Record fixture r
 
 For Phase 1 use a deterministic local HTTP fixture with known bytes. Test range support, ignored Range, changed ETag, disconnect, restart, duplicate names and insufficient space. Assert exact size and SHA-256. Verify partial bytes were actually reused for a valid resume and never appended to a full response.
 
-## Recorded evidence · 2026-12-28
+## Phase 0 evidence · 2026-12-28
 
 MD-001 main and origin/main matched 7148be44ba77cec3b0fb4d9a60d6e3652b7a110d with 53 GiB free. Confirmed prepared AGENTS.md and ignored desktop docs. MD-002 remote identity and source inspection passed. See UPSTREAM and ARCHITECTURE.
 
@@ -47,15 +47,21 @@ Upstream sample at f393b70d6 with Node 26.15.1, `npm run check -- --area engine 
 
 MD-005 scripts/desktop/test-backup.py passed with fixture HEAD 37dc1f457abdec5567fc2ea448eecd755437fde7 including retained bare restore, fsck, archive regeneration, annotated fixture tag and build inclusion. Rejected missing mount, symlink, low space, unsafe ID, duplicate, forbidden path, corruption and recomputed checksums over wrong source. Host mount UUID confirmed locally. External checkpoint-f393b70d6 (81 MiB) restored f393b70d61d49bb21a142dc7ef506f35a873b900 in isolation. Bundle verification, fsck, source and document comparison and sha256sum -c passed. No approved builds.
 
-MD-006 four SKILL.md files passed quick_validate.py. scripts/desktop/workspace.sh passed. Direct fallback commands in START.md. Antigravity discovery and independent use pending MD-007.
+MD-006 four SKILL.md files passed quick_validate.py. scripts/desktop/workspace.sh passed. Direct fallback commands in START.md. See MD-007 and MD-009 for independent use and discovery limitations.
 
 MD-007 Antigravity independently resumed on feature/desktop-foundation at a51581135a2a6789d170c7e9d93c9bcaf6bc4dfa (clean working tree, no staged or unstaged diffs) and ran `python3 scripts/desktop/test-backup.py` (exit 0, `Ran 1 test in 0.458s`, `OK`). Printed `Expected fixture HEAD 96a013ee76b1c87a2c0783cba5244e0f1f018d0c` matched every verified/restored SHA (`checkpoint-test` staging, verify, retained bare restore, and `desktop-v0.0.0`). Shared `HEAD` remained `a51581135a2a6789d170c7e9d93c9bcaf6bc4dfa`. Disposable temp fixture only; no external-drive write, push, release, or Phase 1 work performed.
 
 MD-009 reviewed Antigravity's three changes at a51581135 and repeated the fixture successfully (1eb9a7850a4fecb6d23d9e9c9832e365c9093aab). Four skills readable directly. This parent workspace did not auto-list them. Antigravity confirmed direct commands only. CI and Pages pushes filter branches, Android release pushes require v*. Both desktop-v tags stay local.
 MD-009 desktop-v0.0.1-alpha backed up and independently restored 5b04f25bac1af49758ab0b6e27a7bf327d91e6b9 from HDD. No builds.
 
-MD-010 at 6ae247237 isolated test passed, default suite 1259/1260. Temporary diagnostics showed installs 91 then 92 and relay runtime 92, concurrent engine session changes, zero live relay tickets and a second byte-count failure. Removed diagnostics. Test-only startup lock under verification.
-After the test-only engine.rs guard, both parallel runs passed D-001. First 1260/1260, second 1259/1260 due to a different startup assertion (D-002). MD-015 npm 12.2.3 with lockfile v3, npm ci --ignore-scripts --no-audit --no-fund --prefer-offline restored 588 packages after sandbox DNS failure. Original engine check now 28 passed, one partial skip (CI-built Android .so), zero failures. TypeScript, React and fonts resolved without Gradle or Android SDK installation.
+## Phase 0.5 evidence · 2026-12-28
+
+MD-010 at 6ae247237 isolated test passed, default suite 1259/1260. Temporary diagnostics showed installs 91 then 92 and relay runtime 92, concurrent engine session changes, zero live relay tickets and a second byte-count failure. Removed diagnostics.
+
+After the test-only engine.rs guard, both parallel runs passed D-001. First 1260/1260, second 1259/1260 due to a different startup assertion (D-002).
+
+MD-015 npm 12.2.3 with lockfile v3, npm ci --ignore-scripts --no-audit --no-fund --prefer-offline restored 588 packages after sandbox DNS failure. Original engine check now 28 passed, one partial skip (CI-built Android .so), zero failures. TypeScript, React and fonts resolved without Gradle or Android SDK installation.
+
 MD-017 focused cargo test --lib -- a_foreign_file_holds_the_torrent a_mobile_peer_is_never_uploaded_to passed 2/2.
 
 MD-011 Arch host lacks rustup, MinGW GCC and Windows rust-std. After fetching target crates, `cargo check --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-default-features --target x86_64-pc-windows-gnu --tests` exited 101 (windows-link E0463 missing core). No Windows source compilation reached. Linux targeted storage run passed 26/26, including new positional and copy collision regressions. Unix mode-bit and symlink fixtures are Unix-only.
@@ -66,5 +72,20 @@ MD-011 Arch host lacks rustup, MinGW GCC and Windows rust-std. After fetching ta
 2. Use an x64 Developer PowerShell with Visual Studio C++ tools, Windows SDK, CMake and stable x86_64-pc-windows-msvc Rust (record rustc -Vv). From the root run `powershell -NoProfile -File scripts/desktop/check.ps1`. Capture OS, SHA, both exits, test counts and first failure. Run `cargo test --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-default-features --lib platform::` for the lock, Unicode and volume fixtures.
 3. In disposable directories verify same and different drive identities, locked .part retry, no-clobber collisions, read-only and out-of-space errors, interrupted sidecar replacement and cross-volume rollback. Record unexercised cases separately. Linux cross-checks need matching Windows rust-std plus MinGW C tools and do not cover MSVC or runtime behavior.
 
+### Dependency checks
+
 MD-012 cargo tree --locked --offline --manifest-path native/maglev-core/Cargo.toml --no-default-features previously included jni 0.21.1, jni-sys, combine and cesu8. All absent after optional gating. Default tree retains jni 0.21.1. Both locked Linux checks exit 0 with five existing warnings. No Android ABI build.
+
+### HTTP and integrity
+
 MD-013 targeted Linux tests passed 4/4 including real four-part loopback file comparison, paused record restore, HTTP-only configuration and reserved filename coverage. MD-014 source trace and acceptance design only. The expected digest option still returns Unsupported.
+
+### MD-016 · Final regression at 1072aaf25
+
+Linux rustc 1.100.1. scripts/desktop/check.sh with cached crates passed locked check and 1263 parallel tests. Baseline 1260 plus offset reads/writes, copy collision and session-free HTTP setup. No ignored Linux tests. Additional Windows-only volume and lock tests await MD-018. The disposable recovery fixture passed (c41d33dac9757813df7819d08afbf01167e62a4b). git diff --check and rustfmt --edition 2021 --check native/maglev-core/src/platform.rs passed. Whole-core cargo fmt --check failed with differences across 95 files, starting in untouched activity.rs. No bulk reformat.
+
+Second parallel run also 1263/1263. Default locked check passed. GNU Windows retry still E0463. npm run check -- --area engine,downloads --no-models --jobs 1 --quiet passed 53, one partial skip (Android .so absent), zero failed. No remote CI, APK, Android device or native Windows test.
+
+Clippy --tests --no-deps (locked, two jobs, no defaults) exited 0 with 70 warnings. The separate upstream nonblocking library command with -- -D warnings exited 101 with 34 diagnostics starting at engine/add.rs:391 (unused explicit). Compared reported source locations with git diff -U0 desktop-v0.0.1-alpha. None on added lines. These remain open.
+
+Final --test-threads=1 run passed 1263/1263 in 211.39 seconds. Both parallel runs passed in 46.96 and 46.81 seconds respectively. No changes to vendors, workflows, Android modules or npm lockfile. Internal tag is for Linux-tested engine source only.

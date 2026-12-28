@@ -4,9 +4,9 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 
 | ID | State | Completion evidence |
 |---|---|---|
-| MD-001 | Done | Confirm checkout, base commit, branch and scoped docs commit |
+| MD-001 | Done | Checkout and branch recorded in QA.md |
 | MD-002 | Done | Record toolchain, remotes, CI triggers and dependency audit |
-| MD-003 | Done | Baseline measured. Check and serial tests pass. Parallel failure D-001 remains open |
+| MD-003 | Done | Original parallel failure D-001 addressed by MD-010 |
 | MD-004 | Done | Script guarded on Linux. Native Windows blocked pending Windows session |
 | MD-005 | Done | Fixture and HDD checkpoint-f393b70d6 verified, see QA.md |
 | MD-006 | Done | Four shared skills and standalone commands validated |
@@ -19,5 +19,7 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-013 | Done | Evaluate session-free HTTP and exercise real driver |
 | MD-014 | Done | Design checksum and recovery contract |
 | MD-015 | Done | Locked npm install. Engine checks green except .so skip |
-| MD-016 | Active | Regress, review and recover internal alpha |
+| MD-016 | Active | Linux regression passed. Verify HDD recovery for the internal tag |
 | MD-017 | Done | Reproduce startup hold setup in foreign-file fixture, retest in parallel |
+| MD-018 | Blocked | Native Windows 10 verification. Follow QA.md on Windows, record compiler and runtime separately |
+| MD-019 | Pending | Model and implement the MD-014 integrity contract before verified CLI completion |
