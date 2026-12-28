@@ -8,7 +8,7 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-002 | Done | Record toolchain, remotes, CI triggers and dependency audit |
 | MD-003 | Active | Reproducible Linux check and test results with real core |
 | MD-004 | Done | Windows check script and native Windows result or documented blocker |
-| MD-005 | Active | Backup, corruption detection and isolated restore tested. Record HDD status separately |
-| MD-006 | Pending | Four shared skills and standalone commands validated |
+| MD-005 | Done | Backup, corruption detection and isolated restore tested. Record HDD status separately |
+| MD-006 | Active | Four shared skills and standalone commands validated |
 | MD-007 | Pending | AG resumes without chat history and independently verifies one checkpoint |
 | MD-008 | Pending | Phase 1 CLI downloads, restarts and verifies a file on both targets |
