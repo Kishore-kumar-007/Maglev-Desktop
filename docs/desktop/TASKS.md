@@ -31,4 +31,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-025 | Pending | D-004 investigated. Model crash-safe no-replace publication and test exFAT and FAT32 before implementation |
 | MD-008a | Done | HTTP adapter and foreground CLI. Build and exercise locked state |
 | MD-008b | Done | Linux process suite and release packaging passed. Workflow lint passed |
-| MD-008c | Pending | Review proposed push separately, verify hosted Linux and Windows CLI artifacts before tagging |
+| MD-008c | Pending | Antigravity local review passed at 5e78bec4d (diff/triggers/privacy, release & debug CLI acceptance exit 0, HDD checkpoint-c93cd83b9 verified); live remote check, push approval, hosted Linux/Windows CLI artifacts and tagging remain pending, see QA.md |
