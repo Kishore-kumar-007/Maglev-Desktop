@@ -1,5 +1,5 @@
 # Current handoff
 
-Codex writing on feature/desktop-foundation from 7148be44b. MD-006 skills validated. MD-003 retry fetching dependencies after sandbox DNS failure. Windows unavailable. See QA.md for scripts and results.
+Codex writing on feature/desktop-foundation from 7148be44b. MD-005 external checkpoint-f393b70d6 passed isolated restore and sha256sum -c. MD-006 skills validated. MD-003 host retry fetching dependencies after sandbox DNS failure. Windows unavailable.
 
-Next run scripts/desktop/workspace.sh and review the baseline diff before the MD-005 external checkpoint. MD-007 reserved for Antigravity.
+Engine sample 26 passed, 3 dependency failures. Next inspect host Cargo check and test exits and record MD-003 in QA.md before MD-007.
