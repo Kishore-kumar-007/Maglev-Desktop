@@ -5,3 +5,7 @@ Shared desktop-dev tracks origin/desktop-dev. MD-018 passed on 3ae4169d2, run 52
 MD-024 complete. External checkpoint-49ffb3d79 restored 49ffb3d79a463adaac3094f1d46e5878c9c19251. Only this documentation receipt follows it. No approved builds. Codex released the checkout.
 
 Next run scripts/desktop/workspace.sh then scripts/desktop/ci.py sha 52325358978 --commit 3ae4169d2 from Arch. Review D-004 before targeting exFAT/FAT32. Physical multi-drive, Windows 10 hardware and power loss remain pending. No more pushes, CLI or GUI work without new authorization.
+
+Codex MD-008 active on desktop-dev from e8b118949. Build foreground Rust CLI via core Cargo manifest, verify HTTP restart with local process tests. No pushes.
+
+MD-008a files desktop/engine/mod.rs, desktop/cli/main.rs, native/maglev-core manifest and HTTP driver. Build with cargo build --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-default-features --features desktop-cli --bin maglev. First build E0382 in rendering corrected. MD-008b next implement and run python3 scripts/desktop/test-cli.py native/maglev-core/target/debug/maglev against loopback.

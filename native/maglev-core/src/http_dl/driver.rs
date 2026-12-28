@@ -1998,3 +1998,7 @@ mod sort_tests;
 
 #[cfg(test)]
 mod share_tests;
+
+#[cfg(feature = "desktop-cli")]
+#[path = "../../../../desktop/engine/mod.rs"]
+pub mod desktop;

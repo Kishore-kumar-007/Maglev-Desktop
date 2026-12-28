@@ -40,7 +40,16 @@ pub(super) fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
         let target = final_path(&folder, &name);
         #[cfg(windows)]
         let moved = crate::platform::windows::rename_new(&part, &target);
-        #[cfg(unix)]
+        #[cfg(all(target_os = "linux", feature = "desktop-cli"))]
+        let moved = {
+            use std::os::unix::ffi::OsStrExt;
+            let path = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
+            let (src, dst) = (path(&part)?, path(&target)?);
+            // SAFETY: both path buffers are terminated and live through the syscall.
+            let rc = unsafe { libc::renameat2(libc::AT_FDCWD, src.as_ptr(), libc::AT_FDCWD, dst.as_ptr(), libc::RENAME_NOREPLACE) };
+            if rc == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+        };
+        #[cfg(all(unix, not(all(target_os = "linux", feature = "desktop-cli"))))]
         let moved = std::fs::rename(&part, &target);
         moved.map_err(|e| e.to_string())?;
         name
