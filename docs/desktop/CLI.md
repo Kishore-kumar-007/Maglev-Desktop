@@ -14,7 +14,7 @@ python3 scripts/desktop/test-cli.py "$bin"
 "$bin" retry "$ID"
 ```
 
-Supply a direct HTTP(S) URL. Omit --sha256 if no trusted 64-digit hex digest is available. Only checked jobs report SHA-256 verified. The destination is a directory, defaulting to the current one. Use a directory you control, avoid external writers and keep state separate. Do not pass secrets on the command line. Signed URLs can appear in process listings or shell history and may require a fresh link after restart.
+Supply a direct HTTP(S) URL without embedded credentials. Malformed URLs, non-HTTP(S) schemes, embedded credentials, and duplicate `--output`, `--connections`, or `--sha256` flags exit 2. Omit --sha256 if no trusted 64-digit hex digest is available. Only checked jobs report SHA-256 verified. The destination is a directory, defaulting to the current one. Use a directory you control, avoid external writers and keep state separate. Do not pass secrets on the command line. Signed URLs can appear in process listings or shell history and may require a fresh link after restart.
 
 Press Ctrl+C or enter p followed by Enter in the owning terminal to save and exit. Resume the printed ID from a fresh process. Retry is for failed jobs and can discard a mismatched part to start again. Exit 0 indicates success, 1 an operational error, 2 invalid syntax and 130 a pause request. Progress goes to stderr. No daemon or cross-process commands.
 

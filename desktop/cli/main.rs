@@ -29,32 +29,44 @@ fn parse(args: &[String]) -> Result<Command, String> {
         [op, id] if op == "info" => Ok(Command::Info(id.clone())),
         [op, id] if op == "resume" || op == "retry" => Ok(Command::Run(id.clone(), op == "retry")),
         [op, url, options @ ..] if op == "download" => {
-            let (mut out, mut n, mut hash) = (PathBuf::from("."), 4, None);
-            if !url.starts_with("http://") && !url.starts_with("https://") {
-                return Err("Expected HTTP(S) URL".into());
-            }
+            Desktop::validate_url(url)?;
+            let (mut out, mut n, mut hash) = (None, None, None);
             for pair in options.chunks(2) {
                 let [key, value] = pair else {
                     return Err("Missing option value".into());
                 };
                 match key.as_str() {
-                    "--output" if !value.is_empty() => out = value.into(),
+                    "--output" if !value.is_empty() => {
+                        if out.replace(PathBuf::from(value)).is_some() {
+                            return Err("Duplicate --output option".into());
+                        }
+                    }
                     "--connections" => {
-                        n = value
+                        let parsed = value
                             .parse()
                             .ok()
                             .filter(|n| (1..=32).contains(n))
-                            .ok_or("Expected 1..32 connections")?
+                            .ok_or("Expected 1..32 connections")?;
+                        if n.replace(parsed).is_some() {
+                            return Err("Duplicate --connections option".into());
+                        }
                     }
                     "--sha256"
                         if value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit()) =>
                     {
-                        hash = Some(value.clone())
+                        if hash.replace(value.clone()).is_some() {
+                            return Err("Duplicate --sha256 option".into());
+                        }
                     }
                     _ => return Err("Invalid option or SHA-256. See maglev --help".into()),
                 }
             }
-            Ok(Command::Add(url.clone(), out, n, hash))
+            Ok(Command::Add(
+                url.clone(),
+                out.unwrap_or_else(|| PathBuf::from(".")),
+                n.unwrap_or(4),
+                hash,
+            ))
         }
         _ => Err(HELP.into()),
     }
@@ -203,6 +215,90 @@ async fn main() -> ExitCode {
         Err(e) => {
             eprintln!("maglev: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn accepts_valid_http_and_uppercase_schemes() {
+        let hash = "A".repeat(64);
+        match parse(&args(&[
+            "download",
+            "HTTPS://example.com/file.bin",
+            "--output",
+            "out",
+            "--connections",
+            "8",
+            "--sha256",
+            &hash,
+        ])) {
+            Ok(Command::Add(url, out, n, got)) => {
+                assert_eq!(url, "HTTPS://example.com/file.bin");
+                assert_eq!(out, PathBuf::from("out"));
+                assert_eq!(n, 8);
+                assert_eq!(got.as_deref(), Some(hash.as_str()));
+            }
+            _ => panic!("expected valid Add command"),
+        }
+        assert!(parse(&args(&["download", "HTTP://127.0.0.1:8080/a.bin"])).is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_urls_and_embedded_credentials() {
+        for bad in [
+            "ftp://example.com/a",
+            "file:///etc/passwd",
+            "http://",
+            "https:///",
+            "https:///missing-host",
+            "https:example.com/a",
+            " http://example.com/a",
+            "http://user:pass@example.com/a",
+            "https://token@example.com/a",
+            "not-a-url",
+        ] {
+            assert!(parse(&args(&["download", bad])).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_download_flags() {
+        let hash = "0".repeat(64);
+        for items in [
+            &[
+                "download",
+                "https://example.com/a",
+                "--output",
+                "a",
+                "--output",
+                "b",
+            ][..],
+            &[
+                "download",
+                "https://example.com/a",
+                "--connections",
+                "2",
+                "--connections",
+                "4",
+            ][..],
+            &[
+                "download",
+                "https://example.com/a",
+                "--sha256",
+                &hash,
+                "--sha256",
+                &hash,
+            ][..],
+        ] {
+            assert!(parse(&args(items)).is_err(), "{items:?}");
         }
     }
 }

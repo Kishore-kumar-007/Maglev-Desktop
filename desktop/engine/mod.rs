@@ -108,6 +108,29 @@ impl Desktop {
         Ok(())
     }
 
+    pub fn validate_url(url: &str) -> Result<()> {
+        let parsed = reqwest::Url::parse(url).map_err(|_| "Invalid HTTP(S) URL")?;
+        if !matches!(parsed.scheme(), "http" | "https")
+            || parsed.host_str().is_none()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err("Use HTTP(S) without embedded credentials".into());
+        }
+        let scheme_len = parsed.scheme().len();
+        let has_valid_prefix = url
+            .as_bytes()
+            .get(..scheme_len)
+            .is_some_and(|s| s.eq_ignore_ascii_case(parsed.scheme().as_bytes()))
+            && url
+                .get(scheme_len..)
+                .is_some_and(|rest| rest.starts_with("://") && !rest.starts_with(":///"));
+        if !has_valid_prefix {
+            return Err("Invalid HTTP(S) URL".into());
+        }
+        Ok(())
+    }
+
     pub fn add(
         &self,
         url: &str,
@@ -115,13 +138,7 @@ impl Desktop {
         connections: u32,
         hash: Option<String>,
     ) -> Result<String> {
-        let parsed = reqwest::Url::parse(url).map_err(|_| "Invalid HTTP(S) URL")?;
-        if !matches!(parsed.scheme(), "http" | "https")
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-        {
-            return Err("Use HTTP(S) without embedded credentials".into());
-        }
+        Self::validate_url(url)?;
         fs::create_dir_all(folder).map_err(|e| e.to_string())?;
         let folder = folder.canonicalize().map_err(|e| e.to_string())?;
         if folder.starts_with(&self.state) {

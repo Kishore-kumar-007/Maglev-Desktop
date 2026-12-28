@@ -76,6 +76,19 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     base = f"http://127.0.0.1:{server.server_port}/"
     command("download", base, "--connections", "0", code=2)
     command("download", base, "--sha256", "bad", code=2)
+    command("download", "ftp://example.invalid/file.bin", code=2)
+    command("download", "file:///etc/passwd", code=2)
+    command("download", "http://", code=2)
+    command("download", "https:///", code=2)
+    command("download", "https:///missing-host", code=2)
+    command("download", "https:example.com/a", code=2)
+    command("download", "http://user:pass@127.0.0.1:1/file.bin", code=2)
+    command("download", base, "--output", out, "--output", out, code=2)
+    command("download", base, "--connections", "2", "--connections", "4", code=2)
+    command("download", base, "--sha256", digest, "--sha256", digest, code=2)
+    command("download", base.replace("http://", "HTTP://") + "scheme.bin", "--output", out, "--sha256", digest)
+    exact(out/"scheme.bin")
+    print("syntax, URL validation, duplicate flags and uppercase scheme passed", flush=True)
     for name in ["direct", "split", "ignore", "unknown", "drop"]:
         url = base + name + ".bin"
         args = ["--connections", "4" if name == "split" else "1"]
