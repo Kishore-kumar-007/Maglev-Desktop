@@ -244,6 +244,9 @@ impl Downloads {
         let bad = || Err(EngineError::new(ErrorCode::InvalidArgument, "That answer doesn't fit this file"));
         match (ex.kind, action) {
             (Kind::Finished, "keep") => {
+                if self.update(id, |r, _| r.checksum_required).unwrap_or(false) {
+                    return Err(EngineError::new(ErrorCode::InvalidState, "Download again to verify the checksum"));
+                }
                 if ex.own {
                     // The file is Maglev's own: it shows as done.
                     self.update(id, |r, _| {

@@ -181,9 +181,13 @@ impl Downloads {
             rec.state = next;
             // Seen unfinished now: a later finish is a real edge. A finished record from before 0.26 stays at 0.
             rec.timing.observe_finished(rec.state == State::Finished, 0);
+            checksum::cleanup(&rec);
+            if rec.checksum_required && rec.state == State::Verifying {
+                rec.verify_pending = true;
+            }
             // A download that was verifying has all its bytes; the first request answers 416 and finishes it.
             // A stream whose parts are all in waits for the join (`mux_needed`); it keeps `verifying`.
-            if rec.state == State::Verifying && !rec.mux_needed {
+            if rec.state == State::Verifying && !rec.mux_needed && !rec.checksum_required {
                 rec.state = State::Queued;
             }
             // Added with `paused: true` and never ran: it comes back paused, not queued.
@@ -224,7 +228,7 @@ impl Downloads {
                 .filter(|l| rec.keep_link && has_secret_query(l) && safe_url(l) == rec.url);
             if let Some(link) = whole {
                 rec.url = link;
-            } else if rec.needs_login && !expired && !(rec.mux_needed && rec.state == State::Verifying) {
+            } else if rec.needs_login && !rec.verify_pending && !expired && !(rec.mux_needed && rec.state == State::Verifying) {
                 let (st, _) = step(rec.state, Event::SecretsLost);
                 if st == State::NeedsLink {
                     if rec.state == State::Paused(PauseReason::User) {

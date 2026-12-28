@@ -16,6 +16,13 @@ pub struct DlErrInfo {
 #[serde(default)]
 pub struct DlRecord {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_sha256: Option<[u8; 32]>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub checksum_required: bool,
+    /// Resume the local read after a pause or publication failure, without reopening the network.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub verify_pending: bool,
     /// The link without user name, password, or fragment.
     pub url: String,
     pub final_url: Option<String>,
@@ -163,6 +170,9 @@ impl Default for DlRecord {
     fn default() -> Self {
         DlRecord {
             id: String::new(),
+            expected_sha256: None,
+            checksum_required: false,
+            verify_pending: false,
             url: String::new(),
             final_url: None,
             name: String::new(),

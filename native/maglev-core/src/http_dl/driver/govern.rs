@@ -19,6 +19,18 @@ impl Downloads {
     pub fn govern(self: &Arc<Self>) {
         let blocked = self.blocked.lock().clone();
 
+        // Interrupted verification is local work, including for an expired signed URL.
+        {
+            let mut guard = self.inner.lock();
+            let inner = &mut *guard;
+            for r in inner.records.values().filter(|r| r.checksum_required && r.state == State::Verifying) {
+                let live = inner.live.entry(r.id.clone()).or_default();
+                if live.task.as_ref().is_none_or(|t| t.is_finished()) {
+                    self.start_task(live, &r.id, false);
+                }
+            }
+        }
+
         // Snapshot the facts, then act without holding the lock.
         struct Fact {
             id: String,

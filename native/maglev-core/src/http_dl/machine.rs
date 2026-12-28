@@ -163,6 +163,7 @@ pub enum Event {
     Enospc,
     Eacces,
     AllBytes,
+    ResumeVerification,
     HashOk,
     HashBad,
     NewLink { matches: bool },
@@ -370,10 +371,13 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
         // Extra.
         (S::Downloading, E::HttpFatal) => (S::Error(DlError::HttpStatus), vec![Effect::KeepPart]),
 
+        (S::Paused(PauseReason::User) | S::Error(DlError::Permission), E::ResumeVerification) => (S::Verifying, vec![]),
         (S::Verifying, E::HashOk) => (
             S::Finished,
             vec![Effect::RenamePart, Effect::MediaScan, Effect::NotifyFinished],
         ),
+        (S::Verifying, E::UserPause) => (S::Paused(PauseReason::User), vec![Effect::CancelTasks, Effect::KeepPart]),
+        (S::Verifying, E::Eacces) => (S::Error(DlError::Permission), vec![Effect::KeepPart]),
         (S::Verifying, E::HashBad) => (S::Error(DlError::ChecksumMismatch), vec![Effect::KeepFile]),
 
         // Extra: the link is dead, the bytes are not.

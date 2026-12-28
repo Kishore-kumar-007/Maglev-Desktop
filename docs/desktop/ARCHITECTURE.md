@@ -26,9 +26,9 @@ Reviewed vendored librqbit storage/filesystem/{fs,opened_file,sparse}.rs. Window
 
 MD-013 uses the existing driver with no session. Start with a dedicated private folder and any required blocking tags, then explicitly call pump after policy setup and govern periodically. Restore reads saved jobs and sidecars during construction. No torrent-wide speed limit is available. Existing signed URL recovery restrictions still apply.
 
-## MD-014 · Expected SHA-256 design (unimplemented)
+## MD-014 · Expected SHA-256 design (superseded by MD-019)
 
-Current parse_options rejects expected_hash. transfer.rs finish ignores sync errors and sends HashOk unconditionally for ordinary complete files, including the completed 416 path. machine.rs already defines HashBad and KeepFile. A checksum state name alone proves nothing about bytes on disk.
+At design time parse_options rejected expected_hash. transfer.rs finish ignores sync errors and sends HashOk unconditionally for ordinary complete files, including the completed 416 path. machine.rs already defines HashBad and KeepFile. A checksum state name alone proves nothing about bytes on disk.
 
 1. Before implementation extend specs/link-downloads and the persistence contract. Accept a trusted SHA-256 supplied as exactly 64 hex characters. Normalize once, persist algorithm and bytes with the private record before transfer, bind them to the download identity and reject malformed or lost verification requirements. Preserve the no-digest flow. Scope initially covers direct files without media transforms.
 2. Funnel normal completion, all segments complete, resumed 416 and restart into one check before final naming. Stop and join writers, check lengths and complete coverage, require sync success. Stream the entire part in order from byte zero through a vetted SHA-256 library on a blocking worker with a bounded buffer. Network-arrival hashing cannot prove previously saved or out-of-order bytes.
@@ -39,3 +39,9 @@ Current parse_options rejects expected_hash. transfer.rs finish ignores sync err
 ### MD-019 persistence contract
 
 Only HTTP-only direct adds accept expected_hash with alg sha256 and exactly 64 ASCII hex digits. Persist the 32-byte expected_sha256 in the private record before probing. A separate checksum_required marker rejects missing values on load. Existing records default to neither field. Keep the digest through retry and restart. Verifying restarts from byte zero without a new network request. Serialize promotion under the manager lock against pause, shutdown and removal. Keep Android JNI, probe, refresh, stream and conversion behavior unchanged.
+
+From Downloads::http_only use e.g. `{"expected_hash":{"alg":"sha256","hex":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}}` for the three bytes abc. Supply a trusted digest independently of the URL. A private manager directory and download directory under exclusive control are required. The store is trusted local state, not authenticated against malicious edits. Avoid sharing it with older clients that ignore new fields.
+
+The driver checks regular files, syncs, checks known length and hashes positional reads in order using RustCrypto sha2 with a 128 KiB buffer. A Tokio task ID binds the check to the current transfer. Pause or shutdown invalidates it. verify_pending keeps local work independent of URL validity across a pause or publication error. A mismatch retains the part, blocks automatic retry and requires explicit retry from zero or removal. I/O errors use the existing permission error. No expected digest keeps existing naming and completion behavior.
+
+In the locked finish step a successful check must supply a live handle matching the staging path and original size and modification time. Create the final name by a no-replace hard link, save Finished, then unlink the part and sidecar. Replay a crash before save by rehashing the part and accepting only an identical linked destination. Restore cleans matching leftover links after save. A different destination or unsupported hard links fail closed. This does not provide cross-volume publication, protection against hostile concurrent filesystem mutation or guaranteed power-loss durability. Test actual NTFS behavior through MD-018.

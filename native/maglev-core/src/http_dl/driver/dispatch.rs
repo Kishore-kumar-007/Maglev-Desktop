@@ -359,7 +359,13 @@ impl Downloads {
                 Effect::Notice(Notice::ServerSentWholeFile) => rec.notice = Some(WHOLE_FILE_NOTICE.to_string()),
                 Effect::Notice(Notice::DiskFull) => rec.notice = None,
                 Effect::RenamePart => {
-                    if let Err(msg) = finish_files(rec) {
+                    let result = if rec.checksum_required {
+                        live.verified.take().ok_or_else(|| "Missing verification".to_owned())
+                            .and_then(|proof| proof.publish(rec).map_err(|e| e.to_string()))
+                    } else {
+                        finish_files(rec)
+                    };
+                    if let Err(msg) = result {
                         warn!("could not finish the download: {msg}");
                         rec.state = State::Error(DlError::Permission);
                         rec.error = Some(DlErrInfo {
@@ -376,6 +382,10 @@ impl Downloads {
             }
         }
 
+        if rec.checksum_required && (before == State::Verifying || rec.state == State::Verifying) {
+            rec.verify_pending = matches!(rec.state,
+                State::Verifying | State::Paused(PauseReason::User) | State::Error(DlError::Permission));
+        }
         account_settle(rec, live, now_secs());
         let final_state = rec.state;
         if final_state == State::Gone {
@@ -383,8 +393,8 @@ impl Downloads {
             inner.live.remove(id);
         }
         drop(guard);
-        if before != next || !effects.is_empty() {
-            self.save();
+        if (before != next || !effects.is_empty()) && self.save() && final_state == State::Finished {
+            self.update(id, |r, _| checksum::cleanup(r));
         }
         Some((final_state, effects))
     }

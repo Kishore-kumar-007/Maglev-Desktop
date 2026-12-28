@@ -189,6 +189,10 @@ impl Downloads {
 
     /// The transfer task of one download: prepare the part file, then request, judge, write, retry.
     pub(super) async fn transfer(self: Arc<Self>, id: String) {
+        if self.update(&id, |r, _| r.checksum_required && r.state == State::Verifying) == Some(true) {
+            self.verify_checksum(&id, None);
+            return;
+        }
         if self.update(&id, |r, _| r.stream.is_some()).unwrap_or(false) {
             return self.transfer_stream(id).await;
         }
@@ -239,6 +243,16 @@ impl Downloads {
                 }
             }
             if self.hold_if_existing(&id) {
+                return;
+            }
+        }
+        // Never reopen the published file or follow a substituted staging link for writing.
+        if let Some((part, target)) = self.update(&id, |r, _| {
+            let dir = Path::new(&r.folder);
+            r.checksum_required.then(|| (part_path(dir, &r.name), final_path(dir, &r.name)))
+        }).flatten() {
+            if !checksum::writable_part(&part, &target) {
+                self.dispatch(&id, Event::Eacces);
                 return;
             }
         }
@@ -1238,16 +1252,23 @@ impl Downloads {
         }
     }
 
-    /// All bytes are in the part file. There is no checksum to compare (`expected_hash` is refused at add), so
+    /// All bytes are in the part file. Without an expected checksum
     /// the machine goes `Verifying` to `Finished`, which renames the part file. When `extract_audio` is set, it
     /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track.
     fn finish(self: &Arc<Self>, id: &str, file: &File) {
-        let _ = tokio::task::block_in_place(|| file.sync_all());
+        let checked = self.update(id, |r, _| r.checksum_required).unwrap_or(false);
+        if !checked {
+            let _ = tokio::task::block_in_place(|| file.sync_all());
+        }
         if self.state_of(id) == Some(State::Downloading) {
             self.dispatch(id, Event::AllBytes);
         }
         let extract = self.update(id, |r, _| r.extract_audio).unwrap_or(false);
         if !extract && self.state_of(id) == Some(State::Verifying) {
+            if checked {
+                self.verify_checksum(id, Some(file));
+                return;
+            }
             self.name_from_content(id);
             self.dispatch(id, Event::HashOk);
         }

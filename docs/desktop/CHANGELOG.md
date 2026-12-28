@@ -1,5 +1,10 @@
 # Desktop changelog
 
+## Unreleased · desktop-dev
+
+- Added native Linux and Windows Rust jobs and read-only inspection from Arch. Hosted results pending.
+- Direct HTTP-only downloads can verify an expected SHA-256 before publishing, including after resume. No CLI or GUI.
+
 ## desktop-v0.0.2-alpha · Internal engine checkpoint
 
 - Isolated Boost fixtures and made the foreign-file test release its startup hold.

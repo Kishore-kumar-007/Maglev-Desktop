@@ -98,6 +98,7 @@ mod segments;
 
 use segments::{Parts, PartsEnd, PartsShared};
 
+mod checksum;
 mod options;
 mod record;
 mod manager;
@@ -151,6 +152,10 @@ fn convert_ext(format: Option<&str>) -> Option<&'static str> {
 }
 
 fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
+    parse_for_add(json, false)
+}
+
+fn parse_for_add(json: &str, direct: bool) -> Result<DownloadOptions, EngineError> {
     let t = json.trim();
     if t.is_empty() || t == "null" {
         return Ok(DownloadOptions::default());
@@ -165,10 +170,11 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     // A stream count outside the range is not an error: the setting only ever offers 3 to 12, so anything else is a
     // stale or hand-made value and is pulled into range.
     o.stream_chunks = o.stream_chunks.map(|n| n.clamp(1, super::stream::MAX_IN_FLIGHT as u32));
-    if o.expected_hash.is_some() {
+    if o.expected_hash.is_some() && (!direct || o.stream.is_some() || o.parts.is_some()
+        || o.audio_format.is_some() || o.extract_audio || o.video.is_some()) {
         return Err(EngineError::new(
             ErrorCode::Unsupported,
-            "Checking a checksum isn't available yet",
+            "Checksums require a direct HTTP-only download",
         ));
     }
     match o.audio_format.as_deref() {
@@ -197,6 +203,7 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
 /// Runtime only: credentials, request headers, the task and the speed meter.
 #[derive(Default)]
 struct Live {
+    verified: Option<checksum::Proof>,
     auth: Option<(String, String)>,
     cookie: Option<String>,
     referer: Option<String>,
@@ -883,9 +890,10 @@ fn parse_store(bytes: &[u8]) -> ParsedStore {
     for item in items {
         let id = item.get("id").and_then(Value::as_str).unwrap_or("?").to_string();
         match serde_json::from_value::<DlRecord>(item.clone()) {
-            Ok(r) if !r.id.is_empty() => records.push(r),
+            Ok(r) if !r.id.is_empty() && r.checksum_required == r.expected_sha256.is_some()
+                && (!r.verify_pending || r.checksum_required) => records.push(r),
             Ok(_) => {
-                warn!("skipped a saved download with no id");
+                warn!("skipped a saved download with missing id or inconsistent checksum");
                 skipped += 1;
             }
             Err(e) => {

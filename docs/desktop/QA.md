@@ -98,3 +98,7 @@ Resumed on feature/desktop-engine-stabilization at 40d5f81ddac49c2777fd3885a145c
 
 Workflow passed actionlint 1.7.12. Linux storage, name, four-part HTTP and recovery subset passed 6/6. New timestamp and collision fixture included. Hosted Linux and Windows unrun. Authenticated gh 2.108.0 returned no desktop-dev runs. Two local mock tests passed including wrong SHA, workflow, failed logs and artifact selection. Live logs, watch and downloads await first run. maglev-ci passed quick_validate.py.
 MD-019 TLC Checksum.cfg passed 22 states with Java 21. Model covers bounded cancellation, retry, crash and mismatch. Runtime tests pending.
+
+MD-019 first locked Linux check passed. Initial fixture compile failed E0277 (RustCrypto output lacks LowerHex). Replaced dynamic formatting with independent Python hashlib fixture. Targeted checksum filter passed 7/7 including interrupted verification, collision, resumed corruption and complete 416. Further local resume coverage pending.
+
+A pre-write guard initially compiled in the probe instead of transfer (E0599/E0069). Moved it to transfer setup. Final targeted Linux checksum filter passed 8/8 including pause across manager restart without credentials, collision retry, replaced part and independent known SHA-256. Seven new tests plus the original machine mismatch test. rustfmt --edition 2021 --check on platform.rs and driver/checksum.rs passed.

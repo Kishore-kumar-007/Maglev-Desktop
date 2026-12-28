@@ -7,7 +7,8 @@ impl Downloads {
 
     /// Starts a download. Returns at once; the probe runs on the runtime.
     pub fn add(self: &Arc<Self>, url: &str, options_json: &str) -> Result<AddedDownload, EngineError> {
-        let mut opts = parse_options(options_json)?;
+        let mut opts = parse_for_add(options_json, self.session.is_none())?;
+        let expected_sha256 = opts.expected_hash.as_ref().map(checksum::decode).transpose()?;
         let convert_ext = convert_ext(opts.audio_format.as_deref());
         let (clean, auth) = parse_http_url(url)?;
         // Video and audio from a video site run as a stream of two plain files.
@@ -100,6 +101,8 @@ impl Downloads {
                 None => None,
             };
             let rec = DlRecord {
+                expected_sha256,
+                checksum_required: expected_sha256.is_some(),
                 paused_tag,
                 id: id.clone(),
                 url: url_str,
@@ -184,7 +187,10 @@ impl Downloads {
             inner.records.insert(id.clone(), rec);
             id
         };
-        self.save();
+        if !self.save() && expected_sha256.is_some() {
+            self.dispatch(&id, Event::Remove { delete_files: false });
+            return Err(EngineError::new(ErrorCode::Permission, "Couldn't save the checksum requirement"));
+        }
         if block.is_some() {
             // Paused by governance: the probe runs when the transfer starts (`transfer` probes an unnamed record).
             return Ok(AddedDownload { id, refresh_link: false });
@@ -214,6 +220,7 @@ impl Downloads {
             }
             // A probing download, and one that governance paused, can be held by the user too (Pause all). The hold
             // ends and the pause begins in the same lock, so nothing can find it queued in between.
+            State::Verifying if r.checksum_required => Some(Event::UserPause),
             State::Downloading | State::Queued | State::Resolving => Some(Self::user_pause(r)),
             State::Paused(p) if p != PauseReason::User => Some(Self::user_pause(r)),
             _ => None,
@@ -246,6 +253,9 @@ impl Downloads {
     /// `held` when the resume admission held it as Storage full for room, so the app can say why it didn't start.
     pub fn resume(self: &Arc<Self>, id: &str) -> Result<Admitted, EngineError> {
         self.state_of(id).ok_or_else(EngineError::not_found)?;
+        if self.resume_verification(id, State::Paused(PauseReason::User)) {
+            return Ok(Admitted::GO);
+        }
         // A wait for its link that keeps a pause (`resume_paused`, from Pause all, Stop Maglev or a pause before the
         // restart that lost its link): Resume takes the mark away and saves that, so the link it takes next runs it.
         // Nothing runs before that link. Under the lock `refresh_url` reads the mark in, so a link either finds it or not.
@@ -319,6 +329,12 @@ impl Downloads {
         let State::Error(e) = s else {
             return Err(EngineError::new(ErrorCode::InvalidState, "Only a failed download can be retried"));
         };
+        if e == DlError::Permission && self.resume_verification(id, s) {
+            return Ok(Admitted::GO);
+        }
+        if auto && e == DlError::ChecksumMismatch {
+            return Err(EngineError::new(ErrorCode::InvalidState, "Restart explicitly after a checksum mismatch"));
+        }
         // A failed join runs the join again; nothing is fetched.
         if e == DlError::MuxFailed {
             self.dispatch(id, Event::RetryMux);

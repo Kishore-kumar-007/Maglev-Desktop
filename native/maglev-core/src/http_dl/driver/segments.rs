@@ -1593,6 +1593,11 @@ mod tests {
             let b = if b.is_empty() { total - 1 } else { b.parse::<u64>().ok()?.min(total - 1) };
             Some((a, b, !r.ends_with('-')))
         });
+        if matches!(parsed, Some((a, _, _)) if a >= total) {
+            let head = format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            sock.write_all(head.as_bytes()).await?;
+            return sock.shutdown().await;
+        }
         let refuse = mode == Mode::Segment200 && matches!(parsed, Some((a, _, true)) if a > 0);
         // A closed range other than the 0-0 probe: what a part asks for.
         let part = matches!(parsed, Some((a, b, true)) if !(a == 0 && b == 0));
@@ -1783,8 +1788,137 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checksum_direct_and_segmented_downloads() {
+        // Independently computed with Python hashlib over sample(BIG).
+        let hex = "c88550a1f853d262ec4712ec1971a6bcfc308fdf3ad0e580bf8ac594609b20c0";
+        for count in [1, 4] {
+            let dir = tmpdir(&format!("checksum-{count}"));
+            let data = Arc::new(sample(BIG));
+            let (port, stats) = serve(data.clone(), Mode::Normal).await;
+            let d = manager(&dir);
+            let opts = json!({"segments":count, "expected_hash":{"alg":"sha256","hex":hex}});
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), &opts.to_string()).unwrap();
+            wait_for(&d, "finished").await;
+            assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+            assert_eq!(closed_ranges(&stats).is_empty(), count == 1);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checksum_complete_416_still_rejects_wrong_hash() {
+        let dir = tmpdir("checksum-416");
+        let (port, stats) = serve(Arc::new(b"abc".to_vec()), Mode::Normal).await;
+        let url = format!("http://127.0.0.1:{port}/big.bin");
+        std::fs::write(part_path(&dir, "big.bin"), b"abc").unwrap();
+        let mut sc = Sidecar::new(&url, "big.bin", Some(3), Some(ETAG.into()));
+        sc.set_single_pos(3);
+        sc.save(&sidecar_path(&dir, "big.bin")).unwrap();
+        let d = manager(&dir);
+        let rec = DlRecord {
+            id: "dl_1".into(),
+            url: url.clone(),
+            final_url: Some(url),
+            name: "big.bin".into(),
+            folder: dir.to_string_lossy().into_owned(),
+            state: State::Downloading,
+            size: Some(3),
+            held: 3,
+            validator: Some(ETAG.into()),
+            resumable: true,
+            checksum_required: true,
+            expected_sha256: Some([0; 32]),
+            ..DlRecord::default()
+        };
+        d.inner.lock().records.insert(rec.id.clone(), rec);
+        d.start_task(d.inner.lock().live.entry("dl_1".into()).or_default(), "dl_1", false);
+        wait_for(&d, "error").await;
+        assert_eq!(d.state_of("dl_1"), Some(State::Error(DlError::ChecksumMismatch)));
+        assert!(stats.ranges.lock().iter().any(|r| r == "3-"));
+        assert!(d.retry_auto("dl_1").is_err());
+        assert_eq!(std::fs::read(part_path(&dir, "big.bin")).unwrap(), b"abc");
+        assert!(!dir.join("big.bin").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checksum_restart_rehashes_before_publication() {
+        let hash = checksum::decode(&ExpectedHash {
+            alg: "sha256".into(),
+            hex: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+        }).unwrap();
+        for case in ["ok", "linked", "collision", "damaged", "short", "pause"] {
+            let dir = tmpdir(&format!("rehash-{case}"));
+            let part = part_path(&dir, "x.bin");
+            let target = dir.join("x.bin");
+            let bytes = match case { "damaged" => &b"xbc"[..], "short" => b"ab", _ => b"abc" };
+            std::fs::write(&part, bytes).unwrap();
+            match case {
+                "linked" => std::fs::hard_link(&part, &target).unwrap(),
+                "collision" => std::fs::write(&target, b"mine").unwrap(),
+                _ => {}
+            }
+            let rec = DlRecord {
+                id: "dl_1".into(),
+                url: "https://invalid.invalid/x.bin".into(),
+                name: "x.bin".into(),
+                folder: dir.to_string_lossy().into_owned(),
+                state: State::Verifying,
+                needs_login: true,
+                size: Some(3),
+                held: 3,
+                expected_sha256: Some(hash),
+                checksum_required: true,
+                ..DlRecord::default()
+            };
+            let store = StoreFile { version: 1, downloads: vec![rec] };
+            std::fs::write(dir.join(STORE_FILE), serde_json::to_vec(&store).unwrap()).unwrap();
+            let d = manager(&dir);
+            if case == "pause" { d.pause("dl_1").unwrap(); }
+            d.pump();
+            if case == "pause" {
+                assert_eq!(d.state_of("dl_1"), Some(State::Paused(PauseReason::User)));
+                assert!(!target.exists());
+                drop(d);
+                let restored = manager(&dir);
+                restored.resume("dl_1").unwrap();
+                wait_for(&restored, "finished").await;
+                assert_eq!(std::fs::read(&target).unwrap(), bytes);
+            } else if matches!(case, "ok" | "linked") {
+                wait_for(&d, "finished").await;
+                assert_eq!(std::fs::read(&target).unwrap(), bytes);
+            } else {
+                wait_for(&d, "error").await;
+                let error = if case == "damaged" { DlError::ChecksumMismatch } else { DlError::Permission };
+                assert_eq!(d.state_of("dl_1"), Some(State::Error(error)));
+                assert_eq!(std::fs::read(&part).unwrap(), bytes);
+                if case == "collision" {
+                    assert_eq!(std::fs::read(&target).unwrap(), b"mine");
+                    std::fs::remove_file(&target).unwrap();
+                    d.retry("dl_1").unwrap();
+                    wait_for(&d, "finished").await;
+                    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+                } else {
+                    assert!(!target.exists());
+                }
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checksum_rejects_corruption_in_a_previously_complete_segment() {
+        resume_ranges(true).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn each_segment_resumes_from_its_own_saved_offset() {
-        let dir = tmpdir("resume");
+        resume_ranges(false).await;
+    }
+
+    async fn resume_ranges(corrupt: bool) {
+        use sha2::{Digest, Sha256};
+        let dir = tmpdir(if corrupt { "resume-corrupt" } else { "resume" });
         let data = Arc::new(sample(BIG));
         let total = BIG as u64;
         let (port, stats) = serve(data.clone(), Mode::Normal).await;
@@ -1800,6 +1934,7 @@ mod tests {
             let (a, b) = (s.start as usize, s.pos as usize);
             part[a..b].copy_from_slice(&data[a..b]);
         }
+        if corrupt { part[0] ^= 1; }
         std::fs::write(part_path(&dir, "big.bin"), &part).unwrap();
         let mut sc = Sidecar::new(&url, "big.bin", Some(total), Some(ETAG.into()));
         sc.segments = segs.clone();
@@ -1808,6 +1943,8 @@ mod tests {
         let d = manager(&dir);
         let rec = DlRecord {
             id: "dl_1".into(),
+            checksum_required: corrupt,
+            expected_sha256: corrupt.then(|| Sha256::digest(&*data).into()),
             url: url.clone(),
             final_url: Some(url.clone()),
             name: "big.bin".into(),
@@ -1826,9 +1963,17 @@ mod tests {
             inner.live.insert("dl_1".into(), Live::default());
             inner.records.insert("dl_1".into(), rec);
         }
-        d.clone().transfer("dl_1".into()).await;
-        wait_for(&d, "finished").await;
-        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        if corrupt {
+            d.start_task(d.inner.lock().live.get_mut("dl_1").unwrap(), "dl_1", false);
+            wait_for(&d, "error").await;
+            assert_eq!(d.state_of("dl_1"), Some(State::Error(DlError::ChecksumMismatch)));
+            assert!(!dir.join("big.bin").exists());
+            assert!(part_path(&dir, "big.bin").exists());
+        } else {
+            d.clone().transfer("dl_1".into()).await;
+            wait_for(&d, "finished").await;
+            assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        }
         // Only what was missing was asked for, from each segment's own offset; the finished one not at all.
         let want: Vec<(u64, u64)> = segs.iter().filter(|s| s.pos <= s.end).map(|s| (s.pos, s.end)).collect();
         assert_eq!(want.len(), 3);
