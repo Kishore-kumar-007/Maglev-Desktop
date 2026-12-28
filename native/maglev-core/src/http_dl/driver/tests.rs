@@ -1515,6 +1515,18 @@ fn a_missing_folder_pauses_with_the_storage_unavailable_tag() {
 }
 
 #[test]
+fn http_only_uses_direct_storage_without_a_session() {
+    let (rt, dir) = (rt(), tmp("direct"));
+    let d = Downloads::http_only(rt.handle().clone(), &dir, &dir, None, tags(&["wifi_only"]));
+    assert!(d.session.is_none());
+    assert!(d.global_down_bps().is_none());
+    assert_eq!(d.target_free.load(Ordering::SeqCst), TARGET_NOT_STAGING);
+    assert!(d.blocked.lock().iter().any(|tag| tag == "wifi_only"));
+    drop(d);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn restore_brings_back_a_start_paused_download_paused() {
     let (rt, dir) = (rt(), tmp("restore"));
     let mk = |id: &str, state: State, start_paused: bool| DlRecord {
@@ -1534,7 +1546,7 @@ fn restore_brings_back_a_start_paused_download_paused() {
         ],
     };
     std::fs::write(dir.join(STORE_FILE), serde_json::to_vec(&file).unwrap()).unwrap();
-    let d = manager(&rt, &dir, &["wifi_only"]);
+    let d = Downloads::http_only(rt.handle().clone(), &dir, &dir, None, tags(&["wifi_only"]));
     assert_eq!(d.state_of("dl_sp"), Some(State::Paused(PauseReason::User)));
     assert_eq!(tag_of(&d, "dl_sp").as_deref(), Some("user"));
     assert_eq!(d.state_of("dl_q"), Some(State::Queued));

@@ -16,8 +16,8 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-010 | Done | Boost isolated in test engine startup. Both parallel retests passed D-001 |
 | MD-011 | Done | Linux storage tests passed. Cross-check E0463, native Windows pending |
 | MD-012 | Done | Gate JNI, compare Cargo trees and default build |
-| MD-013 | Active | Evaluate session-free HTTP and exercise real driver |
-| MD-014 | Pending | Design checksum and recovery contract |
+| MD-013 | Done | Evaluate session-free HTTP and exercise real driver |
+| MD-014 | Done | Design checksum and recovery contract |
 | MD-015 | Done | Locked npm install. Engine checks green except .so skip |
-| MD-016 | Pending | Regress, review and recover internal alpha |
+| MD-016 | Active | Regress, review and recover internal alpha |
 | MD-017 | Done | Reproduce startup hold setup in foreign-file fixture, retest in parallel |

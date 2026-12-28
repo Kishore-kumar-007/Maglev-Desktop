@@ -62,6 +62,21 @@ impl Downloads {
         Self::build(handle, Some(session), session_dir, default_dir, proxy, blocked)
     }
 
+    /// Direct filesystem downloads without torrent networking or its shared rate limiter.
+    /// Restores saved records. Call pump after configuring policy, then govern periodically.
+    pub fn http_only(
+        handle: Handle,
+        session_dir: &Path,
+        default_dir: &Path,
+        proxy: Option<String>,
+        blocked: Vec<String>,
+    ) -> Arc<Self> {
+        let downloads = Self::build(handle, None, session_dir, default_dir, proxy, blocked);
+        // There is no Android staging target. Avoid set_target_free's implicit pump on restore.
+        downloads.target_free.store(TARGET_NOT_STAGING, Ordering::SeqCst);
+        downloads
+    }
+
     pub(super) fn build(
         handle: Handle,
         session: Option<Arc<Session>>,

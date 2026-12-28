@@ -1740,7 +1740,7 @@ mod tests {
         let dir = tmpdir("e2e");
         let data = Arc::new(sample(BIG));
         let (port, stats) = serve(data.clone(), Mode::Normal).await;
-        let d = manager(&dir);
+        let d = Downloads::http_only(tokio::runtime::Handle::current(), &dir, &dir, None, Vec::new());
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
         let snap = wait_for(&d, "finished").await;
         assert_eq!(snap["downloaded"].as_u64(), Some(BIG as u64));

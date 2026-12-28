@@ -1653,7 +1653,7 @@ enum Streamed {
 
 pub struct Downloads {
     handle: Handle,
-    /// `None` only in unit tests. The session holds the global speed limiter shared with torrents.
+    /// `None` for HTTP-only use. The session holds the global speed limiter shared with torrents.
     session: Option<Arc<Session>>,
     session_dir: PathBuf,
     default_dir: PathBuf,
