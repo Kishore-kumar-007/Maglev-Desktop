@@ -183,3 +183,7 @@ stateDiagram-v2
 - `needs_link` with a record that never knew its size or ETag keeps the old comparison, which accepts any link. It was asked to stay as it was; `PartMatchesLink` names it as the one exception, and the stricter comparison is the fix if it should change. One guard sits in front of it, outside the model since the model has no pages: while bytes are held, a link read from another video (`another_video`) is refused with `FILE_CHANGED` and nothing changes (`refresh_url` in `driver/actions.rs`, tested in Rust). Such a record never resumes (`can_resume` needs a size or a validator), so a link it takes starts at byte 0 either way.
 - The size and ETag comparison itself (`link_matches`, `paused_link_fit`, Rust unit tests) and how the slices are chosen (`overlap_slices`, `complete_ranges`). The model only needs "the probe vouched for the file" or "it did not".
 - A local-network host the user allowed: the same host, or one of its pinned addresses, keeps the permission across a new link (`driver.rs`, tested in Rust).
+
+### Desktop SHA-256
+
+Checksum.cfg models complete direct parts, the worker generation and the publication decision. Begin reads from zero, Stop invalidates work on pause or process loss, Resume returns to the part, and Commit checks the current task under the driver lock. Mismatch retains bytes. The bounded model covers two interruptions. Filesystem identity, I/O and SHA-256 correctness require Rust tests.

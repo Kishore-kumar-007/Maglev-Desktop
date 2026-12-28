@@ -18,3 +18,4 @@ native/maglev-core/src/http_dl/machine.rs
 native/maglev-core/src/http_dl/rules.rs
 utils/browser/openBrowser.ts
 utils/downloadCopy.ts
+native/maglev-core/src/http_dl/driver/checksum.rs
