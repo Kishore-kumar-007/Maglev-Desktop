@@ -1,6 +1,8 @@
 # Desktop changelog
 
-## Unreleased
+## desktop-v0.0.1-alpha · Internal foundation
+
+No desktop application. Linux serial baseline passes, parallel D-001 open. Windows and three Node checks pending.
 
 - Added shared desktop planning, recovery and agent handoff instructions.
 

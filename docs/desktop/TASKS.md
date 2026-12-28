@@ -12,3 +12,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-006 | Done | Four shared skills and standalone commands validated |
 | MD-007 | Done | Antigravity resumed on feature/desktop-foundation (a51581135) and verified test-backup.py fixture HEAD/restored SHA match (96a013ee7); shared HEAD unchanged, see QA.md |
 | MD-008 | Pending | Phase 1 CLI downloads, restarts and verifies a file on both targets |
+| MD-009 | Done | Review MD-007, rerun recovery fixture and audit foundation tag triggers |
