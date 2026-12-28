@@ -14,7 +14,7 @@ cargo test --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-defa
 | Linux core | Check passed, parallel tests failed, serial passed | Commit, toolchain, exit status and test counts |
 | Native Windows core | Blocked | Windows version, target, build and test results |
 | Backup recovery | Passed | Restored commit, integrity checks and destination type |
-| AG takeover | Unrun | Independent command, result and updated handoff |
+| AG takeover | Passed | Fixture test-backup.py exit 0; fixture HEAD matches restored SHAs; shared HEAD unchanged (a51581135) |
 
 Cross-compilation alone cannot verify Windows runtime behavior. Record fixture results separately from real external-drive results.
 
@@ -48,3 +48,5 @@ Upstream sample at f393b70d6 with Node 26.15.1, `npm run check -- --area engine 
 MD-005 scripts/desktop/test-backup.py passed with fixture HEAD 37dc1f457abdec5567fc2ea448eecd755437fde7 including retained bare restore, fsck, archive regeneration, annotated fixture tag and build inclusion. Rejected missing mount, symlink, low space, unsafe ID, duplicate, forbidden path, corruption and recomputed checksums over wrong source. Host mount UUID confirmed locally. External checkpoint-f393b70d6 (81 MiB) restored f393b70d61d49bb21a142dc7ef506f35a873b900 in isolation. Bundle verification, fsck, source and document comparison and sha256sum -c passed. No approved builds.
 
 MD-006 four SKILL.md files passed quick_validate.py. scripts/desktop/workspace.sh passed. Direct fallback commands in START.md. Antigravity discovery and independent use pending MD-007.
+
+MD-007 Antigravity independently resumed on feature/desktop-foundation at a51581135a2a6789d170c7e9d93c9bcaf6bc4dfa (clean working tree, no staged or unstaged diffs) and ran `python3 scripts/desktop/test-backup.py` (exit 0, `Ran 1 test in 0.458s`, `OK`). Printed `Expected fixture HEAD 96a013ee76b1c87a2c0783cba5244e0f1f018d0c` matched every verified/restored SHA (`checkpoint-test` staging, verify, retained bare restore, and `desktop-v0.0.0`). Shared `HEAD` remained `a51581135a2a6789d170c7e9d93c9bcaf6bc4dfa`. Disposable temp fixture only; no external-drive write, push, release, or Phase 1 work performed.
