@@ -53,3 +53,6 @@ MD-007 Antigravity independently resumed on feature/desktop-foundation at a51581
 
 MD-009 reviewed Antigravity's three changes at a51581135 and repeated the fixture successfully (1eb9a7850a4fecb6d23d9e9c9832e365c9093aab). Four skills readable directly. This parent workspace did not auto-list them. Antigravity confirmed direct commands only. CI and Pages pushes filter branches, Android release pushes require v*. Both desktop-v tags stay local.
 MD-009 desktop-v0.0.1-alpha backed up and independently restored 5b04f25bac1af49758ab0b6e27a7bf327d91e6b9 from HDD. No builds.
+
+MD-010 at 6ae247237 isolated test passed, default suite 1259/1260. Temporary diagnostics showed installs 91 then 92 and relay runtime 92, concurrent engine session changes, zero live relay tickets and a second byte-count failure. Removed diagnostics. Test-only startup lock under verification.
+After the test-only engine.rs guard, both parallel runs passed D-001. First 1260/1260, second 1259/1260 due to a different startup assertion (D-002). MD-015 npm 12.2.3 with lockfile v3, npm ci --ignore-scripts --no-audit --no-fund --prefer-offline restored 588 packages after sandbox DNS failure. Original engine check now 28 passed, one partial skip (CI-built Android .so), zero failures. TypeScript, React and fonts resolved without Gradle or Android SDK installation.

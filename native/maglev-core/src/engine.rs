@@ -957,6 +957,10 @@ impl MaglevEngine {
         // A take-over of another app's files cut short by Android: a copy whose original is already deleted is renamed
         // into place before librqbit restores anything, and a half-written copy is deleted (its original is untouched).
         let recovered = crate::takeover::recover(&session_dir);
+        // Boost fixtures hold this lock while their process-wide counter and relay runtime
+        // must stay installed. A concurrent test engine otherwise replaces both on startup.
+        #[cfg(test)]
+        let boost_setup = crate::boost::test_lock();
         // Boost's mobile data count lives next to the session; read before any download may spend from it.
         crate::boost::init(&session_dir);
         let mut meta = MetaStore::load(&session_dir);
@@ -1029,6 +1033,8 @@ impl MaglevEngine {
         let handle = runtime.handle().clone();
         // librqbit may add extra peers over mobile data through Boost's relay while Boost holds it.
         crate::boost_torrent::install(handle.clone());
+        #[cfg(test)]
+        drop(boost_setup);
 
         let _ = librqbit::try_increase_nofile_limit();
 
