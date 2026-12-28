@@ -175,3 +175,41 @@ Artifacts downloaded to gitignored `desktop-package/hosted-4d5c843b8/{linux,wind
 Created local annotated tag `desktop-v0.1.0-alpha` at exact verified source commit `4d5c843b8ecff557abf03923d5a1d6d03a54b02c` (not pushed; no GitHub Release). Created and independently verified external HDD backup `desktop-v0.1.0-alpha` (88 MiB, `missing: []`, existing backups untouched) containing `history.bundle`, `source.tar`, `QA.md`, `CHANGELOG.md`, `manifest.json`, `SHA256SUMS`, `build-maglev-windows-x86_64.exe`, `build-maglev-linux-x86_64-desktop-v0.1.0-alpha.tar.gz` (preserving `+x`, Linux `build.txt`, `SHA256SUMS`), `build-maglev-windows-x86_64-desktop-v0.1.0-alpha-meta.zip`, and `build-desktop-v0.1.0-alpha-ci-evidence.zip`. `backup.py verify` passed (`history.bundle is okay`, `git fsck --full` over `52,751` objects, `source.tar` and doc comparisons, restored `4d5c843b8ecff557abf03923d5a1d6d03a54b02c`). All 9 `SHA256SUMS` entries passed; extracted `maglev-linux-x86_64` passed checksums and `--version`; `build-maglev-windows-x86_64.exe` matched hosted SHA-256.
 
 Open limitations retained: `D-004` (`MD-025`) exFAT/FAT32 checked downloads, physical Windows 10 testing, physical multi-drive transfers, real power-loss testing, and physical disk exhaustion testing. This post-backup receipt and Phase 2 GUI assessment (`docs/desktop/GUI.md`) sit after the `desktop-v0.1.0-alpha` tag.
+
+## Phase 2A evidence · 2026-12-28 (MD-026, MD-027, MD-028; local, unpushed, untagged)
+
+Baseline before refactor: branch `desktop-dev`, `HEAD` `8deec6eab` (ahead 1 of `origin/desktop-dev` / local tag `desktop-v0.1.0-alpha` at `4d5c843b8`). Pre-refactor external HDD backup `checkpoint-8deec6eab` created and verified (`scripts/desktop/backup.py verify` exit 0, `fsck` `52,759` objects, restored `8deec6eabf0b8c2f1a982e43cf94592ee16cb47e`). All prior backups untouched.
+
+### User-reported CLI fixes (MD-026)
+
+- **Duplicate completion line:** `desktop/cli/main.rs` previously emitted `msg` to stderr with a newline on TTY and again to stdout. Fixed via `clear_tty_line` (`\r\x1b[2K`, no newline) before printing once to stdout. Verified on a real Unix `pty.openpty()` session and redirected output in `scripts/desktop/test-cli.py`.
+- **Empty failure reason (`reason -`):** `terminal_error_message` and `run_foreground` no longer print `paused_by` on `error`/`needs_link` terminal states. Verified on `NOT_A_FILE` and `CHECKSUM` errors.
+- **Pause byte mismatch (`243683` vs `707795`):** `driver.rs` `write_record_sidecar` saved `live.parts.snapshot()` to `.maglev-dl.json` without updating `rec.held`. Updated `write_record_sidecar(rec: &mut DlRecord, live: &Live)` to sync `rec.held = sc.held()` on successful split flushes, and `Desktop::pause`/`pause_all`/`shutdown` sync sidecars after draining each job's `turn.lock()`. Verified with 4-connection split `pause.bin` (`6,553,600` bytes exact match across pause stdout JSON, `list --json`, and `info --json`).
+- **Human-readable SI formatting:** Added `desktop/engine/format.rs` (`B`, `KB`, `MB`, `GB`, `TB`, decimal SI `1 KB = 1,000 B`, speed, ETA, elapsed, %) with 2 unit tests; `--json` retains exact raw integer counts.
+- **Unsupported media links:** `driver/transfer.rs` maps both `ProbeFail::Html` and `ProbeFail::Playlist` to `NOT_A_FILE`; CLI now explains direct HTTP(S) downloads only for webpages and streaming playlists (mentioning `yt-dlp` is not included).
+
+### Multi-download engine, queue, events, and CLI (MD-027, MD-028)
+
+- Minimal core additions (`native/maglev-core/src/http_dl/driver*`): `DlRecord.priority` (`#[serde(default)]`, default `0`), `DownloadOptions.priority`, `Downloads` optional `ConnBudget` (`None` on Android; `set_conn_budget` gated under `#[cfg(feature = "desktop-cli")]` to avoid non-desktop dead-code warnings), `Live.reserved_conns`, and `(-priority, added_at, id)` sorting in `dispatch.rs`/`govern.rs` with per-host `continue` so other hosts proceed.
+- `desktop/engine/{mod,events,format,tests}.rs`: multi-download `Desktop` adapter with defaults `3` active, `4` conns/job, `12` global, `12` per host; independent per-job `pause`, `resume`, `retry`, `cancel(id, delete_files)`, `remove_completed`, `set_priority`, `pause_all`, `resume_all`, graceful idempotent `shutdown()`, and bounded `EventSubscription` (`mpsc` with `missed` counter + `watch` snapshot, 200 ms default progress throttle).
+- `desktop/cli/main.rs` (`maglev 0.1.1-alpha`): added `batch`, `queue`, `pause`, `pause-all`, `resume-all`, `cancel [--delete-files]`, `remove`, `--paused`, `--priority`, `--max-active`, `--max-global-conns`, `--max-per-host`, and `--json`. No daemon, no fake cross-process control, no Tauri/React/Vite/frontend dependencies.
+
+### Test results (Arch Linux, rustc 1.100.1, Python 3.14, CI=true, 203 pinned filter resources)
+
+- `scripts/desktop/check.sh` (`--no-default-features`, offline, locked, `-j 2`): `cargo check exit 0`, `1272 passed; 0 failed; 0 ignored` (48.32s, 0 doctests), `cargo test exit 0`.
+- `cargo test --offline --locked -j 2 --no-default-features --features desktop-cli --lib`: `1281 passed; 0 failed; 0 ignored` (48.55s; 1272 core + 9 `desktop::` tests: 2 format + 7 multi-download integration covering real 3-job overlap, 4th queued, advancement, pause isolation, manual pause persistence, `pause_all`/`resume_all`, priority order, same-name collisions, failure retry, cancel keeping `.part`, `v0.1.0-alpha` JSON compat, bounded lag `missed > 0`, per-host cap `max_overlap == 1`, 3 open/pump/shutdown cycles, non-zero aggregate speed `643,909 B/s`, and graceful shutdown preserving active/queued/failed jobs).
+- `cargo test --offline --locked -j 2 --no-default-features --features desktop-cli --bin maglev`: `5 passed; 0 failed; 0 ignored`.
+- `cargo check --offline --locked -j 2` (default Android/JNI features): exit `0` (re-check pending below after `#[cfg(feature = "desktop-cli")]` gate on `set_conn_budget`).
+- `python3 scripts/desktop/test-cli.py native/maglev-core/target/debug/maglev`: exit `0` (syntax/URL/duplicate flags, uppercase scheme, real PTY single-completion, `page` and `playlist.m3u8` `NOT_A_FILE`, direct/split/ignore/unknown/drop, collision/mismatch/`cancel` keeping `.part`, lock rejection, split 4-conn pause exact `6,553,600` B match + resume + SHA-256, retry after 404, abrupt kill + sidecar recovery, concurrent 4-URL `batch` with `--max-active 3` (`max_overlap = 4`), manual pause isolation, `pause-all`/`resume-all`, abrupt kill during concurrent `batch` + `queue` recovery, `remove` keeping file, `cancel --delete-files`).
+- Real hosted `v0.1.0-alpha` (`desktop-package/hosted-4d5c843b8/linux/maglev-linux-x86_64`) → Phase 2A debug `maglev` resume test: `v0.1.0-alpha` wrote store without `priority`, interrupted via `SIGINT`, Phase 2A loaded `priority = 0`, `state = paused`, reused `4,194,304` B (`Range: bytes=4194304-...`), and finished SHA-256 verified.
+- `rustfmt --edition 2021 --check` on all 5 `desktop/` `.rs` files, `bash -n scripts/desktop/package-cli.sh`, `py_compile scripts/desktop/test-cli.py`, `git diff --check`, and privacy scans: all clean.
+
+### Local runtime measurements (debug binary, Ryzen 3 7320U, 8 GB RAM, Arch KDE, 256 GB SSD, loopback HTTP)
+
+- Idle `maglev list --json` latency: `5.8 ms` (note: child `wait4` `ru_maxrss` inherited parent Python RSS so standalone idle binary RSS is measured on release below).
+- Unthrottled 3 × 32 MiB concurrent (`4` conns each, `12` global/per-host): `0.257 s` wall, `392.3 MB/s` aggregate, `12` peak server conns, `32,648 KB` peak `VmHWM`, `10` max threads, `0.37 s` sampled CPU.
+- Throttled 3-job concurrent (`4` conns each, `8 ms`/64 KiB chunk): `12` peak server conns, `26,840 KB` peak `VmHWM`, `11` max threads, `7.5 ms` `SIGINT` graceful drain + persist + exit (`rc=130`).
+
+### Pending
+
+- Release `package-cli.sh` verification, hosted Windows Server 2025 CI for Phase 2A (not pushed), local `desktop-v0.1.1-alpha` tag (not created), GUI implementation (not started), `D-004` (`MD-025`), physical Windows 10, multi-drive, real power loss, and disk exhaustion.

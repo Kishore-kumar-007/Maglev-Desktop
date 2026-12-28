@@ -32,3 +32,6 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-008a | Done | HTTP adapter and foreground CLI. Build and exercise locked state |
 | MD-008b | Done | Linux process suite and release packaging passed. Workflow lint passed |
 | MD-008c | Done | Push 4d5c843b8 to desktop-dev, run 52335739921 green on Ubuntu 24.04 & Windows 2025, artifacts/checksums/live HTTPS/external backup verified, local tag desktop-v0.1.0-alpha created (unpushed), see QA.md |
+| MD-026 | Done | Phase 2A CLI fixes (single TTY/redirected completion, no empty `reason -`, split-pause `rec.held` sync at 6,553,600 B, SI units, media-link explanation); unit 5/5 & `test-cli.py` pass, see QA.md |
+| MD-027 | Done | Multi-download `Desktop` adapter, optional core `ConnBudget` & priority sort, bounded `EventSubscription`, 9/9 `desktop::` tests, `1281/1281` desktop-cli & `1272/1272` no-default pass, see QA.md |
+| MD-028 | Active | `batch`/`queue`/`pause`/`pause-all`/`resume-all`/`cancel`/`remove`/`--json`, 18 scenarios, real v0.1.0-alpha compat & debug perf done; awaiting release `package-cli.sh`, final backup & push-readiness report |
