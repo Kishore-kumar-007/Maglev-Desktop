@@ -30,4 +30,5 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-024 | Done | Sanitized publication, hosted checks and checkpoint-49ffb3d79 verified |
 | MD-025 | Pending | D-004 investigated. Model crash-safe no-replace publication and test exFAT and FAT32 before implementation |
 | MD-008a | Done | HTTP adapter and foreground CLI. Build and exercise locked state |
-| MD-008b | Active | Separate process HTTP acceptance and native CI packages |
+| MD-008b | Done | Linux process suite and release packaging passed. Workflow lint passed |
+| MD-008c | Pending | Review proposed push separately, verify hosted Linux and Windows CLI artifacts before tagging |

@@ -130,3 +130,7 @@ MD-024 receipt. External checkpoint-49ffb3d79 create and independent verify exit
 MD-008a Linux debug executable f65a1c221 passed compiled process acceptance including Ctrl+C, owner exclusion, 720896 previously saved bytes reused, SHA-256, segmented transfers, dropped connection, unknown size, ignored ranges, duplicate filename and wrong digest. Windows executable pending.
 
 MD-008b expanded process acceptance passed after waiting for active transfer writes before unlocking. Retry after HTTP 404 and restart from a committed sidecar after forced process termination both passed. Original cases still passed, including resume at 720896.
+
+Locked Linux no-default --features desktop-cli --lib suite with CI=true and pinned filter resources passed 1272/1272, zero ignored, 47.09s. Workflow actionlint and packaging shell syntax passed. New Windows and hosted Linux executable tests have not run. MD-018 concerns the pre-CLI engine.
+
+At 588585b4d the Linux package script passed with two jobs, release LTO disabled and 16 codegen units locally for memory. All compiled process scenarios passed again, including resume at offset 720896 and forced shutdown recovery. Binary and build.txt checksums passed. Five compiler warnings remain. Backup fixture recovered be4695077023505f90b9c0005ef92830b0c8c43c. No hosted CLI, live HTTPS, physical disk exhaustion or Windows hardware verification.

@@ -2,8 +2,10 @@
 
 ## Unreleased · desktop-dev
 
+- Added the foreground maglev CLI with persistent HTTP jobs, pause, resume, retry, progress and optional SHA-256. Linux executable passed local acceptance. Hosted packages pending.
+
 - Added native Linux and Windows Rust jobs and read-only inspection from Arch. Hosted results pending.
-- Direct HTTP-only downloads can verify an expected SHA-256 before publishing, including after resume. No CLI or GUI.
+- Direct HTTP-only downloads can verify an expected SHA-256 before publishing, including after resume.
 
 ## desktop-v0.0.2-alpha · Internal engine checkpoint
 
