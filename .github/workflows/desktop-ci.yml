@@ -92,7 +92,7 @@ jobs:
         run: |
           if test -f desktop-test.log; then
             awk '/^test result:|^cargo (test|check) exit |^error\[E[0-9]+\]|^test .* FAILED/ ||
-                 /^test (platform::|takeover::|relocate::|http_dl::.*(http_only|checksum|four_parts|restore|sanitise_prefixes))/ {print}' desktop-test.log >> desktop-report.txt
+                 /^test (platform::|takeover::|relocate::|http_dl::driver::desktop::|http_dl::.*(http_only|checksum|four_parts|restore|sanitise_prefixes))/ {print}' desktop-test.log >> desktop-report.txt
           fi
           cat desktop-report.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

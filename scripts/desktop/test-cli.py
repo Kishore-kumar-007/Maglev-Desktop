@@ -83,6 +83,8 @@ class Fixture(BaseHTTPRequestHandler):
                     if pos >= 1048576:
                         partial.set()
                     time.sleep(0.03)
+                elif self.path.startswith("/batch_k"):
+                    time.sleep(0.03)
                 elif self.path.startswith("/batch"):
                     time.sleep(0.015)
                 elif self.path.startswith("/drop") and a == 0 and pos >= 1048576:

@@ -15,6 +15,10 @@ try {
         Write-Output "cargo $action exit $status"
         if ($status) { $result = $status }
     }
+    cargo test --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-default-features --features desktop-cli --lib
+    $status = $LASTEXITCODE
+    Write-Output "cargo test desktop-cli lib exit $status"
+    if ($status) { $result = $status }
 } finally {
     Pop-Location
 }
