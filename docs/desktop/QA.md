@@ -126,3 +126,5 @@ Corrected run 52325358978 attempt 1. Both logs and downloaded reports matched th
 Disposable recovery fixture passed at 2612ef7586bb0cb4121c5fd87f5b1db2ee0be901. Local Git settings, private mapping and hooks are outside committed backups. Re-establish privacy protections before working from a restore.
 
 MD-024 receipt. External checkpoint-49ffb3d79 create and independent verify exited 0. Both restored 49ffb3d79a463adaac3094f1d46e5878c9c19251. Bundle, isolated fsck, checksums, archive and QA/changelog comparison passed. No approved binaries. Only this receipt and handoff follow the checkpoint.
+
+MD-008a Linux debug executable f65a1c221 passed compiled process acceptance including Ctrl+C, owner exclusion, 720896 previously saved bytes reused, SHA-256, segmented transfers, dropped connection, unknown size, ignored ranges, duplicate filename and wrong digest. Windows executable pending.
