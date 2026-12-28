@@ -19,7 +19,8 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-013 | Done | Evaluate session-free HTTP and exercise real driver |
 | MD-014 | Done | Design checksum and recovery contract |
 | MD-015 | Done | Locked npm install. Engine checks green except .so skip |
-| MD-016 | Active | Linux regression passed. Verify HDD recovery for the internal tag |
+| MD-016 | Done | Linux regression and both internal tag restores verified in QA.md |
 | MD-017 | Done | Reproduce startup hold setup in foreign-file fixture, retest in parallel |
 | MD-018 | Blocked | Native Windows 10 verification. Follow QA.md on Windows, record compiler and runtime separately |
 | MD-019 | Pending | Model and implement the MD-014 integrity contract before verified CLI completion |
+| MD-020 | Pending | Independent Antigravity review of the alpha restore and tag SHA |

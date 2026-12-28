@@ -89,3 +89,5 @@ Second parallel run also 1263/1263. Default locked check passed. GNU Windows ret
 Clippy --tests --no-deps (locked, two jobs, no defaults) exited 0 with 70 warnings. The separate upstream nonblocking library command with -- -D warnings exited 101 with 34 diagnostics starting at engine/add.rs:391 (unused explicit). Compared reported source locations with git diff -U0 desktop-v0.0.1-alpha. None on added lines. These remain open.
 
 Final --test-threads=1 run passed 1263/1263 in 211.39 seconds. Both parallel runs passed in 46.96 and 46.81 seconds respectively. No changes to vendors, workflows, Android modules or npm lockfile. Internal tag is for Linux-tested engine source only.
+
+MD-016 receipt. HDD desktop-v0.0.2-alpha independently recovered 1eec6abfb59ca3034606239b0e35f5e7af8bf2ad matching the annotated tag. The foundation and engine versions each passed bundle verification, isolated bare restore, fsck, archive and docs comparison and sha256sum -c. Both manifests explicitly record no approved builds. This post-backup receipt is outside the tag.
