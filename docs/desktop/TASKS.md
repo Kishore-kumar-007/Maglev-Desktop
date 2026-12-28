@@ -26,4 +26,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-020 | Done | Antigravity independently verified external HDD desktop-v0.0.2-alpha (`backup.py verify` exit 0, fsck 52502 objects); restored SHA matches tag and expected 1eec6abfb59ca3034606239b0e35f5e7af8bf2ad; shared HEAD unchanged at 40d5f81dd, see QA.md |
 | MD-021 | Done | Audit inherited Actions, pin hosted jobs, validate workflow and native storage fixtures |
 | MD-022 | Done | Read-only gh helpers and shared skill, exercise errors and SHA checks |
-| MD-023 | Active | Local validation green with Clippy warnings. Verify external checkpoint and review proposed public push |
+| MD-023 | Done | Linux and fixture checks passed, HDD checkpoint-db0e8f511 recovered. Local push review only |

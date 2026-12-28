@@ -110,3 +110,5 @@ Arch Linux rustc 1.100.1, scripts/desktop/check.sh with cached crates, two jobs,
 actionlint 1.7.12, bash -n, two ci.py mocks, targeted rustfmt and git diff --check passed. The disposable backup exercise recovered 5394b7ae6a5dde533103fd06427db74a3d74c273. Report retrieval from GitHub still requires an approved push.
 
 Locked no-default Clippy --tests --no-deps exited 0 with 70 warnings (same count as MD-016). The no-default Linux graph includes sha2 0.11.0 and same-file 1.0.6 with no JNI. npm run check -- --area engine,downloads --no-models --jobs 1 --quiet passed 54/54. Sandbox Java detection failed. Host Java 21 rerun of link-downloads/Checksum.cfg passed 22 states. No Android binaries built or device checks performed.
+
+MD-023 HDD receipt. checkpoint-db0e8f511 create and separate verify both exited 0. Restored db0e8f5112b2b63599eb757d376cca8ce42959e4 matched audited HEAD. SHA256SUMS, inventory, Git bundle, isolated bare fsck, regenerated source archive and QA/changelog comparison passed. No approved builds. Only the subsequent documentation receipt is outside the checkpoint.
