@@ -1,5 +1,5 @@
 # Current handoff
 
-Codex writing on feature/desktop-foundation from 7148be44b. MD-006 active. See TASKS and QA for checkpoints.
+Codex writing on feature/desktop-foundation from 7148be44b. MD-006 skills validated. MD-003 retry fetching dependencies after sandbox DNS failure. Windows unavailable. See QA.md for scripts and results.
 
-MD-005 scripts/desktop backup fixtures passed, real checkpoint after skills. MD-003 host compilation pending. Add four .agents/skills entries, check metadata and run shared status and verification commands.
+Next run scripts/desktop/workspace.sh and review the baseline diff before the MD-005 external checkpoint. MD-007 reserved for Antigravity.
