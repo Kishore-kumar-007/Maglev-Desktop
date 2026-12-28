@@ -140,8 +140,7 @@ pub enum Mp4TagError {
 
 /// Splits a write error into "the storage is full" and everything else. Kotlin shows a different message for each.
 fn io_error(e: &io::Error) -> Mp4TagError {
-    let full = e.kind() == io::ErrorKind::StorageFull
-        || matches!(e.raw_os_error(), Some(code) if code == libc::ENOSPC || code == libc::EDQUOT);
+    let full = crate::platform::storage_full(e);
     if full {
         Mp4TagError::NoSpace
     } else {

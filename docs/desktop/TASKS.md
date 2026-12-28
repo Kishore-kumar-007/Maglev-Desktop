@@ -14,7 +14,7 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-008 | Pending | Phase 1 CLI downloads, restarts and verifies a file on both targets |
 | MD-009 | Done | Review MD-007, rerun recovery fixture and audit foundation tag triggers |
 | MD-010 | Done | Boost isolated in test engine startup. Both parallel retests passed D-001 |
-| MD-011 | Active | Audit Windows and test portable file operations |
+| MD-011 | Done | Linux storage tests passed. Cross-check E0463, native Windows pending |
 | MD-012 | Active | Gate JNI, compare Cargo trees and default build |
 | MD-013 | Pending | Evaluate session-free HTTP and exercise real driver |
 | MD-014 | Pending | Design checksum and recovery contract |

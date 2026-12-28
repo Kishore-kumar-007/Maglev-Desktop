@@ -37,7 +37,12 @@ pub(super) fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
         wanted
     } else {
         let name = unique_name(&wanted, |n| final_path(&folder, n).exists());
-        std::fs::rename(&part, final_path(&folder, &name)).map_err(|e| e.to_string())?;
+        let target = final_path(&folder, &name);
+        #[cfg(windows)]
+        let moved = crate::platform::windows::rename_new(&part, &target);
+        #[cfg(unix)]
+        let moved = std::fs::rename(&part, &target);
+        moved.map_err(|e| e.to_string())?;
         name
     };
     let _ = std::fs::remove_file(sidecar_path(&folder, &old));

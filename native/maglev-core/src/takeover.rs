@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use crate::platform::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -314,7 +314,19 @@ pub struct Stamp {
 impl Stamp {
     pub fn of(file: &File) -> io::Result<Stamp> {
         let m = file.metadata()?;
-        Ok(Stamp { size: m.len(), mtime_s: m.mtime(), mtime_ns: m.mtime_nsec() })
+        #[cfg(unix)]
+        let (mtime_s, mtime_ns) = {
+            use std::os::unix::fs::MetadataExt;
+            (m.mtime(), m.mtime_nsec())
+        };
+        #[cfg(windows)]
+        let (mtime_s, mtime_ns) = {
+            use std::os::windows::fs::MetadataExt;
+            // FILETIME ticks are 100 ns since 1601. Preserve subsecond identity.
+            let ticks = m.last_write_time();
+            ((ticks / 10_000_000) as i64 - 11_644_473_600, (ticks % 10_000_000) as i64 * 100)
+        };
+        Ok(Stamp { size: m.len(), mtime_s, mtime_ns })
     }
 }
 
@@ -358,6 +370,9 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
         // filter has allowed renameat2 since it began in Android 8 (bionic SECCOMP_WHITELIST.TXT), and Android 7 has
         // no filter, so an old phone answers with an error (ENOSYS) and never kills the app.
     }
+    #[cfg(windows)]
+    return crate::platform::windows::rename_new(from, to);
+    #[cfg(unix)]
     match std::fs::hard_link(from, to) {
         Ok(()) => std::fs::remove_file(from),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
@@ -573,6 +588,7 @@ mod tests {
     // One file, one key: a symlinked folder, a folder not made yet, trailing slashes and Android's other names for
     // shared storage all come out as the same name.
     #[test]
+    #[cfg(unix)]
     fn claim_keys_name_one_file_one_way() {
         let d = tmp("claim-key");
         let real = d.join("real");

@@ -26,6 +26,7 @@ pub mod mp3;
 pub mod mp4_tags;
 pub mod mp4_text;
 pub mod peer_diag;
+mod platform;
 pub mod ogg_opus;
 pub mod priority;
 pub mod readiness;

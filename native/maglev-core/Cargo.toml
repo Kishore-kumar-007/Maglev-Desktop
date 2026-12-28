@@ -58,6 +58,9 @@ mp3lame-sys = "=0.2.0"
 # with, already in the graph; its backend feature is chosen by librqbit's `rust-tls`, so none is named here.
 sha1w = { package = "librqbit-sha1-wrapper", version = "=9.1.0", default-features = false }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 # Only to build librqbit's connect errors in the reachability tests (`peer_diag.rs`); both are already in the tree.
 librqbit-dualstack-sockets = "0.7"

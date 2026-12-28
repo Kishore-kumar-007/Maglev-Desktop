@@ -15,3 +15,11 @@ Check Windows free-space reporting, different volumes, reserved filenames, rando
 - Prefer a thin Rust adapter and existing state subject to restart evidence. Defer Tauri 2, React, TypeScript and additional persistence. No engine changes in this audit.
 
 Two concrete integration constraints in driver/manager.rs and driver.rs matter for MD-008. Public Downloads::new requires an Arc<Session> even for direct links. The optional-session builder is module-private. Kotlin supplies retained secret links, so start with stable unsigned URLs and require fresh authorization when needed. parse_options rejects expected_hash as Unsupported. The CLI must independently compare SHA-256 against a trusted digest and avoid exposing a failed file as verified.
+
+## Phase 0.5 storage audit
+
+MD-011 replaces the earlier Windows fallbacks. platform.rs shares positional reads and writes with takeover and HTTP. Windows uses seek_read/seek_write, checked offsets and zero-progress errors. FILETIME preserves timestamp precision. Win32 volume queries use the closest existing folder and volume GUIDs, conservatively grouping unknown volumes. Unknown capacity still follows the engine's permissive policy. Windows final moves use MoveFileExW without replacement. Relocation copies only across devices on Windows. Copy fallback now claims a new target exclusively on all platforms. Same-volume Unix rename behavior stays unchanged.
+
+The public filename sanitizer strips paths and forbidden characters. Windows additionally treats spaced device stems and superscript digits as reserved. Future callers still need directory confinement, case-insensitive collision tests and long-path checks. No resumable cross-volume copy journal exists. Abrupt exit during copy can leave both source and partial destination. Metadata replacement in meta.rs uses staged rename, which may fail on open handles. Test sidecar recovery on NTFS before support claims.
+
+Reviewed vendored librqbit storage/filesystem/{fs,opened_file,sparse}.rs. Windows branches exist, including positional writes without zero-progress handling in the vendor loop. No vendor edits. Audit native LAME C build, TLS roots, Boost's /dev/urandom fallback and Windows path fixtures separately before shipping. Win32 signatures checked against windows-sys 0.61.2 src/Windows/Win32/Storage/FileSystem/mod.rs from the lockfile.

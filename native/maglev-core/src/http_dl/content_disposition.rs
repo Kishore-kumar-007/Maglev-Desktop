@@ -177,10 +177,16 @@ pub fn sanitize_filename(raw: &str) -> String {
         return FALLBACK_NAME.to_string();
     }
     let stem_lower = s.split('.').next().unwrap_or("").to_ascii_lowercase();
-    if RESERVED.contains(&stem_lower.as_str()) {
+    if RESERVED.contains(&stem_lower.as_str()) || cfg!(windows) && windows_device(&stem_lower) {
         s.insert(0, '_');
     }
     truncate_keeping_extension(&s, MAX_NAME_BYTES)
+}
+
+// Windows also recognizes superscript device digits and spaces before an extension.
+fn windows_device(stem: &str) -> bool {
+    let stem = stem.trim_end_matches(' ');
+    RESERVED.contains(&stem) || matches!(stem, "com¹" | "com²" | "com³" | "lpt¹" | "lpt²" | "lpt³" | "conin$" | "conout$")
 }
 
 /// Zero-width and bidi control characters hide the real extension of a file.
@@ -464,6 +470,11 @@ mod tests {
 
     #[test]
     fn sanitise_prefixes_reserved_device_names() {
+        assert!(windows_device("com¹"));
+        assert!(windows_device("aux "));
+        assert!(!windows_device("auxiliary"));
+        #[cfg(windows)]
+        assert_eq!(sanitize_filename("LPT².txt"), "_LPT².txt");
         assert_eq!(sanitize_filename("CON.txt"), "_CON.txt");
         assert_eq!(sanitize_filename("nul"), "_nul");
         assert_eq!(sanitize_filename("console.txt"), "console.txt");

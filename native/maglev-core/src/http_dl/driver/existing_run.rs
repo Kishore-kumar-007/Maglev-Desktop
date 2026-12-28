@@ -337,7 +337,7 @@ impl Downloads {
     /// is dropped and the download gets a new name beside the file, with a notice saying why. Blocking; call from IO.
     pub fn take_over_part(self: &Arc<Self>, id: &str, io: &mut dyn crate::takeover::ProviderIo) -> Result<(), EngineError> {
         use crate::takeover::{claim, rename_no_replace, run_tag, temp_path, unchanged, Stamp};
-        use std::os::unix::fs::FileExt;
+        use crate::platform::FileExt;
         let Some((existing, name, folder, total, validator, url, side_url, auth, hdrs)) = self.update(id, |r, l| {
             (
                 r.existing.clone(),
@@ -529,7 +529,7 @@ impl Downloads {
         let slice = if track.fmp4 { &data[..] } else { super::stream_run::strip_ts_prefix(&data) };
         let mut tail = vec![0u8; n as usize];
         let read = {
-            use std::os::unix::fs::FileExt;
+            use crate::platform::FileExt;
             file.read_exact_at(&mut tail, bytes - n)
         };
         read.is_ok() && stream::plan::last_segment_matches(saved, slice, &tail)

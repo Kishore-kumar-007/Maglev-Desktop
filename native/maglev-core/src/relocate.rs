@@ -120,14 +120,14 @@ pub fn plan_moves(old_folder: &Path, new_folder: &Path, rels: &[PathBuf]) -> Vec
 pub fn move_error(e: &std::io::Error) -> (ErrorCode, String) {
     match e.raw_os_error() {
         // ENOSPC, EDQUOT
-        Some(28) | Some(122) => {
+        _ if crate::platform::storage_full(e) => {
             return (
                 ErrorCode::DiskFull,
                 "Not enough space to move the files. Free up some space, then try again.".to_string(),
             )
         }
         // EPERM, EACCES, EROFS
-        Some(1) | Some(13) | Some(30) => {
+        Some(1) | Some(13) | Some(30) if cfg!(unix) => {
             return (
                 ErrorCode::Permission,
                 "Maglev can't write to that folder. Pick another folder and try again.".to_string(),
@@ -179,7 +179,7 @@ pub fn resolve_type_subfolder(
     let candidate = base.join(&clean);
     match probe_writable(&candidate) {
         Ok(()) => Ok((candidate, Some(clean), false)),
-        Err(e) if matches!(e.raw_os_error(), Some(28) | Some(122)) => Err(e),
+        Err(e) if crate::platform::storage_full(&e) => Err(e),
         Err(_) => Ok((base.to_path_buf(), Some(clean), true)),
     }
 }
@@ -204,16 +204,17 @@ pub fn resolve_type_subfolder_in(
     let rel = format!("{outer}/{inner}");
     match probe_writable(&candidate) {
         Ok(()) => Ok((candidate, Some(rel), false)),
-        Err(e) if matches!(e.raw_os_error(), Some(28) | Some(122)) => Err(e),
+        Err(e) if crate::platform::storage_full(&e) => Err(e),
         Err(_) => Ok((base.to_path_buf(), Some(rel), true)),
     }
 }
 
 /// Copies `from` to `to` in `COPY_CHUNK` pieces, then fsyncs. A failed copy removes the partial target.
 pub fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<()> {
+    // Cleanup is only safe after this call created its destination.
+    let mut src = std::fs::File::open(from)?;
+    let mut dst = std::fs::File::create_new(to)?;
     let result = (|| {
-        let mut src = std::fs::File::open(from)?;
-        let mut dst = std::fs::File::create(to)?;
         let mut buf = vec![0u8; COPY_CHUNK];
         loop {
             let n = src.read(&mut buf)?;
@@ -225,6 +226,8 @@ pub fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std
         }
         dst.sync_all()
     })();
+    drop(dst);
+    drop(src);
     if result.is_err() {
         let _ = std::fs::remove_file(to);
     }
@@ -248,6 +251,8 @@ pub fn move_file_with(
             progress.add(len);
             Ok(())
         }
+        #[cfg(windows)]
+        Err(e) if e.kind() != std::io::ErrorKind::CrossesDevices => Err(e),
         Err(_) => {
             copy_file_chunked(from, to, progress)?;
             if let Err(e) = std::fs::remove_file(from) {
@@ -261,6 +266,9 @@ pub fn move_file_with(
 }
 
 pub fn move_file(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<()> {
+    #[cfg(windows)]
+    return move_file_with(from, to, progress, crate::platform::windows::rename_new);
+    #[cfg(unix)]
     move_file_with(from, to, progress, |a, b| std::fs::rename(a, b))
 }
 
@@ -424,9 +432,11 @@ mod tests {
 
     #[test]
     fn error_codes_for_io_errors() {
-        let full = std::io::Error::from_raw_os_error(28);
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
         assert_eq!(move_error(&full).0, ErrorCode::DiskFull);
+        #[cfg(unix)]
         let denied = std::io::Error::from_raw_os_error(13);
+        #[cfg(unix)]
         assert_eq!(move_error(&denied).0, ErrorCode::Permission);
         let kind = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
         assert_eq!(move_error(&kind).0, ErrorCode::Permission);
@@ -457,6 +467,21 @@ mod tests {
     }
 
     #[test]
+    fn fallback_never_truncates_or_cleans_up_an_existing_target() {
+        let dir = temp_dir("collision");
+        let (src, dst) = (dir.join("source"), dir.join("taken"));
+        write(&dst, b"original");
+        let p = MoveProgress::default();
+        assert!(copy_file_chunked(&src, &dst, &p).is_err());
+        write(&src, b"new");
+        let result = move_file_with(&src, &dst, &p, |_, _| Err(std::io::ErrorKind::CrossesDevices.into()));
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(src).unwrap(), b"new");
+        assert_eq!(std::fs::read(dst).unwrap(), b"original");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn move_uses_rename_when_it_works() {
         let dir = temp_dir("rename");
         let from = dir.join("a/f.bin");
@@ -478,8 +503,7 @@ mod tests {
         write(&from, &data);
         let to = dir.join("other/f.bin");
         let p = MoveProgress::new(data.len() as u64);
-        // 18 is EXDEV
-        move_file_with(&from, &to, &p, |_, _| Err(std::io::Error::from_raw_os_error(18))).unwrap();
+        move_file_with(&from, &to, &p, |_, _| Err(std::io::ErrorKind::CrossesDevices.into())).unwrap();
         assert!(!from.exists(), "the source is removed after the copy");
         assert_eq!(std::fs::read(&to).unwrap(), data);
         assert_eq!(p.fraction(), 1.0);

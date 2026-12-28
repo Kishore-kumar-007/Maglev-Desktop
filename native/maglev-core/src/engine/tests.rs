@@ -1044,6 +1044,7 @@ impl ProviderIo for PathIo {
 }
 
 /// Adds the three-file torrent over files this process can read but not write (another app's, as Android sees it).
+#[cfg(unix)]
 fn add_over_foreign(name: &str, theirs: &[(&str, Vec<u8>)]) -> (Arc<MaglevEngine>, std::path::PathBuf, String, std::path::PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let (engine, base) = debrid_test_engine(name);
@@ -1069,6 +1070,7 @@ fn add_over_foreign(name: &str, theirs: &[(&str, Vec<u8>)]) -> (Arc<MaglevEngine
 
 // Continue: a matching file of another app's becomes Maglev's with the same bytes; one that matches nothing stays
 // exactly as it was and is asked about once the torrent is added; no copy or journal is left behind.
+#[cfg(unix)]
 #[test]
 fn continue_takes_over_matching_files_and_leaves_the_rest_for_the_question() {
     let theirs = vec![9u8; 16_384];
@@ -1106,6 +1108,7 @@ fn continue_takes_over_matching_files_and_leaves_the_rest_for_the_question() {
 
 // Every file of another app's differs from the torrent's: nothing is Maglev's to check, so the question is asked at
 // once and the torrent never shows as finished with nothing selected. The files stay as they were.
+#[cfg(unix)]
 #[test]
 fn continue_with_no_matching_file_asks_and_never_finishes_with_nothing_selected() {
     let a = vec![8u8; 16_384];
@@ -1134,6 +1137,7 @@ fn continue_with_no_matching_file_asks_and_never_finishes_with_nothing_selected(
 // Another app makes a file again at a name right after Maglev deleted its original there, and a later file can't be
 // deleted, so the run stops. Maglev's copy (the only one of the deleted file) is put beside the new file, and Continue
 // again never writes over it.
+#[cfg(unix)]
 #[test]
 fn a_file_made_again_at_its_name_never_costs_the_only_copy() {
     use std::os::unix::fs::PermissionsExt;
@@ -1168,6 +1172,7 @@ fn a_file_made_again_at_its_name_never_costs_the_only_copy() {
 
 // The provider fails to open a matching file again just before its delete: the file isn't called different, the run
 // stops as "No access", and no copy is left behind.
+#[cfg(unix)]
 #[test]
 fn a_provider_that_fails_on_the_second_look_never_marks_the_file_different() {
     struct SecondOpenFails(u32);
@@ -1194,6 +1199,7 @@ fn a_provider_that_fails_on_the_second_look_never_marks_the_file_different() {
 }
 
 // Another run (a second torrent, or a file link) is taking over the same file: this one waits, touching nothing.
+#[cfg(unix)]
 #[test]
 fn one_file_is_taken_over_by_one_run_at_a_time() {
     let (engine, base, id, dir) = add_over_foreign("take-over-shared", &[("a.bin", vec![1u8; 16_384])]);
@@ -1233,6 +1239,7 @@ fn an_add_waits_while_a_take_over_works_on_its_files() {
 // A file link's Continue claims its download and its file, the way `take_over_part` does, here through a symlinked
 // spelling of the folder: a torrent with that file is still refused, so the claim is on the file, not on how its path
 // was written.
+#[cfg(unix)]
 #[test]
 fn a_file_link_take_over_keeps_a_torrent_add_off_its_file() {
     let (engine, base) = debrid_test_engine("take-over-link-add");
@@ -1301,6 +1308,7 @@ fn a_pending_add_waits_for_a_take_over_then_goes_through() {
 
 // The last look at the original and its delete follow each other with nothing saved between: the journal already says
 // "deleting" when the original is looked at, so Android closing Maglev in between sends start-up to look again.
+#[cfg(unix)]
 #[test]
 fn the_journal_says_deleting_before_the_last_look() {
     struct Watch {
@@ -1330,6 +1338,7 @@ fn the_journal_says_deleting_before_the_last_look() {
 
 // Removing a torrent whose take-over Android cut short leaves nothing behind: a copy whose original is gone is put in
 // place first, one whose original is there is deleted, and the record goes.
+#[cfg(unix)]
 #[test]
 fn removing_a_torrent_clears_its_take_over() {
     use crate::takeover::{journal_path, run_tag, temp_path, Entry, Journal, Stamp, Step};
@@ -1354,6 +1363,7 @@ fn removing_a_torrent_clears_its_take_over() {
 }
 
 // No access through the provider: nothing changes and the sheet can say why.
+#[cfg(unix)]
 #[test]
 fn continue_without_access_changes_nothing() {
     struct NoAccess;
@@ -1379,6 +1389,7 @@ fn continue_without_access_changes_nothing() {
 
 // An error after `m.takeover` is persisted (such as journal persistence failing) clears `m.takeover`, leaves the
 // torrent in its held choice state (not stuck in Checking), and lets a subsequent retry succeed.
+#[cfg(unix)]
 #[test]
 fn take_over_error_clears_checking_state_and_allows_retry() {
     struct BlockJournalOnOpen {
@@ -1417,6 +1428,7 @@ fn take_over_error_clears_checking_state_and_allows_retry() {
 
 // If journal persistence fails after a provider delete, unswapped `Copied` temp files are dropped and `m.takeover` is
 // cleared, while the `Deleting`/`Gone` copy whose original was deleted stays intact for recovery on retry.
+#[cfg(unix)]
 #[test]
 fn take_over_error_after_delete_drops_unswapped_copies_and_keeps_gone_copy() {
     use std::os::unix::fs::PermissionsExt;
@@ -1914,6 +1926,7 @@ fn single_file_torrent(piece: &[u8]) -> Vec<u8> {
     t
 }
 
+#[cfg(unix)]
 #[test]
 fn new_folder_after_single_file_takeover_mismatch_restores_the_file() {
     use std::os::unix::fs::PermissionsExt;
@@ -1995,6 +2008,7 @@ fn new_folder_after_single_file_takeover_mismatch_restores_the_file() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+#[cfg(unix)]
 #[test]
 fn new_folder_after_multi_file_takeover_mismatch_preserves_skipped_files_and_user_pause() {
     use std::os::unix::fs::PermissionsExt;

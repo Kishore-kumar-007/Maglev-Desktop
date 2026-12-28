@@ -52,8 +52,7 @@ pub enum OpusError {
 
 /// Splits a write error into "the storage is full" and everything else. Kotlin shows a different message for each.
 fn io_error(e: &std::io::Error) -> OpusError {
-    let full = e.kind() == std::io::ErrorKind::StorageFull
-        || matches!(e.raw_os_error(), Some(code) if code == libc::ENOSPC || code == libc::EDQUOT);
+    let full = crate::platform::storage_full(e);
     if full {
         OpusError::NoSpace
     } else {
@@ -745,7 +744,7 @@ mod tests {
 
     #[test]
     fn a_full_disk_is_told_apart() {
-        let full = std::io::Error::from_raw_os_error(libc::ENOSPC);
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
         assert_eq!(io_error(&full), OpusError::NoSpace);
         assert_eq!(io_error(&std::io::Error::from(std::io::ErrorKind::PermissionDenied)), OpusError::Io);
     }

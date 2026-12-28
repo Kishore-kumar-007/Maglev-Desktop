@@ -493,9 +493,9 @@ pub fn space_at(path: &Path) -> Option<Space> {
     Some(Space { free: (st.f_bavail as u64).saturating_mul(bs), total: (st.f_blocks as u64).saturating_mul(bs) })
 }
 
-#[cfg(not(unix))]
-pub fn space_at(_path: &Path) -> Option<Space> {
-    None
+#[cfg(windows)]
+pub fn space_at(path: &Path) -> Option<Space> {
+    crate::platform::windows::space(path).map(|(free, total)| Space { free, total })
 }
 
 /// True when `a` and `b` (or their nearest existing parents) are on the same file system, so writes to one use the
@@ -519,9 +519,13 @@ pub fn same_volume(a: &Path, b: &Path) -> bool {
     }
 }
 
-#[cfg(not(unix))]
-pub fn same_volume(_a: &Path, _b: &Path) -> bool {
-    true
+#[cfg(windows)]
+pub fn same_volume(a: &Path, b: &Path) -> bool {
+    use crate::platform::windows::volume;
+    match (volume(a), volume(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => true,
+    }
 }
 
 /// What the rows `(folder, bytes still to write)` on `folder`'s volume add up to. Each row costs a stat, so callers
@@ -1390,21 +1394,23 @@ fn jitter() -> f64 {
 }
 
 fn is_enospc(e: &io::Error) -> bool {
-    matches!(e.raw_os_error(), Some(28) | Some(122))
+    crate::platform::storage_full(e)
 }
 
 fn is_eacces(e: &io::Error) -> bool {
-    e.kind() == io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(1) | Some(13) | Some(30))
+    e.kind() == io::ErrorKind::PermissionDenied
+        || cfg!(unix) && matches!(e.raw_os_error(), Some(1) | Some(13) | Some(30))
 }
 
 /// EFBIG: the file system can't hold a file this big (FAT32 stops at 4 GB).
 fn is_too_large(e: &io::Error) -> bool {
-    matches!(e.raw_os_error(), Some(27))
+    e.kind() == io::ErrorKind::FileTooLarge || cfg!(unix) && matches!(e.raw_os_error(), Some(27))
 }
 
 /// The folder is gone or the storage fails: ENOENT, EIO, ENXIO, ENODEV, ENOTDIR, ESTALE (a removed SD card).
 fn is_unavailable(e: &io::Error) -> bool {
-    e.kind() == io::ErrorKind::NotFound || matches!(e.raw_os_error(), Some(2) | Some(5) | Some(6) | Some(19) | Some(20) | Some(116))
+    e.kind() == io::ErrorKind::NotFound
+        || cfg!(unix) && matches!(e.raw_os_error(), Some(2) | Some(5) | Some(6) | Some(19) | Some(20) | Some(116))
 }
 
 fn io_event(e: &io::Error, attempts: u32) -> Event {
@@ -1421,21 +1427,9 @@ fn io_event(e: &io::Error, attempts: u32) -> Event {
     }
 }
 
-#[cfg(unix)]
 fn write_all_at(f: &File, buf: &[u8], off: u64) -> io::Result<()> {
-    use std::os::unix::fs::FileExt;
+    use crate::platform::FileExt;
     f.write_all_at(buf, off)
-}
-
-#[cfg(windows)]
-fn write_all_at(f: &File, mut buf: &[u8], mut off: u64) -> io::Result<()> {
-    use std::os::windows::fs::FileExt;
-    while !buf.is_empty() {
-        let n = f.seek_write(buf, off)?;
-        buf = &buf[n..];
-        off += n as u64;
-    }
-    Ok(())
 }
 
 /// How much one connection collects before it writes. One `pwrite` per network chunk (a few KiB) is thousands of

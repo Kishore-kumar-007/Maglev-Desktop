@@ -134,8 +134,7 @@ static LAME_SETUP: Mutex<()> = Mutex::new(());
 
 /// Splits a write error into "the storage is full" and everything else. Kotlin shows a different message for each.
 fn io_error(e: &std::io::Error) -> Mp3Error {
-    let full = e.kind() == std::io::ErrorKind::StorageFull
-        || matches!(e.raw_os_error(), Some(code) if code == libc::ENOSPC || code == libc::EDQUOT);
+    let full = crate::platform::storage_full(e);
     if full {
         Mp3Error::NoSpace
     } else {
@@ -624,7 +623,7 @@ mod tests {
 
     #[test]
     fn a_full_disk_is_told_apart_from_other_write_errors() {
-        assert_eq!(io_error(&std::io::Error::from_raw_os_error(libc::ENOSPC)), Mp3Error::NoSpace);
+        assert_eq!(io_error(&std::io::Error::from(std::io::ErrorKind::StorageFull)), Mp3Error::NoSpace);
         assert_eq!(io_error(&std::io::Error::from_raw_os_error(libc::EACCES)), Mp3Error::Io);
     }
 }

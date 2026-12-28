@@ -43,8 +43,7 @@ pub enum LyricsTagError {
 
 /// Splits a read or write error into "the storage is full" and everything else, as the other writers do.
 fn io_error(e: &io::Error) -> LyricsTagError {
-    let full = e.kind() == io::ErrorKind::StorageFull
-        || matches!(e.raw_os_error(), Some(code) if code == libc::ENOSPC || code == libc::EDQUOT);
+    let full = crate::platform::storage_full(e);
     if full {
         LyricsTagError::NoSpace
     } else {

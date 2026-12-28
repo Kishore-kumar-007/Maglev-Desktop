@@ -193,23 +193,32 @@ fn options_reject_bad_segments_and_unsupported_hash() {
 
 #[test]
 fn io_errors_map_to_events() {
+    assert_eq!(io_event(&io::ErrorKind::StorageFull.into(), 0), Event::Enospc);
+    assert_eq!(io_event(&io::ErrorKind::QuotaExceeded.into(), 0), Event::Enospc);
+    #[cfg(unix)]
     assert_eq!(io_event(&io::Error::from_raw_os_error(28), 3), Event::Enospc);
+    #[cfg(unix)]
     assert_eq!(io_event(&io::Error::from_raw_os_error(13), 3), Event::Eacces);
     assert_eq!(io_event(&io::Error::new(io::ErrorKind::PermissionDenied, "x"), 3), Event::Eacces);
     assert_eq!(io_event(&io::Error::new(io::ErrorKind::Other, "x"), 3), Event::Transient { attempts: 3 });
     // Read-only storage and a full quota.
+    #[cfg(unix)]
     assert_eq!(io_event(&io::Error::from_raw_os_error(30), 0), Event::Eacces);
+    #[cfg(unix)]
     assert_eq!(io_event(&io::Error::from_raw_os_error(122), 0), Event::Enospc);
 }
 
 #[test]
 fn storage_faults_do_not_become_network_errors() {
     // ENOENT, EIO, ENXIO, ENODEV, ENOTDIR, ESTALE: the folder or the card is gone.
+    #[cfg(unix)]
     for code in [2, 5, 6, 19, 20, 116] {
         assert_eq!(io_event(&io::Error::from_raw_os_error(code), 4), Event::StorageGone, "{code}");
     }
     assert_eq!(io_event(&io::Error::new(io::ErrorKind::NotFound, "x"), 4), Event::StorageGone);
+    assert_eq!(io_event(&io::ErrorKind::FileTooLarge.into(), 4), Event::FileTooLarge);
     // EFBIG: FAT32 4 GB limit.
+    #[cfg(unix)]
     assert_eq!(io_event(&io::Error::from_raw_os_error(27), 4), Event::FileTooLarge);
 }
 
