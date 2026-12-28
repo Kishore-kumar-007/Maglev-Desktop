@@ -21,9 +21,11 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-015 | Done | Locked npm install. Engine checks green except .so skip |
 | MD-016 | Done | Linux regression and both internal tag restores verified in QA.md |
 | MD-017 | Done | Reproduce startup hold setup in foreign-file fixture, retest in parallel |
-| MD-018 | Blocked | Review actual hosted Windows MSVC run from Arch via CI.md. Hardware cases separate |
+| MD-018 | Done | Hosted MSVC 1257 passed at 3ae4169d2. Hardware checks pending |
 | MD-019 | Done | Direct HTTP-only SHA-256 verified on Linux. See QA for recovery tests and MD-018 for Windows |
 | MD-020 | Done | Antigravity independently verified external HDD desktop-v0.0.2-alpha (`backup.py verify` exit 0, fsck 52502 objects); restored SHA matches tag and expected 1eec6abfb59ca3034606239b0e35f5e7af8bf2ad; shared HEAD unchanged at 40d5f81dd, see QA.md |
 | MD-021 | Done | Audit inherited Actions, pin hosted jobs, validate workflow and native storage fixtures |
 | MD-022 | Done | Read-only gh helpers and shared skill, exercise errors and SHA checks |
 | MD-023 | Done | Linux and fixture checks passed, HDD checkpoint-db0e8f511 recovered. Local push review only |
+| MD-024 | Active | Published sanitized desktop-dev and verified CI. Verify external recovery next |
+| MD-025 | Pending | D-004 investigated. Model crash-safe no-replace publication and test exFAT and FAT32 before implementation |

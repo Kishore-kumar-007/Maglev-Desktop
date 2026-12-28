@@ -1,12 +1,12 @@
 # Native desktop verification from Arch
 
-Work on desktop-dev. After explicit push approval, that branch alone runs Desktop Rust on ubuntu-24.04 x64 and windows-2025 x64 MSVC. Both select the core toolchain channel without installing Android targets. Failures stay independent. GitHub [manual dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch) requires the workflow on the default branch, currently main. The job guard requires desktop-dev even then. No main change is planned.
+Work on desktop-dev. An approved push to that branch runs Desktop Rust on ubuntu-24.04 x64 and windows-2025 x64 MSVC. Both select the core toolchain channel without installing Android targets. Failures stay independent. GitHub [manual dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch) requires the workflow on the default branch, currently main. The job guard requires desktop-dev even then. No main change is planned.
 
 Each ephemeral [hosted runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) uses read-only contents, no persisted checkout credential and no signing environment. Only registry metadata and compressed crates are cached per triple and lock/toolchain hash. Two jobs per compiler, debug info and incremental outputs disabled to limit disk. The full named test log distinguishes platform::, takeover::, relocate::, HTTP and general tests. Compare Windows compiler failures separately from assertions. Native Windows Server does not prove Windows 10 hardware behavior, physical cross-drive moves, power loss or external drive disconnection.
 
 ## Commands from the root
 
-Use authenticated gh on Arch. The helper only reads Kishore-kumar-007/Maglev-Desktop. Pick a run ID from list and an independently reviewed local commit. Omit --commit for HEAD.
+Use authenticated gh on Arch. The helper only reads Kishore-kumar-007/Maglev-Desktop. Pick a run ID from list and an independently reviewed local commit. Omit --commit for HEAD only if it is the published SHA. For the first successful run use --commit 3ae4169d2.
 
 ```sh
 scripts/desktop/ci.py list

@@ -12,7 +12,7 @@ cargo test --locked -j 2 --manifest-path native/maglev-core/Cargo.toml --no-defa
 | Check | Result | Evidence to retain |
 |---|---|---|
 | Linux core | Foundation parallel failure corrected, see MD-016 | Commit, toolchain, exit status and test counts |
-| Native Windows core | Blocked | Windows version, target, build and test results |
+| Native Windows core | Passed on hosted Server 2025, see MD-018 | Windows version, target, build and test results |
 | Backup recovery | Passed | Restored commit, integrity checks and destination type |
 | AG takeover | Passed | Fixture test-backup.py exit 0; fixture HEAD matches restored SHAs; shared HEAD unchanged (a51581135) |
 
@@ -68,7 +68,7 @@ MD-011 Arch host lacks rustup, MinGW GCC and Windows rust-std. After fetching ta
 
 ### Windows verification
 
-Superseded by [hosted CI](CI.md). MD-018 requires review of actual native MSVC results. No separate Windows development tree. Windows 10 hardware and multiple physical disks remain separate manual coverage.
+Superseded by [hosted CI](CI.md). See MD-018 below for MSVC results. No separate Windows development tree. Windows 10 hardware and multiple physical disks remain separate manual coverage.
 
 ### Dependency checks
 
@@ -112,3 +112,15 @@ actionlint 1.7.12, bash -n, two ci.py mocks, targeted rustfmt and git diff --che
 Locked no-default Clippy --tests --no-deps exited 0 with 70 warnings (same count as MD-016). The no-default Linux graph includes sha2 0.11.0 and same-file 1.0.6 with no JNI. npm run check -- --area engine,downloads --no-models --jobs 1 --quiet passed 54/54. Sandbox Java detection failed. Host Java 21 rerun of link-downloads/Checksum.cfg passed 22 states. No Android binaries built or device checks performed.
 
 MD-023 HDD receipt. checkpoint-db0e8f511 create and separate verify both exited 0. Restored db0e8f5112b2b63599eb757d376cca8ce42959e4 matched audited HEAD. SHA256SUMS, inventory, Git bundle, isolated bare fsck, regenerated source archive and QA/changelog comparison passed. No approved builds. Only the subsequent documentation receipt is outside the checkpoint.
+
+## MD-024 and MD-018
+
+Published sanitized desktop-dev at 8af70b6763d7b7c01be85c85b6ed6734d107764d. All 24 trees preserved. Reviewed 156 new text blobs and metadata. Authenticated account ID and login used for repository-local noreply identity. Private ancestry push guard rejected the original tip. First run [52323554367](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52323554367) matched the published SHA.
+
+Attempt 1 on both hosts used rustc 1.100.0. Ubuntu 24.04.5 x86_64-unknown-linux-gnu checked successfully and passed 1270 with one failure. Windows Server 2025 Datacenter 10.0.26100 x86_64-pc-windows-msvc checked successfully and passed 1223 with 33 failures. Both had zero ignored. Retrieved both reports and job logs. All four Windows platform tests passed. Both lacked MAGLEV_FILTER_RESOURCES. Windows failures also included rejected drive paths, Unix-only absolute fixtures, unescaped JSON, CRLF parsing and sampling outstanding requests before the driver received all four refusals. Arch built 203 pinned resources and passed the previously failing filter test with CI=true.
+
+Corrective push 1 of 5. 3d3629385 builds pinned resources, 31302b3db recognizes native absolute paths, 1f9a9de3a fixes path/JSON/line-ending fixtures, 3ae4169d2 measures retry concurrency after the fifth range request. Arch CI=true passed 1272/1272 including a new path regression. actionlint passed. [52325358978](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52325358978) matched 3ae4169d22f67af675adad56f4c78e5cf90adfe9.
+
+Corrected run 52325358978 attempt 1. Both logs and downloaded reports matched the remote tip and above SHA. Rust 1.100.0, locked no-default check and test exit 0 on both. Zero failed, ignored or filtered. Zero doctests. Ubuntu 24.04.5 LTS x86_64-unknown-linux-gnu passed 1272. Microsoft Windows Server 2025 Datacenter 10.0.26100 x86_64-pc-windows-msvc passed 1257. Name comparison found 17 Linux-only engine, HTTP and takeover cases and two Windows-only platform cases. Windows offset, timestamp/collision, locked partial retry, volume, SHA-256 recovery and filter tests passed. Compiler warnings remain including unused code and private interface visibility. MD-018 complete for hosted execution only. Windows 10 hardware, physical multi-drive, removable media and power-loss testing remain pending.
+
+Disposable recovery fixture passed at 2612ef7586bb0cb4121c5fd87f5b1db2ee0be901. Local Git settings, private mapping and hooks are outside committed backups. Re-establish privacy protections before working from a restore.
