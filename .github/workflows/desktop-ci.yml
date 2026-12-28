@@ -50,7 +50,15 @@ jobs:
             ~/.cargo/registry/cache
           key: desktop-crates-v1-${{ matrix.host }}-${{ hashFiles('native/maglev-core/Cargo.lock', 'native/maglev-core/rust-toolchain.toml') }}
           restore-keys: desktop-crates-v1-${{ matrix.host }}-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22.18.0'
+          package-manager-cache: false
+      - name: Build locked resources for the native filter test
+        run: node scripts/build-filter-resources.js "$RUNNER_TEMP/filter-resources.json"
       - name: Locked core and native regression suite
+        env:
+          MAGLEV_FILTER_RESOURCES: ${{ runner.temp }}/filter-resources.json
         run: |
           rustc -Vv | tee -a desktop-report.txt
           rustc -Vv | tr -d '\r' | grep -Fx "host: $HOST_TRIPLE"
