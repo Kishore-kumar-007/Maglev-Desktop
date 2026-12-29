@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+
 export type Job = {
   id: string;
   name: string;
@@ -17,17 +18,19 @@ export type Job = {
   verified: boolean;
   checked: boolean;
   verification_state: string;
-  error?: { message: string };
+  error?: { code?: string; message: string; http_status?: number | null };
   notice?: string;
   paused_by?: string;
   queue_position?: number;
 };
+
 export type Limits = {
   max_active: number;
   default_connections: number;
   max_global_connections: number;
   max_per_host_connections: number;
 };
+
 export type Prefs = {
   theme: string;
   folder: string;
@@ -35,18 +38,73 @@ export type Prefs = {
   automatic: boolean;
   limits: Limits;
 };
+
 export type Groups = Record<string, { name: string; folder: string }>;
+
 export type View = {
   seq: number;
   jobs: Job[];
   created?: string;
+  grab_count?: number;
   stats: Record<string, number>;
   settings: {
     prefs: Prefs;
     packages: { groups: Groups; membership: Record<string, string> };
+    comments?: Record<string, string>;
   };
 };
+
+export type GrabStatus =
+  | "checking"
+  | "available"
+  | "unavailable"
+  | "unknown"
+  | "auth_required"
+  | "unsupported_webpage"
+  | "failed";
+
+export type StagedLink = {
+  id: string;
+  url_display: string;
+  host: string;
+  filename: string;
+  size: number | null;
+  content_type: string | null;
+  resumable: boolean | null;
+  status: GrabStatus;
+  detail: string | null;
+  is_share_link: boolean;
+  expiring_hint: boolean;
+  duplicate_in_history: boolean;
+  source_kind: string;
+  package_id: string | null;
+  folder: string;
+  added_at: number;
+  checked_at: number | null;
+};
+
+export type GrabSnapshot = {
+  items: StagedLink[];
+  checking: number;
+  seq: number;
+};
+
+export type GrabAddResult = {
+  added_ids: string[];
+  duplicate_staging: number;
+  duplicate_history: number;
+  rejected: { line: number; host: string; reason: string }[];
+};
+
 export type Send = (action: object) => Promise<View>;
+export type Workspace = "downloads" | "linkgrabber" | "settings";
+export type Density = "compact" | "standard" | "comfortable";
+export const densities: { id: Density; label: string; rowPx: number }[] = [
+  { id: "compact", label: "Compact", rowPx: 21 },
+  { id: "standard", label: "Standard", rowPx: 27 },
+  { id: "comfortable", label: "Comfortable", rowPx: 34 },
+];
+
 export const themes = ["System", "Graphite", "Paper", "Slate", "Maglev"];
 export const labels: Record<string, string> = {
   all: "All downloads",
@@ -59,21 +117,63 @@ export const labels: Record<string, string> = {
   resolving: "Resolving",
   needs_link: "Needs link",
 };
+export const grabLabels: Record<GrabStatus, string> = {
+  checking: "Checking",
+  available: "Available",
+  unavailable: "Unavailable",
+  unknown: "Unknown",
+  auth_required: "Auth required",
+  unsupported_webpage: "Unsupported",
+  failed: "Failed",
+};
+
 export const fields = {
   name: "Filename",
-  size: "Size",
-  progress: "Progress",
+  members: "Parts",
+  size: "Total size",
+  url_display: "Source host",
+  segments_active: "Connections",
   state: "Status",
   down_bps: "Speed",
   eta: "ETA",
-  downloaded: "Downloaded",
-  segments_active: "Connections",
-  url_display: "Source host",
-  priority: "Priority",
-  added_at: "Added",
+  downloaded: "Loaded",
+  progress: "Progress",
+  availability: "Availability",
   folder: "Destination",
+  priority: "Priority",
+  comment: "Comment",
+  added_at: "Added",
 };
 export type Column = keyof typeof fields;
+export const defaultCols: Column[] = [
+  "name",
+  "size",
+  "progress",
+  "state",
+  "down_bps",
+  "eta",
+  "segments_active",
+  "url_display",
+];
+
+export function availability(j: Job): string {
+  if (j.state === "finished" || j.state === "downloading" || j.state === "verifying") {
+    return "Online";
+  }
+  if (j.state === "needs_link") return "Needs link";
+  if (j.state === "error") {
+    const code = j.error?.code || "";
+    const status = j.error?.http_status;
+    if (status === 404 || status === 410 || code === "SHARE_GONE") return "Unavailable";
+    if (status === 401 || status === 403 || code === "SHARE_PRIVATE") return "Auth required";
+    if (code === "SHARE_NOT_A_FILE" || code === "SHARE_FOLDER" || code === "NOT_A_FILE") {
+      return "Unsupported";
+    }
+    return "Offline / Error";
+  }
+  return "Unknown";
+}
+
 export function bytes(n: number | null) {
   if (n == null) return "—";
   let i = 0;
@@ -83,6 +183,7 @@ export function bytes(n: number | null) {
   }
   return n.toFixed(i ? 1 : 0) + " " + ["B", "kB", "MB", "GB", "TB"][i];
 }
+
 export const duration = (s: number | null) =>
   s == null
     ? "—"
@@ -91,20 +192,49 @@ export const duration = (s: number | null) =>
       : s >= 60
         ? Math.floor(s / 60) + "m " + (s % 60) + "s"
         : s + "s";
+
 export const date = (s: number | null) =>
   s ? new Date(s * 1000).toLocaleString() : "—";
+
 export const progress = (j: Job) =>
   j.state === "finished"
     ? 100
     : j.size
       ? Math.min(100, (j.downloaded / j.size) * 100)
       : null;
-export function compareJobs(a: Job, b: Job, key: Column, dir: number) {
-  const raw = (j: Job) => (key === "progress" ? progress(j) : j[key]);
-  const x = raw(a),
-    y = raw(b);
-  const xm = x == null || x === "",
-    ym = y == null || y === "";
+
+export function jobValue(
+  j: Job,
+  key: Column,
+  comment = "",
+  memberCount = 1,
+): string | number | null {
+  switch (key) {
+    case "progress":
+      return progress(j);
+    case "availability":
+      return availability(j);
+    case "comment":
+      return comment || null;
+    case "members":
+      return memberCount;
+    default:
+      return j[key];
+  }
+}
+
+export function compareJobs(
+  a: Job,
+  b: Job,
+  key: Column,
+  dir: number,
+  comments: Record<string, string> = {},
+  memberCounts: Record<string, number> = {},
+) {
+  const x = jobValue(a, key, comments[a.id], memberCounts[a.id] ?? 1);
+  const y = jobValue(b, key, comments[b.id], memberCounts[b.id] ?? 1);
+  const xm = x == null || x === "";
+  const ym = y == null || y === "";
   if (xm || ym) return xm === ym ? a.id.localeCompare(b.id) : xm ? 1 : -1;
   const cmp =
     typeof x === "number" && typeof y === "number"
@@ -115,8 +245,85 @@ export function compareJobs(a: Job, b: Job, key: Column, dir: number) {
         });
   return cmp ? cmp * dir : a.id.localeCompare(b.id);
 }
+
+export function reorderCols(cols: Column[], key: Column, delta: number): Column[] {
+  const i = cols.indexOf(key);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= cols.length) return cols;
+  const next = [...cols];
+  [next[i], next[j]] = [next[j], next[i]];
+  return next;
+}
+
+export function computeOverview(
+  jobs: Job[],
+  groups: Groups,
+  membership: Record<string, string>,
+) {
+  let knownTotal = 0;
+  let unknownCount = 0;
+  let downloaded = 0;
+  let knownRemaining = 0;
+  let active = 0;
+  let queued = 0;
+  let paused = 0;
+  let failed = 0;
+  let finished = 0;
+  let speed = 0;
+  let connections = 0;
+  let activeRemaining = 0;
+  let activeHasKnown = false;
+  const usedGroups = new Set<string>();
+  for (const j of jobs) {
+    const g = membership[j.id];
+    if (g && groups[g]) usedGroups.add(g);
+    downloaded += j.downloaded;
+    if (j.size == null) {
+      unknownCount++;
+    } else {
+      knownTotal += j.size;
+      knownRemaining += Math.max(0, j.size - j.downloaded);
+    }
+    if (j.state === "downloading" || j.state === "resolving" || j.state === "verifying") {
+      active++;
+      speed += j.down_bps;
+      connections += j.segments_active;
+      if (j.size != null) {
+        activeRemaining += Math.max(0, j.size - j.downloaded);
+        activeHasKnown = true;
+      }
+    } else if (j.state === "queued") {
+      queued++;
+    } else if (j.state === "paused") {
+      paused++;
+    } else if (j.state === "error" || j.state === "needs_link") {
+      failed++;
+    } else if (j.state === "finished") {
+      finished++;
+    }
+  }
+  return {
+    packages: Object.keys(groups).length,
+    populatedPackages: usedGroups.size,
+    links: jobs.length,
+    knownTotal: jobs.length === unknownCount && jobs.length > 0 ? null : knownTotal,
+    unknownCount,
+    downloaded,
+    knownRemaining: jobs.length === unknownCount && jobs.length > 0 ? null : knownRemaining,
+    speed,
+    active,
+    queued,
+    paused,
+    failed,
+    finished,
+    connections,
+    eta: activeHasKnown && speed > 0 ? Math.floor(activeRemaining / speed) : null,
+  };
+}
+
 export const active = (j: Job) =>
   ["resolving", "downloading", "verifying", "queued"].includes(j.state);
+
 export function can(op: string, j: Job) {
   switch (op) {
     case "resume":
@@ -133,11 +340,39 @@ export function can(op: string, j: Job) {
       return true;
   }
 }
+
 export const pick = () => invoke<string | null>("pick");
+
 export function load<T>(k: string, d: T): T {
   try {
     return JSON.parse(localStorage.getItem(k) ?? "null") ?? d;
   } catch {
     return d;
   }
+}
+
+export function jobEquals(a: Job, b: Job): boolean {
+  return (
+    a === b ||
+    (a.id === b.id &&
+      a.name === b.name &&
+      a.state === b.state &&
+      a.size === b.size &&
+      a.downloaded === b.downloaded &&
+      a.down_bps === b.down_bps &&
+      a.eta === b.eta &&
+      a.segments_active === b.segments_active &&
+      a.segments_requested === b.segments_requested &&
+      a.priority === b.priority &&
+      a.folder === b.folder &&
+      a.url_display === b.url_display &&
+      a.verified === b.verified &&
+      a.verification_state === b.verification_state &&
+      a.notice === b.notice &&
+      a.paused_by === b.paused_by &&
+      a.error?.message === b.error?.message &&
+      a.error?.code === b.error?.code &&
+      a.error?.http_status === b.error?.http_status &&
+      a.queue_position === b.queue_position)
+  );
 }

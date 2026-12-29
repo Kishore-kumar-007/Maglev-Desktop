@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -19,6 +19,10 @@ import {
   FolderPlus,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
+  ChevronLeft,
+  ChevronsUp,
+  ChevronsDown,
   Folder,
   MoreHorizontal,
   ArrowDown,
@@ -27,23 +31,34 @@ import {
   CheckCircle,
   AlertCircle,
   ShieldCheck,
+  Link2,
+  Download,
+  BarChart3,
 } from "lucide-react";
 import {
   View,
   Column,
+  Density,
   Job,
+  Workspace,
   labels,
-  progress,
   compareJobs,
+  computeOverview,
+  defaultCols,
+  densities,
+  duration,
   bytes,
   fields,
   load,
   active,
   can,
+  reorderCols,
 } from "./model";
 import { Row, Meter } from "./Rows";
 import { Dialog, Box } from "./Dialog";
 import { Inspector } from "./Inspector";
+import { LinkGrabber } from "./LinkGrabber";
+import { SettingsPane } from "./SettingsPane";
 import "./style.css";
 
 function pref<T>(key: string, d: T) {
@@ -53,15 +68,27 @@ function pref<T>(key: string, d: T) {
   }, [value]);
   return [value, set] as const;
 }
-const ops = {
-  resume: ["Resume", Play],
-  pause: ["Pause", Pause],
-  retry: ["Retry", RotateCw],
-  cancel: ["Cancel download", X],
-  remove: ["Remove from history", ListMinus],
-  reveal: ["Open containing folder", FolderOpen],
-} as const;
+
 const allCols = Object.keys(fields) as Column[];
+
+const defaultWidths: Record<string, number> = {
+  name: 220,
+  members: 56,
+  size: 86,
+  url_display: 145,
+  segments_active: 88,
+  state: 118,
+  down_bps: 96,
+  eta: 72,
+  downloaded: 86,
+  progress: 126,
+  availability: 102,
+  folder: 170,
+  priority: 68,
+  comment: 160,
+  added_at: 145,
+};
+
 function drag(e: React.PointerEvent, move: (x: number, y: number) => void) {
   e.preventDefault();
   e.stopPropagation();
@@ -74,9 +101,14 @@ function drag(e: React.PointerEvent, move: (x: number, y: number) => void) {
     { once: true },
   );
 }
+
 function App() {
   const [v, set] = useState<View>(),
     [error, warn] = useState(""),
+    [workspace, setWorkspace] = pref<Workspace>("workspace", "downloads"),
+    [density, setDensity] = pref<Density>("density", "compact"),
+    [overviewOpen, setOverviewOpen] = pref("overview", true),
+    [grabCount, setGrabCount] = useState(0),
     [query, search] = useState(""),
     [filter, show] = useState("all"),
     [sel, select] = useState<string[]>([]),
@@ -89,24 +121,25 @@ function App() {
     type: string;
     id?: string;
   }>();
-  const [cols, columns] = pref<Column[]>("cols", allCols.slice(0, 6)),
-    [widths, width] = pref<Record<string, number>>("widths", {
-      name: 218,
-      size: 88,
-      progress: 138,
-      state: 132,
-      down_bps: 108,
-      eta: 80,
-    });
-  const [collapsed, fold] = pref<string[]>("fold", []),
-    [visible, panels] = pref("panels", [true, false]),
-    [height, resize] = pref("height", 197);
+  const [cols, columns] = pref<Column[]>("cols_v2", defaultCols);
+  const [widths, width] = pref<Record<string, number>>("widths_v2", defaultWidths);
+  const [collapsed, fold] = pref<string[]>("fold", []);
+  const [visible, panels] = pref("panels", [false, false]);
+  const [height, resize] = pref("height", 185);
   const [sort, order] = useState<{ key: Column; dir: number }>();
+  const [viewport, setViewport] = useState({ top: 0, height: 640 });
   const latest = useRef<View | undefined>(undefined),
     anchor = useRef(""),
     focus = useRef(""),
     input = useRef<HTMLInputElement>(null),
-    grid = useRef<HTMLDivElement>(null);
+    grid = useRef<HTMLDivElement>(null),
+    scrollPos = useRef<Record<string, number>>({});
+
+  const safeCols = useMemo(() => {
+    const valid = cols.filter((c) => allCols.includes(c));
+    return valid.length ? valid : defaultCols;
+  }, [cols]);
+
   function accept(x: View) {
     const old = latest.current;
     if (old && old.seq >= x.seq) return;
@@ -120,15 +153,17 @@ function App() {
             "  " +
             j.name +
             " · " +
-            labels[j.state] +
+            (labels[j.state] || j.state) +
             " " +
             (j.error?.message || ""),
         );
       if (changes.length) record((p) => [...changes, ...p].slice(0, 100));
     }
     latest.current = x;
+    if (typeof x.grab_count === "number") setGrabCount(x.grab_count);
     set(x);
   }
+
   const refresh = () =>
     invoke<View>("snapshot")
       .then((x) => {
@@ -136,11 +171,13 @@ function App() {
         warn("");
       })
       .catch((e) => warn(String(e)));
+
   const send = async (action: object) => {
     const x = await invoke<View>("apply", { action });
     accept(x);
     return x;
   };
+
   useEffect(() => {
     const listener = listen<View>("desktop-update", (e) => accept(e.payload));
     listener.then(refresh).catch((e) => warn(String(e)));
@@ -150,48 +187,121 @@ function App() {
       window.removeEventListener("focus", refresh);
     };
   }, []);
-  const jobs = v?.jobs || [],
-    prefs = v?.settings.prefs;
+
+  // Track viewport size for Downloads table windowing (keeps DOM size constant at 100-10,000+ rows).
+  useEffect(() => {
+    const el = grid.current;
+    if (!el) return;
+    const sync = () =>
+      setViewport((prev) =>
+        prev.top === el.scrollTop && prev.height === el.clientHeight
+          ? prev
+          : { top: el.scrollTop, height: el.clientHeight || 640 },
+      );
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [v != null, workspace]);
+
+  // Preserve per-tab scroll position on workspace switch.
+  const switchTab = (next: Workspace) => {
+    if (workspace === "downloads" && grid.current) {
+      scrollPos.current.downloads = grid.current.scrollTop;
+    }
+    setWorkspace(next);
+    popup(undefined);
+    if (next === "downloads") {
+      requestAnimationFrame(() => {
+        if (grid.current) {
+          grid.current.scrollTop = scrollPos.current.downloads || 0;
+          setViewport({
+            top: grid.current.scrollTop,
+            height: grid.current.clientHeight || 640,
+          });
+        }
+      });
+    }
+  };
+
+  const jobs = v?.jobs || [];
+  const prefs = v?.settings.prefs;
+  const comments = v?.settings.comments || {};
   const { groups, membership } = v?.settings.packages || {
     groups: {},
     membership: {},
   };
-  const counts: Record<string, number> = { all: jobs.length };
-  const lists = new Map<string, Job[]>([
-    ["", []],
-    ...Object.keys(groups).map((k) => [k, []] as [string, Job[]]),
-  ]);
-  for (const j of jobs) {
-    const state =
-      j.state === "needs_link"
-        ? "error"
-        : j.state === "resolving"
-          ? "downloading"
-          : j.state;
-    counts[state] = (counts[state] || 0) + 1;
-    const k = membership[j.id] || "";
-    if (
-      (filter === "all" || filter === state) &&
-      [j.name, j.url_display, groups[k]?.name]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase())
-    )
-      (lists.get(k) || lists.get("")!).push(j);
-  }
-  if (sort) {
-    for (const list of lists.values())
-      list.sort((a, b) => compareJobs(a, b, sort.key, sort.dir));
-  }
-  const blocks = [...lists].filter(
-    ([k, list]) => list.length || (k && filter === "all" && !query),
+
+  const overview = useMemo(
+    () => computeOverview(jobs, groups, membership),
+    [jobs, groups, membership],
   );
-  const shown = blocks.flatMap(([k, l]) => (collapsed.includes(k) ? [] : l));
-  const chosen = new Set(sel),
-    selected = jobs.filter((j) => chosen.has(j.id));
+
+  const memberCounts = useMemo(() => {
+    const byPkg: Record<string, number> = {};
+    for (const j of jobs) {
+      const k = membership[j.id];
+      if (k) byPkg[k] = (byPkg[k] || 0) + 1;
+    }
+    const perJob: Record<string, number> = {};
+    for (const j of jobs) {
+      const k = membership[j.id];
+      perJob[j.id] = k ? byPkg[k] || 1 : 1;
+    }
+    return perJob;
+  }, [jobs, membership]);
+
+  const { counts, blocks, shown } = useMemo(() => {
+    const counts: Record<string, number> = { all: jobs.length };
+    const lists = new Map<string, Job[]>([
+      ["", []],
+      ...Object.keys(groups).map((k) => [k, []] as [string, Job[]]),
+    ]);
+    const q = query.trim().toLowerCase();
+    for (const j of jobs) {
+      const st =
+        j.state === "needs_link"
+          ? "error"
+          : j.state === "resolving"
+            ? "downloading"
+            : j.state;
+      counts[st] = (counts[st] || 0) + 1;
+      const k = membership[j.id] || "";
+      if (
+        (filter === "all" || filter === st) &&
+        (!q ||
+          [j.name, j.url_display, j.folder, groups[k]?.name, comments[j.id]]
+            .join(" ")
+            .toLowerCase()
+            .includes(q))
+      ) {
+        (lists.get(k) || lists.get("")!).push(j);
+      }
+    }
+    if (sort) {
+      for (const list of lists.values()) {
+        list.sort((a, b) =>
+          compareJobs(a, b, sort.key, sort.dir, comments, memberCounts),
+        );
+      }
+    }
+    const blocks = [...lists].filter(
+      ([k, list]) => list.length || (k && filter === "all" && !q),
+    );
+    const shown = blocks.flatMap(([k, l]) => (collapsed.includes(k) ? [] : l));
+    return { counts, blocks, shown };
+  }, [jobs, groups, membership, comments, memberCounts, filter, query, sort, collapsed]);
+
+  const chosen = useMemo(() => new Set(sel), [sel]);
+  const selected = useMemo(() => jobs.filter((j) => chosen.has(j.id)), [jobs, chosen]);
+  const movableIds = useMemo(
+    () => selected.filter((j) => j.state !== "finished").map((j) => j.id),
+    [selected],
+  );
   const toggle = (i: number) =>
     panels(visible.map((x, n) => (n === i ? !x : x)));
   const handle = (p: Promise<unknown>) => p.catch((e) => warn(String(e)));
+
   function action(op: string, items = selected) {
     const ids = items.filter((j) => can(op, j)).map((j) => j.id);
     if (!ids.length) return;
@@ -203,6 +313,15 @@ function App() {
       })(),
     );
   }
+
+  function queueMove(op: "top" | "up" | "down" | "bottom", items = selected) {
+    const ids = items.filter((j) => j.state !== "finished").map((j) => j.id);
+    if (!ids.length) return;
+    // Clear visual column sorting so real persisted queue order is immediately visible.
+    order(undefined);
+    handle(send({ type: "queue_move", ids, op }));
+  }
+
   function pick(id: string, ctrl = false, shift = false) {
     const i = shown.findIndex((j) => j.id === anchor.current),
       n = shown.findIndex((j) => j.id === id);
@@ -220,14 +339,113 @@ function App() {
     }
     focus.current = id;
   }
+
+  const rowPx = densities.find((d) => d.id === density)?.rowPx || 21;
+  const groupRowPx = Math.max(22, rowPx);
+
+  // Flatten visible package headers + member rows for O(viewport) DOM windowing.
+  const pkgStats = useMemo(() => {
+    const m = new Map<
+      string,
+      { count: number; finished: number; total: number; done: number; unknown: boolean; speed: number; eta: number | null }
+    >();
+    for (const k of Object.keys(groups)) {
+      m.set(k, { count: 0, finished: 0, total: 0, done: 0, unknown: false, speed: 0, eta: null });
+    }
+    for (const j of jobs) {
+      const k = membership[j.id];
+      const s = k ? m.get(k) : undefined;
+      if (!s) continue;
+      s.count++;
+      if (j.state === "finished") s.finished++;
+      if (j.size == null) s.unknown = true;
+      else s.total += j.size;
+      s.done += j.downloaded;
+      s.speed += j.down_bps;
+    }
+    for (const s of m.values()) {
+      s.eta = !s.unknown && s.speed > 0 ? Math.floor(Math.max(0, s.total - s.done) / s.speed) : null;
+    }
+    return m;
+  }, [jobs, groups, membership]);
+
+  const flatRows = useMemo(() => {
+    const out: (
+      | { kind: "group"; k: string; y: number; h: number }
+      | { kind: "job"; j: Job; k: string; y: number; h: number }
+    )[] = [];
+    let y = 0;
+    for (const [k, list] of blocks) {
+      if (k) {
+        out.push({ kind: "group", k, y, h: groupRowPx });
+        y += groupRowPx;
+      }
+      if (!collapsed.includes(k)) {
+        for (const j of list) {
+          out.push({ kind: "job", j, k, y, h: rowPx });
+          y += rowPx;
+        }
+      }
+    }
+    return { items: out, totalH: y };
+  }, [blocks, collapsed, rowPx, groupRowPx]);
+
+  const { winStart, winEnd, topPad, botPad } = useMemo(() => {
+    const items = flatRows.items;
+    if (items.length <= 80) {
+      return { winStart: 0, winEnd: items.length, topPad: 0, botPad: 0 };
+    }
+    const overscan = 12;
+    const minY = Math.max(0, viewport.top);
+    const maxY = minY + viewport.height;
+    let lo = 0,
+      hi = items.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (items[mid].y + items[mid].h < minY) lo = mid + 1;
+      else hi = mid;
+    }
+    const start = Math.max(0, lo - overscan);
+    let end = lo;
+    while (end < items.length && items[end].y <= maxY) end++;
+    end = Math.min(items.length, end + overscan);
+    const topPad = items[start]?.y || 0;
+    const endBottom = end < items.length ? items[end].y : flatRows.totalH;
+    return {
+      winStart: start,
+      winEnd: end,
+      topPad,
+      botPad: Math.max(0, flatRows.totalH - endBottom),
+    };
+  }, [flatRows, viewport]);
+
   function keys(e: KeyboardEvent) {
     if (box) return;
-    if (e.key === "Escape") {
-      popup(undefined);
-      select([]);
-      search("");
+    if (e.ctrlKey && e.key === "1") {
+      e.preventDefault();
+      switchTab("downloads");
       return;
     }
+    if (e.ctrlKey && e.key === "2") {
+      e.preventDefault();
+      switchTab("linkgrabber");
+      return;
+    }
+    if (e.ctrlKey && (e.key === "3" || e.key === ",")) {
+      e.preventDefault();
+      switchTab("settings");
+      return;
+    }
+    if (e.key === "Escape") {
+      popup(undefined);
+      if (workspace === "downloads") {
+        select([]);
+        search("");
+        show("all");
+      }
+      return;
+    }
+    if (workspace !== "downloads") return;
     if (e.ctrlKey && e.key === "f") {
       e.preventDefault();
       input.current?.focus();
@@ -240,8 +458,11 @@ function App() {
     )
       return;
     if (e.ctrlKey && e.key === "n") dialog({ mode: "add" });
-    else if (e.ctrlKey && e.key === ",") dialog({ mode: "preferences" });
     else if (e.ctrlKey && e.key === "a") select(shown.map((j) => j.id));
+    else if (e.altKey && e.key === "Home") queueMove("top");
+    else if (e.altKey && e.key === "End") queueMove("bottom");
+    else if (e.altKey && e.key === "ArrowUp") queueMove("up");
+    else if (e.altKey && e.key === "ArrowDown") queueMove("down");
     else if (e.key === "F5") void refresh();
     else if (e.key === "Delete") action("remove");
     else if (e.key === " " && !(e.target as HTMLElement).closest("button"))
@@ -257,27 +478,35 @@ function App() {
         ];
       if (j) {
         pick(j.id, false, e.shiftKey);
-        grid.current
-          ?.querySelector('[data-id="' + CSS.escape(j.id) + '"]')
-          ?.scrollIntoView({ block: "nearest" });
+        const row = flatRows.items.find((r) => r.kind === "job" && r.j.id === j.id);
+        const el = grid.current;
+        if (row && el) {
+          if (row.y < el.scrollTop) el.scrollTop = row.y;
+          else if (row.y + row.h > el.scrollTop + el.clientHeight) {
+            el.scrollTop = row.y + row.h - el.clientHeight;
+          }
+        }
       }
     } else return;
     e.preventDefault();
   }
+
   useEffect(() => {
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
   });
+
   function pop(e: React.MouseEvent, type: string, id?: string) {
     e.stopPropagation();
     e.preventDefault();
     popup({
-      x: Math.min(e.clientX, innerWidth - 235),
-      y: Math.min(e.clientY, innerHeight - 405),
+      x: Math.min(e.clientX, innerWidth - 260),
+      y: Math.min(e.clientY, innerHeight - 420),
       type,
       id,
     });
   }
+
   if (!v || !prefs)
     return (
       <main className="loading">
@@ -285,49 +514,26 @@ function App() {
         {error && <button onClick={refresh}>Retry</button>}
       </main>
     );
+
   const stats = v.stats;
-  function buttons(items: Job[], full: boolean) {
-    return (Object.keys(ops) as (keyof typeof ops)[]).map((k) => {
-      const [label, I] = ops[k];
-      return (
-        <button
-          key={k}
-          className={k}
-          title={label}
-          disabled={
-            !items.some((j) => can(k, j)) ||
-            (k === "reveal" && items.length !== 1)
-          }
-          onClick={() => action(k, items)}
-        >
-          <I />
-          {full ? (
-            label
-          ) : (
-            <span>
-              {k === "cancel"
-                ? "Cancel"
-                : k === "remove"
-                  ? "Remove"
-                  : k === "reveal"
-                    ? "Folder"
-                    : label}
-            </span>
-          )}
-        </button>
-      );
-    });
-  }
   const context = menu?.id
     ? jobs.filter((j) => membership[j.id] === menu.id)
     : selected;
-  const size = (k: string) => widths[k] || 144;
+  const size = (k: string) => widths[k] || defaultWidths[k] || 120;
+  const hasFilters = Boolean(query.trim() || filter !== "all");
+
   return (
-    <main data-theme={theme || prefs.theme} onClick={() => popup(undefined)}>
+    <main
+      data-theme={theme || prefs.theme}
+      data-density={density}
+      style={{ ["--row-h" as string]: rowPx + "px" }}
+      onClick={() => popup(undefined)}
+    >
       <header className="toolbar">
         <button
           title="Toggle sidebar"
           aria-pressed={visible[0]}
+          disabled={workspace !== "downloads"}
           onClick={() => toggle(0)}
         >
           <PanelLeft />
@@ -338,60 +544,221 @@ function App() {
           title="Add links (Ctrl+N)"
         >
           <Plus />
-          Add links
+          <span>Add</span>
         </button>
         <button title="New package" onClick={() => dialog({ mode: "package" })}>
           <FolderPlus />
         </button>
         <em />
-        {buttons(selected, false)}
         <button
+          title="Start / Resume selection (Space)"
+          disabled={!selected.some((j) => can("resume", j))}
+          onClick={() => action("resume")}
+        >
+          <Play />
+        </button>
+        <button
+          title="Pause selection (Space)"
+          disabled={!selected.some((j) => can("pause", j))}
+          onClick={() => action("pause")}
+        >
+          <Pause />
+        </button>
+        <button
+          title="Pause all active and queued downloads"
           disabled={!jobs.some(active)}
           onClick={() => handle(send({ type: "pause_all" }))}
-          title="Pause all"
         >
           <PauseCircle />
-          <span>Pause all</span>
+        </button>
+        <button
+          title="Retry failed selection"
+          disabled={!selected.some((j) => can("retry", j))}
+          onClick={() => action("retry")}
+        >
+          <RotateCw />
+        </button>
+        <button
+          className="cancel"
+          title="Cancel unfinished selection"
+          disabled={!selected.some((j) => can("cancel", j))}
+          onClick={() => action("cancel")}
+        >
+          <X />
+        </button>
+        <em />
+        <button
+          title="Move to top of queue (Alt+Home)"
+          disabled={!movableIds.length}
+          onClick={() => queueMove("top")}
+        >
+          <ChevronsUp />
+        </button>
+        <button
+          title="Move up in queue (Alt+Up)"
+          disabled={!movableIds.length}
+          onClick={() => queueMove("up")}
+        >
+          <ChevronUp />
+        </button>
+        <button
+          title="Move down in queue (Alt+Down)"
+          disabled={!movableIds.length}
+          onClick={() => queueMove("down")}
+        >
+          <ChevronDown />
+        </button>
+        <button
+          title="Move to bottom of queue (Alt+End)"
+          disabled={!movableIds.length}
+          onClick={() => queueMove("bottom")}
+        >
+          <ChevronsDown />
+        </button>
+        <em />
+        <button
+          className="remove"
+          title="Remove completed from history (Delete)"
+          disabled={!selected.some((j) => can("remove", j))}
+          onClick={() => action("remove")}
+        >
+          <ListMinus />
+        </button>
+        <button
+          title="Open destination folder"
+          disabled={selected.length !== 1}
+          onClick={() => action("reveal")}
+        >
+          <FolderOpen />
         </button>
         <button title="More actions" onClick={(e) => pop(e, "job")}>
           <MoreHorizontal />
         </button>
-        <div className="search">
-          <Search />
-          <input
-            type="search"
-            ref={input}
-            placeholder="Search downloads"
-            value={query}
+
+        <div className="toolbar-right">
+          <select
+            className="status-filter"
+            aria-label="Filter by status"
+            value={filter}
             onChange={(e) => {
-              search(e.target.value);
+              show(e.target.value);
               select([]);
             }}
-          />
+          >
+            {Object.keys(labels)
+              .slice(0, 7)
+              .map((key) => (
+                <option key={key} value={key}>
+                  {labels[key]} ({counts[key] || 0})
+                </option>
+              ))}
+          </select>
+          <div className="search">
+            <Search />
+            <input
+              type="search"
+              ref={input}
+              placeholder="Search name, host, pkg, folder…"
+              value={query}
+              onChange={(e) => {
+                search(e.target.value);
+                select([]);
+              }}
+            />
+            {hasFilters && (
+              <button
+                type="button"
+                className="clear-btn"
+                title="Clear search and filters"
+                onClick={() => {
+                  search("");
+                  show("all");
+                  select([]);
+                }}
+              >
+                <X />
+              </button>
+            )}
+          </div>
+          <select
+            className="density-pick"
+            aria-label="Row density"
+            title="Row density"
+            value={density}
+            onChange={(e) => setDensity(e.target.value as Density)}
+          >
+            {densities.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+          <button
+            title="Choose and reorder columns"
+            disabled={workspace !== "downloads"}
+            onClick={(e) => pop(e, "cols")}
+          >
+            <Columns3 />
+          </button>
+          <button
+            title="Toggle Download Overview"
+            aria-pressed={overviewOpen}
+            disabled={workspace !== "downloads"}
+            onClick={() => setOverviewOpen(!overviewOpen)}
+          >
+            <BarChart3 />
+          </button>
+          <button
+            title="Toggle Inspector"
+            aria-pressed={visible[1]}
+            disabled={workspace !== "downloads"}
+            onClick={() => toggle(1)}
+          >
+            <PanelBottom />
+          </button>
+          <button
+            title="Settings (Ctrl+,)"
+            aria-pressed={workspace === "settings"}
+            onClick={() => switchTab("settings")}
+          >
+            <Settings />
+          </button>
         </div>
-        <button title="Columns" onClick={(e) => pop(e, "cols")}>
-          <Columns3 />
-        </button>
+      </header>
+
+      <nav className="workspace-tabs" aria-label="Workspaces">
         <button
-          title="Inspector"
-          aria-pressed={visible[1]}
-          onClick={() => toggle(1)}
+          aria-pressed={workspace === "downloads"}
+          onClick={() => switchTab("downloads")}
         >
-          <PanelBottom />
+          <Download />
+          Downloads
+          <small>{jobs.length}</small>
         </button>
         <button
-          title="Preferences (Ctrl+,)"
-          onClick={() => dialog({ mode: "preferences" })}
+          aria-pressed={workspace === "linkgrabber"}
+          onClick={() => switchTab("linkgrabber")}
+        >
+          <Link2 />
+          LinkGrabber
+          <small>{grabCount}</small>
+        </button>
+        <button
+          aria-pressed={workspace === "settings"}
+          onClick={() => switchTab("settings")}
         >
           <Settings />
+          Settings
         </button>
-      </header>
+      </nav>
+
       {error && (
         <div role="alert" onClick={() => warn("")}>
           {error} ×
         </div>
       )}
-      <div className="body">
+
+      <div className="body" hidden={workspace !== "downloads"}>
         {visible[0] && (
           <nav className="side">
             {Object.keys(labels)
@@ -424,16 +791,25 @@ function App() {
           </nav>
         )}
         <article>
-          <div className="grid" ref={grid} tabIndex={0} aria-label="Downloads">
-            <table style={{ width: cols.reduce((n, k) => n + size(k), 0) }}>
+          <div
+            className="grid"
+            ref={grid}
+            tabIndex={0}
+            aria-label="Downloads"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              setViewport({ top: el.scrollTop, height: el.clientHeight || 640 });
+            }}
+          >
+            <table style={{ width: safeCols.reduce((n, k) => n + size(k), 0) }}>
               <colgroup>
-                {cols.map((k) => (
+                {safeCols.map((k) => (
                   <col key={k} style={{ width: size(k) }} />
                 ))}
               </colgroup>
               <thead>
                 <tr>
-                  {cols.map((k) => (
+                  {safeCols.map((k) => (
                     <th
                       key={k}
                       onContextMenu={(e) => pop(e, "cols")}
@@ -455,7 +831,7 @@ function App() {
                           drag(e, (x) =>
                             width({
                               ...widths,
-                              [k]: Math.max(78, Math.min(750, size(k) + x)),
+                              [k]: Math.max(48, Math.min(750, size(k) + x)),
                             }),
                           )
                         }
@@ -483,88 +859,112 @@ function App() {
                   }
                 }}
               >
-                {blocks.map(([k, list]) => {
-                  const closed = collapsed.includes(k),
-                    C = closed ? ChevronRight : ChevronDown;
-                  const members = k
-                    ? jobs.filter((j) => membership[j.id] === k)
-                    : [];
-                  const total = members.reduce((n, j) => n + (j.size || 0), 0),
-                    done = members.reduce((n, j) => n + j.downloaded, 0),
-                    unknown = members.some((j) => j.size == null);
+                {topPad > 0 && (
+                  <tr className="spacer" aria-hidden="true">
+                    <td colSpan={safeCols.length} style={{ height: topPad, padding: 0, border: 0 }} />
+                  </tr>
+                )}
+                {flatRows.items.slice(winStart, winEnd).map((entry) => {
+                  if (entry.kind === "group") {
+                    const k = entry.k;
+                    const closed = collapsed.includes(k);
+                    const C = closed ? ChevronRight : ChevronDown;
+                    const st = pkgStats.get(k) || {
+                      count: 0,
+                      finished: 0,
+                      total: 0,
+                      done: 0,
+                      unknown: false,
+                      speed: 0,
+                      eta: null,
+                    };
+                    return (
+                      <tr
+                        key={`g:${k}`}
+                        className="group"
+                        onContextMenu={(e) => pop(e, "pkg", k)}
+                      >
+                        <td colSpan={safeCols.length}>
+                          <div className="cell">
+                            <button
+                              onClick={() => {
+                                fold(
+                                  closed
+                                    ? collapsed.filter((x) => x !== k)
+                                    : [...collapsed, k],
+                                );
+                                select([]);
+                              }}
+                            >
+                              <C />
+                              <Folder />
+                              {groups[k].name}
+                            </button>
+                            <small>
+                              {st.finished}/{st.count}
+                            </small>
+                            <small>
+                              {st.unknown && st.total === 0
+                                ? "Unknown"
+                                : bytes(st.total) + (st.unknown ? "+" : "")}
+                            </small>
+                            <Meter
+                              pct={
+                                st.unknown || !st.total
+                                  ? null
+                                  : (100 * st.done) / st.total
+                              }
+                            />
+                            <small>{st.speed > 0 ? bytes(st.speed) + "/s" : "—"}</small>
+                            <small>ETA {duration(st.eta)}</small>
+                            <button
+                              title="Package actions"
+                              onClick={(e) => pop(e, "pkg", k)}
+                            >
+                              <MoreHorizontal />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }
+                  const j = entry.j;
                   return (
-                    <React.Fragment key={k}>
-                      {k && (
-                        <tr
-                          className="group"
-                          onContextMenu={(e) => pop(e, "pkg", k)}
-                        >
-                          <td colSpan={cols.length}>
-                            <div className="cell">
-                              <button
-                                onClick={() => {
-                                  fold(
-                                    closed
-                                      ? collapsed.filter((x) => x !== k)
-                                      : [...collapsed, k],
-                                  );
-                                  select([]);
-                                }}
-                              >
-                                <C />
-                                <Folder />
-                                {groups[k].name}
-                              </button>
-                              <small>
-                                {
-                                  members.filter((j) => j.state === "finished")
-                                    .length
-                                }
-                                /{members.length} complete
-                              </small>
-                              <Meter
-                                pct={
-                                  unknown || !total
-                                    ? null
-                                    : (100 * done) / total
-                                }
-                              />
-                              {bytes(
-                                members.reduce((n, j) => n + j.down_bps, 0),
-                              )}
-                              /s
-                              <button
-                                title="Package actions"
-                                onClick={(e) => pop(e, "pkg", k)}
-                              >
-                                <MoreHorizontal />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                      {!closed &&
-                        list.map((j) => (
-                          <Row
-                            key={j.id}
-                            j={j}
-                            cols={cols}
-                            nested={!!k}
-                            selected={chosen.has(j.id)}
-                          />
-                        ))}
-                    </React.Fragment>
+                    <Row
+                      key={j.id}
+                      j={j}
+                      cols={safeCols}
+                      nested={!!entry.k}
+                      selected={chosen.has(j.id)}
+                      comment={comments[j.id] || ""}
+                    />
                   );
                 })}
+                {botPad > 0 && (
+                  <tr className="spacer" aria-hidden="true">
+                    <td colSpan={safeCols.length} style={{ height: botPad, padding: 0, border: 0 }} />
+                  </tr>
+                )}
               </tbody>
             </table>
             {!blocks.length && (
               <div className="empty">
                 {jobs.length ? "No matching downloads" : "No downloads yet"}
-                <button onClick={() => dialog({ mode: "add" })}>
-                  <Plus />
-                  Add links
-                </button>
+                {hasFilters ? (
+                  <button
+                    onClick={() => {
+                      search("");
+                      show("all");
+                    }}
+                  >
+                    Clear filter
+                  </button>
+                ) : (
+                  <button onClick={() => dialog({ mode: "add" })}>
+                    <Plus />
+                    Add links
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -574,7 +974,7 @@ function App() {
                 className="grip"
                 onPointerDown={(e) =>
                   drag(e, (_, y) =>
-                    resize(Math.max(135, Math.min(400, height - y))),
+                    resize(Math.max(125, Math.min(400, height - y))),
                   )
                 }
               />
@@ -582,24 +982,104 @@ function App() {
                 j={selected[0]}
                 total={stats.total_down_bps}
                 log={log}
+                comment={selected[0] ? comments[selected[0].id] || "" : ""}
+                send={send}
               />
             </div>
           )}
+          {overviewOpen && (
+            <section className="overview" aria-label="Download overview">
+              <span>
+                <b>{overview.packages}</b> pkg
+              </span>
+              <span>
+                <b>{overview.links}</b> links
+              </span>
+              <span>
+                Total{" "}
+                <b>
+                  {overview.knownTotal == null ? "—" : bytes(overview.knownTotal)}
+                </b>
+                {overview.unknownCount > 0 && ` (+${overview.unknownCount} unk)`}
+              </span>
+              <span>
+                Loaded <b>{bytes(overview.downloaded)}</b>
+              </span>
+              <span>
+                Remaining{" "}
+                <b>
+                  {overview.knownRemaining == null
+                    ? "—"
+                    : bytes(overview.knownRemaining)}
+                </b>
+                {overview.unknownCount > 0 && overview.knownRemaining != null && "+"}
+              </span>
+              <span>
+                Speed <b>{bytes(overview.speed)}/s</b>
+              </span>
+              <span>
+                Active <b>{overview.active}</b>
+              </span>
+              <span>
+                Queued <b>{overview.queued}</b>
+              </span>
+              <span>
+                Conn <b>{overview.connections}</b>
+              </span>
+              <span>
+                ETA <b>{duration(overview.eta)}</b>
+              </span>
+            </section>
+          )}
         </article>
       </div>
+
+      <div className="body" hidden={workspace !== "linkgrabber"}>
+        <LinkGrabber
+          prefs={prefs}
+          groups={groups}
+          connections={prefs.limits.default_connections}
+          onCount={setGrabCount}
+          onTransferred={accept}
+          onError={warn}
+        />
+      </div>
+
+      <div className="body" hidden={workspace !== "settings"}>
+        <SettingsPane
+          prefs={prefs}
+          density={density}
+          setDensity={setDensity}
+          visible={visible}
+          toggle={toggle}
+          overviewOpen={overviewOpen}
+          setOverviewOpen={setOverviewOpen}
+          preview={preview}
+          send={send}
+        />
+      </div>
+
       <footer className="status">
         <span>{jobs.length} downloads</span>
         <span>{selected.length} selected</span>
+        {sort && (
+          <span className="sort-badge">
+            Sorted by {fields[sort.key]} {sort.dir === 1 ? "▴" : "▾"}
+          </span>
+        )}
         <em />
-        {stats.active_jobs} active · {stats.queued_jobs} queued ·{" "}
-        {stats.paused_jobs} paused{" "}
+        <span>
+          {stats.active_jobs} active · {stats.queued_jobs} queued ·{" "}
+          {stats.paused_jobs} paused
+        </span>
         <strong>
           <ArrowDown />
           {bytes(stats.total_down_bps)}/s
         </strong>
         <em />
-        {stats.active_connections} connections
+        <span>{stats.active_connections} conn</span>
       </footer>
+
       {menu && (
         <nav
           className="menu"
@@ -609,26 +1089,135 @@ function App() {
           }}
         >
           {menu.type === "cols" ? (
-            allCols.map((k) => (
-              <label key={k}>
-                <input
-                  type="checkbox"
-                  disabled={k === "name"}
-                  checked={cols.includes(k)}
-                  onChange={() =>
-                    columns(
-                      cols.includes(k)
-                        ? cols.filter((c) => c !== k)
-                        : [...cols, k],
-                    )
-                  }
-                />
-                {fields[k]}
-              </label>
-            ))
+            <>
+              <div className="menu-title">Visible columns &amp; order</div>
+              {[...safeCols, ...allCols.filter((k) => !safeCols.includes(k))].map(
+                (k) => {
+                  const idx = safeCols.indexOf(k);
+                  const checked = idx >= 0;
+                  return (
+                    <div key={k} className="col-item">
+                      <label>
+                        <input
+                          type="checkbox"
+                          disabled={k === "name"}
+                          checked={checked}
+                          onChange={() =>
+                            columns(
+                              checked
+                                ? safeCols.filter((c) => c !== k)
+                                : [...safeCols, k],
+                            )
+                          }
+                        />
+                        {fields[k]}
+                      </label>
+                      {checked && (
+                        <span className="col-move">
+                          <button
+                            type="button"
+                            title={`Move ${fields[k]} left`}
+                            disabled={idx <= 0}
+                            onClick={() => columns(reorderCols(safeCols, k, -1))}
+                          >
+                            <ChevronLeft />
+                          </button>
+                          <button
+                            type="button"
+                            title={`Move ${fields[k]} right`}
+                            disabled={idx >= safeCols.length - 1}
+                            onClick={() => columns(reorderCols(safeCols, k, 1))}
+                          >
+                            <ChevronRight />
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  );
+                },
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  columns(defaultCols);
+                  width(defaultWidths);
+                }}
+              >
+                Reset columns
+              </button>
+            </>
           ) : (
             <>
-              {buttons(context, true)}
+              <button
+                disabled={!context.some((j) => can("resume", j))}
+                onClick={() => action("resume", context)}
+              >
+                <Play />
+                Resume
+              </button>
+              <button
+                disabled={!context.some((j) => can("pause", j))}
+                onClick={() => action("pause", context)}
+              >
+                <Pause />
+                Pause
+              </button>
+              <button
+                disabled={!context.some((j) => can("retry", j))}
+                onClick={() => action("retry", context)}
+              >
+                <RotateCw />
+                Retry
+              </button>
+              <button
+                disabled={!context.some((j) => can("cancel", j))}
+                onClick={() => action("cancel", context)}
+              >
+                <X />
+                Cancel download
+              </button>
+              <button
+                disabled={!context.some((j) => can("remove", j))}
+                onClick={() => action("remove", context)}
+              >
+                <ListMinus />
+                Remove from history
+              </button>
+              <button
+                disabled={context.length !== 1}
+                onClick={() => action("reveal", context)}
+              >
+                <FolderOpen />
+                Open containing folder
+              </button>
+              <button
+                disabled={!context.some((j) => j.state !== "finished")}
+                onClick={() => queueMove("top", context)}
+              >
+                <ChevronsUp />
+                Move to top
+              </button>
+              <button
+                disabled={!context.some((j) => j.state !== "finished")}
+                onClick={() => queueMove("up", context)}
+              >
+                <ChevronUp />
+                Move up
+              </button>
+              <button
+                disabled={!context.some((j) => j.state !== "finished")}
+                onClick={() => queueMove("down", context)}
+              >
+                <ChevronDown />
+                Move down
+              </button>
+              <button
+                disabled={!context.some((j) => j.state !== "finished")}
+                onClick={() => queueMove("bottom", context)}
+              >
+                <ChevronsDown />
+                Move to bottom
+              </button>
               {menu.id ? (
                 <>
                   <button onClick={() => dialog({ mode: "add", id: menu.id })}>
@@ -675,6 +1264,7 @@ function App() {
           )}
         </nav>
       )}
+
       {box && (
         <Dialog
           box={box}
@@ -692,4 +1282,5 @@ function App() {
     </main>
   );
 }
+
 createRoot(document.getElementById("root")!).render(<App />);

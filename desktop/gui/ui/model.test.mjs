@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { progress, duration, bytes, can, compareJobs } from "./src/model.ts";
+import {
+  progress,
+  duration,
+  bytes,
+  can,
+  compareJobs,
+  computeOverview,
+  availability,
+  reorderCols,
+  jobEquals,
+} from "./src/model.ts";
 
 test("missing measurements stay distinct from zero", () => {
   assert.equal(bytes(null), "—");
@@ -46,5 +56,58 @@ test("table sorting keeps missing values last and compares numbers/names consist
   assert.deepEqual(
     [...rows].sort((x, y) => compareJobs(x, y, "priority", 1)).map((j) => j.id),
     ["a", "c", "b"],
+  );
+});
+
+test("overview aggregates known and unknown sizes honestly without fake totals", () => {
+  const groups = { p1: { name: "Alpha", folder: "/tmp" }, p2: { name: "Empty", folder: "/tmp" } };
+  const membership = { a: "p1", b: "p1" };
+  const jobs = [
+    { id: "a", state: "downloading", size: 1000, downloaded: 400, down_bps: 100, segments_active: 2 },
+    { id: "b", state: "queued", size: null, downloaded: 50, down_bps: 0, segments_active: 0 },
+    { id: "c", state: "finished", size: 500, downloaded: 500, down_bps: 0, segments_active: 0 },
+  ];
+  const ov = computeOverview(jobs, groups, membership);
+  assert.equal(ov.packages, 2);
+  assert.equal(ov.links, 3);
+  assert.equal(ov.knownTotal, 1500);
+  assert.equal(ov.unknownCount, 1);
+  assert.equal(ov.downloaded, 950);
+  assert.equal(ov.knownRemaining, 600);
+  assert.equal(ov.active, 1);
+  assert.equal(ov.queued, 1);
+  assert.equal(ov.connections, 2);
+  assert.equal(ov.eta, 6);
+
+  const allUnknown = computeOverview([{ id: "u", state: "paused", size: null, downloaded: 10, down_bps: 0, segments_active: 0 }], {}, {});
+  assert.equal(allUnknown.knownTotal, null);
+  assert.equal(allUnknown.knownRemaining, null);
+  assert.equal(allUnknown.unknownCount, 1);
+});
+
+test("availability, column reordering, comment sort, and shallow row equality", () => {
+  assert.equal(availability({ state: "finished" }), "Online");
+  assert.equal(availability({ state: "error", error: { http_status: 404, message: "" } }), "Unavailable");
+  assert.equal(availability({ state: "error", error: { http_status: 403, message: "" } }), "Auth required");
+  assert.equal(availability({ state: "paused" }), "Unknown");
+  assert.deepEqual(reorderCols(["name", "size", "eta"], "eta", -1), ["name", "eta", "size"]);
+  assert.deepEqual(reorderCols(["name", "size", "eta"], "name", -1), ["name", "size", "eta"]);
+  assert.equal(
+    compareJobs({ id: "1" }, { id: "2" }, "comment", 1, { "1": "zeta", "2": "alpha" }),
+    1,
+  );
+  assert.equal(
+    jobEquals(
+      { id: "1", name: "a", state: "paused", downloaded: 5 },
+      { id: "1", name: "a", state: "paused", downloaded: 5 },
+    ),
+    true,
+  );
+  assert.equal(
+    jobEquals(
+      { id: "1", name: "a", state: "paused", downloaded: 5 },
+      { id: "1", name: "a", state: "paused", downloaded: 6 },
+    ),
+    false,
   );
 });

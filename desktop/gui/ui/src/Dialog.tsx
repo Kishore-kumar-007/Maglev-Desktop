@@ -44,10 +44,15 @@ export function Dialog({
     [busy, lock] = useState(false),
     [skip, duplicates] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const primaryBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
-    dialog.current?.querySelector("textarea")?.focus();
-  }, []);
+    if (mode === "confirm") {
+      primaryBtn.current?.focus();
+    } else {
+      dialog.current?.querySelector("textarea")?.focus();
+    }
+  }, [mode]);
   const options = Object.entries(groups).map(([k, g]) => (
     <option key={k} value={k}>
       {g.name}
@@ -404,7 +409,7 @@ export function Dialog({
           <button type="button" disabled={busy} onClick={close}>
             Back
           </button>
-          <button disabled={busy} className="primary">
+          <button ref={primaryBtn} disabled={busy} className="primary">
             {busy
               ? "Working…"
               : mode === "add"

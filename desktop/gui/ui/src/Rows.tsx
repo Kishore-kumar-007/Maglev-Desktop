@@ -14,7 +14,18 @@ import {
   Clock,
   ShieldCheck,
 } from "lucide-react";
-import { Job, Column, progress, duration, date, bytes, labels } from "./model";
+import {
+  Job,
+  Column,
+  progress,
+  duration,
+  date,
+  bytes,
+  labels,
+  availability,
+  jobEquals,
+} from "./model";
+
 export function Meter({ pct }: { pct: number | null }) {
   return (
     <div className="meter">
@@ -23,17 +34,20 @@ export function Meter({ pct }: { pct: number | null }) {
     </div>
   );
 }
+
 export const Row = memo(
   function Row({
     j,
     cols,
     selected,
     nested,
+    comment,
   }: {
     j: Job;
     cols: Column[];
     selected: boolean;
     nested: boolean;
+    comment: string;
   }) {
     const ext = j.name.split(".").pop()?.toLowerCase();
     const Icon =
@@ -43,15 +57,25 @@ export const Row = memo(
           rar: FileArchive,
           "7z": FileArchive,
           gz: FileArchive,
+          tar: FileArchive,
+          xz: FileArchive,
           mp3: FileAudio,
           flac: FileAudio,
+          ogg: FileAudio,
           mp4: FileVideo,
           mkv: FileVideo,
+          webm: FileVideo,
           pdf: FileText,
           txt: FileText,
+          md: FileText,
+          iso: FileArchive,
           exe: FileCode,
+          msi: FileCode,
+          appimage: FileCode,
           png: Image,
           jpg: Image,
+          jpeg: Image,
+          webp: Image,
         } as Record<string, typeof File>
       )[ext || ""] || File;
     const State =
@@ -64,19 +88,26 @@ export const Row = memo(
           verifying: ShieldCheck,
         } as Record<string, typeof File>
       )[j.state] || Clock;
-    const values = {
+    const pct = progress(j);
+    const values: Record<Column, string | number | null> = {
       name: j.name,
-      state: labels[j.state] || j.state,
-      progress: progress(j),
+      members: "1",
       size: bytes(j.size),
-      downloaded: bytes(j.downloaded),
+      url_display: j.url_display || "—",
+      segments_active:
+        j.state === "downloading"
+          ? `${j.segments_active}/${j.segments_requested}`
+          : "0",
+      state: labels[j.state] || j.state,
       down_bps: j.state === "downloading" ? bytes(j.down_bps) + "/s" : "—",
       eta: duration(j.eta),
-      segments_active: j.segments_active,
-      priority: j.priority,
+      downloaded: bytes(j.downloaded),
+      progress: pct,
+      availability: availability(j),
       folder: j.folder,
+      priority: j.priority,
+      comment: comment || "—",
       added_at: date(j.added_at),
-      url_display: j.url_display,
     };
     return (
       <tr data-id={j.id} className={j.state} aria-selected={selected}>
@@ -85,17 +116,17 @@ export const Row = memo(
             key={k}
             title={
               k === "state"
-                ? j.error?.message || j.notice || values.state
+                ? j.error?.message || j.notice || String(values.state)
                 : String(values[k] ?? "")
             }
             className={k}
           >
             {k === "progress" ? (
-              <Meter pct={values.progress} />
+              <Meter pct={pct} />
             ) : (
               <div
                 className="cell"
-                style={{ paddingLeft: k === "name" && nested ? 24 : 0 }}
+                style={{ paddingLeft: k === "name" && nested ? 20 : 0 }}
               >
                 {k === "name" ? <Icon /> : k === "state" ? <State /> : null}
                 <span>{values[k]}</span>
@@ -110,5 +141,6 @@ export const Row = memo(
     a.selected === b.selected &&
     a.nested === b.nested &&
     a.cols === b.cols &&
-    JSON.stringify(a.j) === JSON.stringify(b.j),
+    a.comment === b.comment &&
+    jobEquals(a.j, b.j),
 );
