@@ -37,5 +37,5 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-028 | Done | Phase 2A qualified as local annotated tag `desktop-v0.1.1-alpha` (`ec439dbc7`); run `52356741951` green on Ubuntu 24.04 (`1272/1272`, `1283/1283`, CLI `5/5`, `test-cli.py`) & Windows 2025 (`1257/1257`, `1268/1268`, CLI `5/5`, `test-cli.py`), hosted `v0.1.0-alpha` compat, benchmark root cause, external backup (89 MiB) & Phase 2B GUI contract verified, see QA.md |
 | MD-029 | Active | Phase 2B Tauri host, event bridge and packages. Verify ownership and Rust tests |
 | MD-030 | Active | React manager, preferences and inspector. Verify against real jobs |
-| MD-031 | Pending | Linux launch, GUI CI and recovery checkpoint |
+| MD-031 | Active | Linux launch, GUI CI and recovery checkpoint |
 | MD-032 | Pending | Future safe manual and automatic archive extraction |
