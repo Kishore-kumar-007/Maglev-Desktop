@@ -32,5 +32,6 @@ Phase 2C (`MD-037`) measured the bare empty **WebKitGTK 4.1 (`about:blank`)** fl
 
 - Before virtualization (`JSON.stringify` row memo removed, all rows in DOM): `274.8 / 307.1 / 353.3 / 405.5 MiB` PSS (`WebKitWebProcess` climbed `145.0 → 261.1 MiB`).
 - After Downloads table viewport windowing + lazy `OnceLock<Client>` in `LinkGrabber`: `277.5 / 300.1 / 301.2 / 314.6 MiB` PSS (**`-90.9 MiB` saved at `1000` jobs**; `WebKitWebProcess` flat at `164.4–166.6 MiB` across `100–1000` jobs, `wk_ready = 0.35–0.41 s`).
+- `v0.2.2-alpha` 10-cycle tab-switch (`Ctrl+1/2/3`) + Add-links dialog (`Ctrl+N`/`Esc`) leak probe at `1000` synthetic jobs on Xvfb (measured 2.0 s after closing): `maglev-desktop` dropped `124.9 → 121.2 MiB` (`-3.7 MiB`), `WebKitNetworkProcess` stayed flat `33.1 → 33.0 MiB`, and `WebKitWebProcess` rose `170.0 → 195.2 MiB` (`+25.2 MiB`, total `+21.4 MiB` — likely JSC/WebKit GC or backing-store retention; longer-soak verification pending).
 
 Remains open: `150 MiB` cannot be met on WebKitGTK 4.1 without changing runtimes; Windows WebView2 profiling remains pending. See `QA.md`.

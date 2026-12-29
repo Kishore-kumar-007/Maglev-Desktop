@@ -1,31 +1,39 @@
-# Phase 2C · desktop-dev (local only, unpushed past desktop-v0.2.0-alpha)
+# desktop-dev · post desktop-v0.2.2-alpha (ready for Codex milestone T1)
 
-No active writer (Antigravity released after completing Phase 2B hosted qualification, core-priority audits, Phase 2C workspace `MD-033`, `LinkGrabber` `MD-034`, and `D-005` scaling investigation `MD-037`).
+No active writer (Antigravity released after qualifying `desktop-v0.2.2-alpha` on hosted Ubuntu 24.04 & Windows Server 2025, creating the versioned external backup, and finalizing `TORRENTS.md` entry points).
 
 - **Branch:** `desktop-dev`
-- **Published baseline / local tag:** `desktop-v0.2.0-alpha` → `ddbc928f11e48964a16b1b8f3b1b7092e3fe2984` (`origin/desktop-dev`, tag unpushed)
-- **Prior tags (all unpushed):** `desktop-v0.0.1-alpha`, `desktop-v0.0.2-alpha`, `desktop-v0.1.0-alpha` (`4d5c843b8`), `desktop-v0.1.1-alpha` (`ec439dbc7`), `desktop-v0.2.0-alpha` (`ddbc928f1`).
-- **Hosted artifacts (gitignored):** `desktop-package/hosted-4d5c843b8`, `desktop-package/hosted-ec439dbc7`, `desktop-package/hosted-ddbc928f1/{cli,gui}`.
-- **Product priorities:** Native torrent management (`v0.3.0-alpha`, `docs/desktop/TORRENTS.md`) and integrated browser (`v0.4.0-alpha`, `docs/desktop/BROWSER.md`) are confirmed core requirements; do not defer behind cosmetic polishing.
+- **Qualified published commit & local tag:** `desktop-v0.2.2-alpha` → `a3143eec2756845418d4a82ae5b6d57a0de3a50f` (`origin/desktop-dev`, tag unpushed; no GitHub Release)
+- **Prior tags (all unpushed):** `desktop-v0.0.1-alpha`, `desktop-v0.0.2-alpha`, `desktop-v0.1.0-alpha` (`4d5c843b8`), `desktop-v0.1.1-alpha` (`ec439dbc7`), `desktop-v0.2.0-alpha` (`ddbc928f1`), `desktop-v0.2.2-alpha` (`a3143eec2`).
+- **Hosted artifacts (gitignored):** `desktop-package/hosted-a3143eec2/{cli,gui}` (plus prior `hosted-4d5c843b8`, `hosted-ec439dbc7`, `hosted-ddbc928f1` preserved).
+- **CI runs at `a3143eec2`:**
+  - `Desktop Rust` [52555172455](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52555172455) (`success`): Linux `1272/1272` + `1288/1288` (`16/16` `desktop::`), Windows `1257/1257` + `1273/1273` (`16/16` `desktop::`).
+  - `Desktop GUI` [52555172400](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52555172400) (`success`, compile + `model.test.mjs` `5/5`; Windows GUI runtime NOT executed on CI): release `maglev-desktop-linux-x86_64` (`30,055,920` B) & `maglev-desktop-windows-x86_64.exe` (`17,908,224` B).
 
-## Completed locally after `desktop-v0.2.0-alpha`
+## Design & scope status
 
-- `9845d5b58`: `desktop-v0.2.0-alpha` receipts, updated `ROADMAP.md`, and source-backed audits `TORRENTS.md` (`MD-035`) + `BROWSER.md` (`MD-036`).
-- `65fe7964f` (`feat(desktop): add persistent queue movement and LinkGrabber staging engine`): `Desktop::move_queue` (`QueueMove::{Top,Up,Down,Bottom}`), `desktop/engine/linkgrabber.rs` (separate `linkgrabber.json`, lazy `OnceLock<Client>`, bounded cancellable `HEAD` → 1-byte `Range` probes, `share_link` reuse, host-only views), `comments` in `Settings`, and `grab_*` Tauri commands. **`desktop::` tests: `15/15` passed.**
-- `bdbd60db3` (`feat(gui): add Phase 2C workspace, LinkGrabber UI, overview, columns, and table windowing`): horizontal tabs (`Downloads`, `LinkGrabber`, `Settings`), 3 persisted densities (`29` visible rows at `1366×768` Compact), queue movement controls, 15 choose/reorder/resize columns, collapsible bottom Download Overview, multi-field search/clear, `LinkGrabber.tsx`, `SettingsPane.tsx`, `<select>` clipping fix, confirm-dialog primary focus, viewport windowing, and shallow `jobEquals` memo check. **`model.test.mjs`: `5/5` passed; `npm run build` + release `maglev-desktop` (`29M`, `-j 2`) clean with zero new warnings.**
-- **`D-005` (`MD-037`) scaling:** Empty WebKitGTK 4.1 floor = `224.9 MiB` PSS. Virtualized + lazy client reduced `1000`-job PSS from `405.5 MiB` → **`314.6 MiB`** (`-90.9 MiB`; `WebKitWebProcess` flat `164.4–166.6 MiB`). See `QA.md` and `BUGS.md`.
-- **Do not push** until user reviews Phase 2C commits. Preserve privacy guards and all prior external backups.
+- **Phase 2C UI design is finalized** — do not redesign, do not add a new app icon yet, keep native window decorations and all 5 themes.
+- **Confirmed core priorities:** Native torrent management (`v0.3.0-alpha`, `docs/desktop/TORRENTS.md`) → Integrated browser (`v0.4.0-alpha`, `docs/desktop/BROWSER.md`) → Archive extraction (`v0.5.0-alpha`, `MD-032`).
 
 ## Open defects & limitations
 
 - `D-004` (`MD-025`): exFAT/FAT32 checked download publication.
-- `D-005`: GUI memory budget (`150 MiB` aspirational on WebKitGTK 4.1; Windows WebView2 profiling pending).
+- `D-005`: GUI memory budget (`224.9 MiB` empty WebKitGTK 4.1 floor; `314.6 MiB` at `1000` virtualized jobs; 10-cycle tab/dialog probe `+21.4 MiB` in `WebKitWebProcess`; `150 MiB` aspirational on WebKitGTK; Windows WebView2 profiling pending).
 - `MD-032`: archive extraction / multipart (`v0.5.0-alpha`).
-- Pending hardware/tooling: Windows GUI runtime, physical Windows 10, multi-drive transfers, real power loss, physical disk exhaustion, and local `actionlint` (not installed).
-- Minor polish: top toolbar status filter slightly truncates closing `)` on `All downloads (100` at `max-width: 145px`.
+- Unverified / absent: Windows GUI runtime, physical Windows 10, multi-drive transfers, real power loss, physical disk exhaustion, clean-target binary portability tests, and local `actionlint` (not installed).
 
-## Exact next tasks for Codex
+## Codex takeover instructions · Milestone T1 (Native Torrent Management)
 
-1. Review local Phase 2C + `LinkGrabber` commits on `desktop-dev`, widen `.status-filter` slightly (`~160px`) if desired, and await user approval before pushing to run hosted Linux + Windows CI (note Windows `desktop-gui.yml` covers compile + UI unit tests only).
-2. Begin **`v0.3.0-alpha` native torrent management** (`docs/desktop/TORRENTS.md` milestone T1): implement lazy `OnceCell<Arc<MaglevEngine>>` `TorrentAdapter` so HTTP-only sessions never start torrent networking.
-3. Follow directly with **`v0.4.0-alpha` integrated browser** (`docs/desktop/BROWSER.md` milestones B1–B3, strict zero-IPC capability boundary on remote WebViews).
+Read `docs/desktop/TORRENTS.md` (exact verified entry points) before editing. **Do not** begin browser or extraction work yet.
+
+1. **Prevent duplicate HTTP manager (`native/maglev-core/src/engine.rs:1098`):**
+   - `MaglevEngine::new` (`engine.rs:939`) unconditionally calls `Downloads::new(..., &session_dir, ...)` against `maglev-downloads.json` and starts `StreamServer::start` (`:1090`) + `DebridJobs::load`.
+   - Add a `torrents_only` option/constructor so desktop skips `Downloads::new`, `StreamServer::start`, and `DebridJobs::load`, AND store torrent session state under **`<state_dir>/torrents/`** (never `<state_dir>/`).
+2. **Implement lazy `desktop/engine/torrents.rs` (`TorrentAdapter`):**
+   - Wrap `tokio::sync::OnceCell<Arc<MaglevEngine>>` so HTTP-only sessions never start DHT/UPnP/TCP/uTP sockets or extra threads.
+   - Reuse existing entry points: `source::{parse_source, check_supported, normalize_btih}`, `MaglevEngine::{resolve_metadata, resolve_activity, cancel_resolve, add_torrent, resolve_files, pause, resume, resume_anyway, recheck, delete, set_included_files, set_file_priorities, remove_files, set_torrent_limits, set_torrent_stop_when_done, set_global_limits, set_transfers_allowed, list, detail, piece_bitfield, reannounce, add_trackers, remove_tracker, export_torrent, shutdown}`.
+   - Explicitly release `STARTUP_HOLD` (`engine.rs:116`) via `set_transfers_allowed(true, STARTUP_HOLD)` after applying limits/policy.
+3. **Verify T1 before touching GUI:**
+   - Test zero torrent sockets/threads before first torrent is added.
+   - Add a local loopback two-peer transfer test (no public swarm required) plus clean shutdown with active HTTP + active torrent simultaneously.
+   - Preserve `owner.lock` single-owner protection and all existing `desktop::` (`16/16`) and core tests.
