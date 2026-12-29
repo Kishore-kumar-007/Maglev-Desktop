@@ -17,3 +17,7 @@ For each change record date, evidence, tradeoff and affected tasks.
 2026-12-28 · MD-010/011/014. Use the existing Boost fixture lock through test-engine initialization. Keep production startup unchanged. Windows volume queries use the already locked windows-sys 0.61.2 only on Windows. Native execution remains a support gate. Favor one full sequential SHA-256 read before promotion over persisted incremental hash state, accepting an extra disk pass.
 
 2026-12-28 · MD-019/021/022. Native checks run on isolated Linux and MSVC hosts after an approved desktop-dev push. Arch remains the only development workspace. Review SHA-bound reports and full logs via gh. Direct checked downloads use link-before-unlink in one private directory to avoid replacing another file and to support verification replay. Filesystems without hard links cannot finalize these jobs.
+
+## Phase 2B · Foreground GUI
+
+Use an isolated Tauri crate and Vite lockfile. One serialized host session owns Desktop. Publish whole coalesced views with a sequence for reload and missed-event recovery. Keep package membership outside transfer records so old CLI state opens without migration. Exit drains downloads. Tray, physical deletion and extraction are deferred.

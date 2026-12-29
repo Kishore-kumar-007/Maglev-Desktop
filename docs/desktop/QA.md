@@ -242,3 +242,11 @@ Pushed fast-forward `4d5c843b8..ea9722acb` (privacy-clean, no tags pushed), then
 ### Pending
 
 - GUI implementation (Phase 2B contract in `docs/desktop/GUI.md`; Arch Linux audit found `libayatana-appindicator`, `patchelf`, and `xdotool` missing — not installed), `D-004` (`MD-025`) exFAT/FAT32 checked downloads, physical Windows 10, multi-drive transfers, real power loss, and physical disk exhaustion.
+
+## Phase 2B local development · MD-029–031
+
+- Started at d1842b300 with origin/desktop-dev ec439dbc7. Verified checkpoint-d1842b300 before changes.
+- Linux desktop-cli feature suite passed 1284 library tests (one new catalog roundtrip/move test), 5 CLI tests and scripts/desktop/test-cli.py against the debug executable. The standalone no-feature and Windows suites were not rerun.
+- Built the embedded React UI and debug Rust host. Native GTK/WebKit on isolated Xvfb at 1366×768 with temporary state and loopback HTTP fixtures at 76b43446c. Empty state, seven-link package, three simultaneous transfers, queue, pause/resume, second 404 after retry, search, inspector, directory/budget settings, Graphite, Paper, Slate and Maglev exercised. CLI lock refused while GUI active. Closed during a checked transfer at 3.54 MB, restarted, observed HTTP 206, CLI reported verified and sha256sum matched dbfaca2662cb70b69dfefd5ac95d1f54a73663092d46cefdc9609dc695a12c98 for 67108864 A bytes.
+- Debug idle sample with dialog open over 10 seconds, about 0.1% of one CPU, 224.1 MiB aggregate PSS and 407.2 MiB summed RSS (double counts shared mappings). D-005 open. No controlled startup measurement.
+- Follow-up 5a99b0ad8 built with npm run build and Cargo locked debug. Two Node model tests passed. Workflow 021b47705 parsed with PyYAML only. No hosted run. Pending native KDE Wayland, Windows, System theme switching, large-history profiling, package edit/reassignment and destructive action dialogs in native UI.

@@ -1,6 +1,6 @@
 # Phase 2B GUI Implementation Contract
 
-Status: contract & readiness audit only (no frontend code, no mockups, no GUI dependencies installed). Supersedes the Phase 1 pre-refactor assessment; the Phase 2A `Desktop` adapter now provides multi-download queueing, budgets, and bounded events.
+Local Linux implementation under desktop/gui. Windows and release qualification pending. See QA.md for tested scope.
 
 ## 1. Available `Desktop` adapter operations
 
@@ -31,48 +31,22 @@ Module: `maglev_core::http_dl::driver::desktop::Desktop` (`desktop/engine/{mod,e
 - `EngineEvent { seq: u64, missed: u64, kind: EventKind, job_id: Option<String>, job: Option<JobSnapshot>, stats: AggregateStats }` where `EventKind` is `added | state_changed | progress | completed | failed | removed | shutdown`.
 - Backpressure: default `event_buffer = 64`, `event_interval = 200 ms` (~5 Hz max). Up to `(buffer / 4).clamp(1, 8)` tail slots are reserved so slow consumers drop `progress` (incrementing `missed`) before losing terminal/state transitions, and `try_send` never blocks the engine or shutdown. Consumers seeing `missed > 0` re-sync from `snapshot`.
 
-## 3. Tauri 2 commands & frontend event payloads
+## 3. Build and run from checkout root
 
-Expose thin `#[tauri::command]` wrappers returning `Result<T, GuiError>` (`{ code, message, retryable }`):
+Use Node 22.18+ with npm, the core Rust toolchain, GTK3, WebKitGTK 4.1, pkg-config, librsvg and OpenSSL on Linux. Windows requires MSVC and WebView2. No global Tauri CLI is needed.
 
-- Queries: `get_snapshot() -> DesktopSnapshot`, `get_job(id) -> JobSnapshot`, `get_limits() -> ConcurrencyLimits`.
-- Mutations: `add_download(AddDownloadInput) -> String`, `pause_job(id) -> JobSnapshot`, `resume_job(id)`, `retry_job(id)`, `cancel_job(id, delete_files: bool)`, `remove_completed(id)`, `pause_all() -> DesktopSnapshot`, `resume_all() -> Vec<String>`, `set_priority(id, priority: i32) -> JobSnapshot`, `set_limits(ConcurrencyLimits)`.
-- System helpers: `pick_download_folder()` (via `tauri-plugin-dialog`), `reveal_in_folder(id)` (safe validated path only, never shell strings).
-- Emit two frontend events from one Rust forwarder task consuming `EventSubscription`:
-  - `maglev://event` → serialized `EngineEvent` (exact raw byte integers; UI formats decimal SI units matching CLI).
-  - `maglev://snapshot` → serialized `DesktopSnapshot` (sent on startup, consumer resync, and `missed > 0`).
-
-## 4. Lifecycle, state ownership, CLI coexistence & errors
-
-- **Startup:** Initialize `tauri-plugin-single-instance` first; second GUI launch focuses the existing window. Open `Desktop` inside `setup()`, call `start_pump()`, spawn the single `EventSubscription` → `app.emit(...)` forwarder, then show the window.
-- **Shutdown:** Window close hides to tray while active work runs (or quits if tray disabled/unavailable). Explicit Quit or OS exit calls `desktop.shutdown().await` before exiting so all workers drain, sidecars sync, and `owner.lock` releases cleanly.
-- **Exclusive ownership & CLI coexistence:** One `owner.lock` guards `MAGLEV_STATE_DIR` (or `ProjectDirs` local data). If CLI holds the lock when GUI starts, surface a plain-English error dialog (`STATE_LOCKED`: close the running `maglev` CLI process or pick a separate `MAGLEV_STATE_DIR`) and offer Retry / Quit. Do not add daemon IPC or auto-steal locks.
-- **Errors:** Map `Desktop` errors (`NOT_A_FILE`, `CHECKSUM`, `PERMISSION`, `STATE_LOCKED`, `INVALID_URL`, `SHUTTING_DOWN`) to plain-English UI messages and actions (Retry, Pick folder, Resume, Copy details). Keep `D-004` (`MD-025`) closed-fail behavior visible for checked downloads on exFAT/FAT32. Direct HTTP(S) only (explain no `yt-dlp`).
-- **Filesystem permissions:** Restrict Tauri capabilities to least privilege (`core:default`, `event:default`, `dialog:allow-open`). Do not enable unrestricted shell execution. Never place `MAGLEV_STATE_DIR` inside the user's download folder. Keep `remove` (history only) and `cancel --delete-files` (explicit confirmation dialog) distinct.
-
-## 5. System tray & platform dependencies
-
-- **Tray:** `TrayIconBuilder` + `Menu` (`Show`, `Pause all`, `Resume all`, `Quit`). Guard against absent StatusNotifierItem hosts on Linux so the app falls back to normal close-to-quit instead of panicking or hiding invisibly.
-- **Linux runtime/build deps:** `webkit2gtk-4.1`, `gtk3`, `libayatana-appindicator` (tray), `openssl`, `librsvg`, `pkgconf`, `base-devel`, `nodejs`, `npm`, `patchelf` + `xdotool` (AppImage/bundle tooling).
-- **Windows runtime/build deps:** MSVC Build Tools, Rust `x86_64-pc-windows-msvc`, WebView2 Evergreen Runtime (bundled via bootstrapper in NSIS/MSI). Code signing stays separate.
-- **Arch Linux host audit (2026-12-28, read-only, nothing installed):**
-  - Installed: `webkit2gtk-4.1 2.54.5-1`, `gtk3 1:3.24.52-2`, `openssl 4.1.1-1`, `librsvg 2:2.63.5-1`, `pkgconf 3.0.11-1`, `base-devel 1-2`, `nodejs 26.15.1-1`, `npm 12.2.3-1`, `curl 8.24.0-1`, `rustc`/`cargo 1.100.1`. `pkg-config` OK for `webkit2gtk-4.1`, `gtk+-3.0`, `openssl`, `librsvg-2.0`.
-  - Missing (not installed by agent): **`libayatana-appindicator`** (`ayatana-appindicator3-0.1`, needed for tray), **`patchelf`** (AppImage bundling), **`xdotool`** (optional UI automation).
-  - Note: `--no-default-features` still links `librqbit`, `adblock`, and `mp3lame-sys` (LGPL C build); evaluate gating non-HTTP modules before public GUI redistribution.
-
-## 6. Recommended GUI project structure
-
-```
-desktop/gui/
-  src-tauri/          # Cargo crate depending on maglev-core (--no-default-features --features desktop-cli)
-    Cargo.toml        # Isolated from Android crate & Cargo.lock impact
-    tauri.conf.json
-    capabilities/default.json
-    src/main.rs       # Single-instance, Desktop lifecycle, tray, commands, event forwarder
-  ui/                 # Standalone Vite + React + TypeScript app (isolated package.json & lockfile)
-    src/api/maglev.ts # Typed invoke/listen wrappers matching DesktopSnapshot / EngineEvent
-    src/format.ts     # Decimal SI formatting matching desktop/engine/format.rs
-    src/...           # Screens deferred until visual design is provided
+```sh
+(cd desktop/gui/ui && npm ci && node --test model.test.mjs && npm run build)
+cargo build --locked -j2 --manifest-path desktop/gui/src-tauri/Cargo.toml
+desktop/gui/src-tauri/target/debug/maglev-desktop
 ```
 
-Do not touch the root React Native / Expo `package.json`, `package-lock.json`, or Android modules.
+For disposable testing prefix the last command with `MAGLEV_STATE_DIR="$(mktemp -d)"` and choose a separate temporary download directory in Preferences. Reuse that state path to test recovery. Rebuild the embedded UI before Cargo after frontend edits.
+
+## 4. Lifecycle and controls
+
+The main window registers its listener before invoking snapshot. The first invocation opens the HTTP adapter and starts one pump. The host sends sequenced desktop-update snapshots when the watch value changes. Focus or F5 refreshes state. Close drains and exits. If the CLI owns the state, close it and refresh. No tray or daemon. Capabilities allow event listen and unlisten. Rust handles folder selection, explicit clipboard reads, expected digest lookup and tagged apply operations. Reveal accepts a job ID only.
+
+Ctrl+N adds direct links, Ctrl+F searches, Ctrl+, opens Preferences. Space pauses or resumes a selection. Delete confirms completed history removal. Cancel keeps partial files. Right-click a package to manage membership and transfers. Queue assigns lowest priority and may start immediately if capacity permits. Duplicate detection covers repeated lines within a submission.
+
+Settings and package membership use desktop.json under the ownership lock. Layout preferences use WebView local storage. The speed graph retains up to 60 one-second samples while the inspector is mounted. Activity shows up to 100 observed state changes. Before redistribution review linked native dependencies including mp3lame-sys.

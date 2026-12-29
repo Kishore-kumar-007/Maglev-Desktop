@@ -23,3 +23,7 @@ Microsoft's [filesystem comparison](https://learn.microsoft.com/en-us/windows/wi
 Candidate fix requires a persisted publishing state after sync and full hash. Record intended name, length, identity and trusted digest before a same-directory no-replace move. Investigate MoveFileExW without replacement or copy flags on Windows and renameat2(RENAME_NOREPLACE) on supported Linux mounts. Fail closed on unsupported primitives. Do not use takeover.rs's check-then-rename fallback. Do not stream into the visible final name.
 
 On restart, rehash a remaining part before retry. With only a destination, require trustworthy ownership evidence and reverify content before marking complete. Ambiguous identity, both files or changed bytes require reconciliation without removing another file. Test concurrent creators, cancellation, interruption on both sides of the move and actual exFAT/FAT32 mounts before enabling.
+
+## D-005 · Open · GUI memory budget
+
+Debug Linux WebKit on Xvfb exceeded the 150 MB target. Measure release PSS for the app and WebView children on real KDE and Windows before optimizing. See QA.

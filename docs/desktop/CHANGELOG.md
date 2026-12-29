@@ -30,3 +30,7 @@ No desktop application. Linux serial baseline passes, parallel D-001 open. Windo
 - Added shared desktop planning, recovery and agent handoff instructions.
 
 - Added locked Rust host checks, a disposable recovery drill, external checkpoint tooling and four shared skills. Windows execution pending.
+
+## desktop-v0.2.0-alpha · in development
+
+Added the Graphite Classic desktop manager with five appearance modes, logical packages, direct-link batches, queue controls, live progress and inspector. Linux debug smoke passed. Isolated GUI build workflow prepared. No release or tag.
