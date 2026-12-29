@@ -490,6 +490,8 @@ async fn grab_transfer(
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    glib::set_prgname(Some("org.maglev.desktop"));
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
