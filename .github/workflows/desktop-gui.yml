@@ -67,12 +67,32 @@ jobs:
         working-directory: desktop/gui/ui
         run: |
           npm ci
-          node --test model.test.mjs
+          node --test model.test.mjs | tee ../../../desktop-ui-test.log
           npm run build
       - name: Build native application
         run: |
-          rustc -Vv
+          rustc -Vv | tee -a desktop-report.txt
+          rustc -Vv | tr -d '\r' | grep -Fx "host: $HOST_TRIPLE"
+          cargo -V | tee -a desktop-report.txt
+          cargo fetch --locked --target "$HOST_TRIPLE" --manifest-path desktop/gui/src-tauri/Cargo.toml
+          export CARGO_NET_OFFLINE=true
           cargo build --locked --manifest-path desktop/gui/src-tauri/Cargo.toml
           suffix=''
           if [[ "$RUNNER_OS" == Windows ]]; then suffix='.exe'; fi
-          test -s "desktop/gui/src-tauri/target/debug/maglev-desktop$suffix"
+          bin="desktop/gui/src-tauri/target/debug/maglev-desktop$suffix"
+          test -s "$bin"
+          wc -c < "$bin" | awk '{print "binary_bytes=" $1}' | tee -a desktop-report.txt
+      - name: Summarize GUI checks
+        if: always() && hashFiles('desktop-report.txt') != ''
+        run: |
+          if test -f desktop-ui-test.log; then
+            awk '/^# (tests|pass|fail|cancelled|skipped)/ || /^ℹ (tests|pass|fail|cancelled|skipped)/' desktop-ui-test.log >> desktop-report.txt
+          fi
+          cat desktop-report.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && hashFiles('desktop-report.txt') != ''
+        with:
+          name: desktop-gui-report-${{ matrix.host }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: desktop-report.txt
+          retention-days: 7
+          if-no-files-found: error
