@@ -1,0 +1,78 @@
+name: Desktop GUI
+on:
+  push:
+    branches: [desktop-dev]
+    paths:
+      - 'desktop/**'
+      - 'native/maglev-core/**'
+      - '.github/workflows/desktop-gui.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: GUI ${{ matrix.host }}
+    if: github.ref == 'refs/heads/desktop-dev'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+          - os: windows-2025
+            host: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      HOST_TRIPLE: ${{ matrix.host }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Select repository Rust version without Android targets
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf 'commit=%s\nhost=%s\n' "$GITHUB_SHA" "$HOST_TRIPLE" > desktop-report.txt
+          df -h .
+          version=$(awk -F '"' '/^channel = / {print $2}' native/maglev-core/rust-toolchain.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          rustup toolchain install "$version-$HOST_TRIPLE" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$version-$HOST_TRIPLE" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: gui-crates-v1-${{ matrix.host }}-${{ hashFiles('desktop/gui/src-tauri/Cargo.lock', 'native/maglev-core/rust-toolchain.toml') }}
+          restore-keys: gui-crates-v1-${{ matrix.host }}-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22.18.0'
+          package-manager-cache: false
+      - name: Install WebKitGTK development files
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libssl-dev librsvg2-dev libxdo-dev pkg-config build-essential libayatana-appindicator3-dev
+      - name: Test and build embedded UI
+        working-directory: desktop/gui/ui
+        run: |
+          npm ci
+          node --test model.test.mjs
+          npm run build
+      - name: Build native application
+        run: |
+          rustc -Vv
+          cargo build --locked --manifest-path desktop/gui/src-tauri/Cargo.toml
+          suffix=''
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix='.exe'; fi
+          test -s "desktop/gui/src-tauri/target/debug/maglev-desktop$suffix"
