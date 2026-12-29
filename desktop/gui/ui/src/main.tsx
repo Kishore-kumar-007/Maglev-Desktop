@@ -57,6 +57,8 @@ import {
 import { Row, Meter } from "./Rows";
 import { Dialog, Box } from "./Dialog";
 import { Inspector } from "./Inspector";
+import { Torrents } from "./Torrents";
+import { Network } from "lucide-react";
 import { LinkGrabber } from "./LinkGrabber";
 import { SettingsPane } from "./SettingsPane";
 import "./style.css";
@@ -108,6 +110,8 @@ function App() {
     [workspace, setWorkspace] = pref<Workspace>("workspace", "downloads"),
     [density, setDensity] = pref<Density>("density", "compact"),
     [overviewOpen, setOverviewOpen] = pref("overview", true),
+    [torrentSummary,summary]=useState({count:0,active:0,down:0,up:0}),
+    [magnet,route]=useState(""),
     [grabCount, setGrabCount] = useState(0),
     [query, search] = useState(""),
     [filter, show] = useState("all"),
@@ -420,7 +424,7 @@ function App() {
   }, [flatRows, viewport]);
 
   function keys(e: KeyboardEvent) {
-    if (box) return;
+    if (box || document.querySelector("dialog[open]")) return;
     if (e.ctrlKey && e.key === "1") {
       e.preventDefault();
       switchTab("downloads");
@@ -431,7 +435,8 @@ function App() {
       switchTab("linkgrabber");
       return;
     }
-    if (e.ctrlKey && (e.key === "3" || e.key === ",")) {
+    if (e.ctrlKey && e.key==="3"){e.preventDefault();switchTab("torrents");return;}
+    if (e.ctrlKey && (e.key === "4" || e.key === ",")) {
       e.preventDefault();
       switchTab("settings");
       return;
@@ -529,7 +534,7 @@ function App() {
       style={{ ["--row-h" as string]: rowPx + "px" }}
       onClick={() => popup(undefined)}
     >
-      <header className="toolbar">
+      <header className="toolbar" hidden={workspace==="torrents"}>
         <button
           title="Toggle sidebar"
           aria-label="Toggle sidebar"
@@ -760,6 +765,7 @@ function App() {
           LinkGrabber
           <small>{grabCount}</small>
         </button>
+        <button aria-pressed={workspace==="torrents"} onClick={()=>switchTab("torrents")}><Network/>Torrents<small>{torrentSummary.count}</small></button>
         <button
           aria-pressed={workspace === "settings"}
           onClick={() => switchTab("settings")}
@@ -1052,7 +1058,7 @@ function App() {
       </div>
 
       <div className="body" hidden={workspace !== "linkgrabber"}>
-        <LinkGrabber
+        <LinkGrabber onMagnet={(uri)=>{route(uri);switchTab("torrents")}}
           prefs={prefs}
           groups={groups}
           connections={prefs.limits.default_connections}
@@ -1062,6 +1068,7 @@ function App() {
         />
       </div>
 
+      <Torrents active={workspace==="torrents"} folder={prefs.folder} summary={summary} incoming={magnet} clear={()=>route("")} />
       <div className="body" hidden={workspace !== "settings"}>
         <SettingsPane
           prefs={prefs}
@@ -1078,8 +1085,9 @@ function App() {
 
       <footer className="status">
         <span>{jobs.length} downloads</span>
-        <span>{selected.length} selected</span>
-        {sort && (
+        {torrentSummary.count>0 && <span>{torrentSummary.active} active torrents · ↓ {bytes(stats.total_down_bps+torrentSummary.down)}/s · ↑ {bytes(torrentSummary.up)}/s</span>}
+        {workspace==="downloads" && <span>{selected.length} selected</span>}
+        {workspace==="downloads" && sort && (
           <span className="sort-badge">
             Sorted by {fields[sort.key]} {sort.dir === 1 ? "▴" : "▾"}
           </span>

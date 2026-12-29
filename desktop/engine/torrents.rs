@@ -369,7 +369,7 @@ impl Desktop {
             )
             .await
             .map_err(|_| "Failed to stage torrent. Check destination permissions.")?;
-        let AddTorrentResponse::Added(_,h) = response else {
+        let AddTorrentResponse::Added(_, h) = response else {
             return Err("Torrent already added".into());
         };
         h.set_maglev_no_seed(true);
@@ -398,5 +398,95 @@ impl Desktop {
         s.delete(TorrentIdOrHash::Id(id), false)
             .await
             .map_err(|_| "Could not remove torrent".into())
+    }
+}
+
+use serde_json::{json, Value};
+impl Desktop {
+    pub fn torrent_rows(&self) -> Vec<Value> {
+        let Some(s) = self.torrents.0.get() else {
+            return vec![];
+        };
+        let handles = s.with_torrents(|all| all.map(|(_, h)| h.clone()).collect::<Vec<_>>());
+        handles.into_iter().map(|h|{
+            let st=h.stats();
+            let live=st.live.as_ref();
+            let peers=live.map(|l|&l.snapshot.peer_stats);
+            let only=h.only_files();
+            let (total,size,done)=h.with_metadata(|m|{
+                let(mut total,mut size,mut done)=(0u64,0u64,0u64);
+                for (i,f) in m.file_infos.iter().enumerate(){
+                    if f.attrs.padding{continue}
+                    total+=f.len;
+                    if only.as_ref().is_none_or(|v|v.contains(&i)){
+                        size+=f.len;
+                        done+=st.file_progress.get(i).copied().unwrap_or_default().min(f.len);
+                    }
+                }
+                (total,size,done)
+            }).unwrap_or_default();
+            let status=match st.state{
+                librqbit::TorrentStatsState::Initializing{..}=>"Checking",
+                librqbit::TorrentStatsState::Error=>"Error",
+                _ if st.finished && live.is_some() && !h.maglev_no_seed()=>"Seeding",
+                _ if st.finished=>"Completed",
+                _ if h.is_paused()=>"Paused",
+                _=>"Downloading",
+            };
+            json!({"id":h.id(),"hash":h.info_hash().as_string(),"name":h.name(),"folder":h.output_folder(),
+                "total":total,"size":size,"done":done,"state":status,"uploaded":st.uploaded_bytes,
+                "down":live.map(|l|l.download_speed.as_bytes()),"up":live.map(|l|l.upload_speed.as_bytes()),
+                "eta":live.and_then(|l|l.time_remaining.as_ref().map(|t|t.to_string())),
+                "seeds":peers.map(|p|p.live_seeders),"peers":peers.map(|p|p.live),"known":peers.map(|p|p.seen),
+                "live":live.is_some()})
+        }).collect()
+    }
+    fn managed(&self, id: usize) -> Result<Arc<librqbit::ManagedTorrent>> {
+        self.torrents
+            .0
+            .get()
+            .and_then(|s| s.get(TorrentIdOrHash::Id(id)))
+            .ok_or("Unknown torrent".into())
+    }
+    pub fn torrent_folder(&self, id: usize) -> Result<PathBuf> {
+        Ok(self.managed(id)?.output_folder().to_owned())
+    }
+    pub fn torrent_details(&self, id: usize) -> Result<Value> {
+        let h = self.managed(id)?;
+        let session = self.torrents.0.get().unwrap();
+        let meta = h
+            .with_metadata(|m| Self::inspect_metainfo(&m.torrent_bytes))
+            .map_err(|_| "Metadata unavailable")??;
+        let trackers = h
+            .trackers()
+            .into_iter()
+            .filter_map(|t| reqwest::Url::parse(&t).ok()?.host_str().map(str::to_owned))
+            .collect::<Vec<_>>();
+        let peers = h
+            .live()
+            .map(|l| {
+                l.per_peer_stats_snapshot(Default::default())
+                    .peers
+                    .into_values()
+                    .take(100)
+                    .map(
+                        |p| json!({"down":p.counters.fetched_bytes,"up":p.counters.uploaded_bytes}),
+                    )
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let pieces = librqbit::Api::new(session.clone(), None)
+            .api_dump_haves(TorrentIdOrHash::Id(id))
+            .ok()
+            .map(|(bits, count)| {
+                let bins = bits[..count as usize]
+                    .chunks((count as usize).div_ceil(256).max(1))
+                    .map(|b| b.count_ones() as f64 / b.len() as f64)
+                    .collect::<Vec<_>>();
+                json!({"count":count,"bins":bins})
+            });
+        Ok(
+            json!({"files":meta.files,"selected":h.only_files(),"progress":h.stats().file_progress,"trackers":trackers,"peers":peers,"pieces":pieces}),
+        )
     }
 }

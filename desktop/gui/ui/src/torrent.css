@@ -1,0 +1,62 @@
+.bt {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.bt .toolbar input {
+  margin-left: auto;
+  width: clamp(115px, 18vw, 260px);
+}
+.bt-load {
+  margin: 35px auto;
+  border: var(--line);
+}
+.bt-dialog {
+  width: 620px;
+}
+.bt-dialog .bt-tree {
+  height: clamp(110px, 27vh, 280px);
+  overflow: auto;
+  border: var(--line);
+  background: var(--table);
+  padding: 4px;
+}
+.bt-tree label.bt-file {
+  display: flex;
+  gap: 6px;
+  min-height: var(--row-h);
+  align-items: center;
+  padding: 0 5px;
+}
+.bt-file:hover {
+  background: var(--bar);
+}
+.bt-file span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bt-file small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.bt-pieces {
+  display: flex;
+  gap: 1px;
+  height: 26px;
+  margin-top: 8px;
+}
+.bt-pieces i {
+  background: var(--good);
+  flex: 1;
+}
+.bt .menu {
+  overflow: auto;
+}
+.bt .completed {
+  --fill: var(--good);
+}
+.bt .error {
+  color: var(--bad);
+}

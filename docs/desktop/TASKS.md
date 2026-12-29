@@ -46,6 +46,6 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-037 | Done | Qualified in `desktop-v0.2.2-alpha` (`a3143eec2`): empty WebKitGTK 4.1 floor (`224.9 MiB` PSS), `0/100/500/1000` profiling, table windowing + lazy `LinkGrabber` client (`-90.9 MiB` at `1000` jobs, `WebKitWebProcess` flat `164.4–166.6 MiB`), 10-cycle leak probe noted; `D-005` stays open |
 | MD-038 | Done | Codex Apex assets and T1 lazy session, verify build, loopback and restart |
 | MD-039 | Done | T2 offline magnet and metainfo inspection. Verify no peer initialization, file enumeration, selection and duplicates |
-| MD-040 | Active | Torrent workspace and native dialog, verify real local transfer |
-| MD-041 | Pending | Torrent lifecycle, metrics and policy, verify limits and removal |
+| MD-040 | Done | Torrent workspace and native dialog, verify real local transfer |
+| MD-041 | Active | Torrent lifecycle, metrics and policy, verify limits and removal |
 | MD-042 | Pending | Local regression, visual QA, CI and recovery |

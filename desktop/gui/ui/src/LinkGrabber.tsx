@@ -28,7 +28,7 @@ import {
   pick,
 } from "./model";
 
-export function LinkGrabber({
+export function LinkGrabber({onMagnet,
   prefs,
   groups,
   connections,
@@ -36,6 +36,7 @@ export function LinkGrabber({
   onTransferred,
   onError,
 }: {
+  onMagnet:(uri:string)=>void;
   prefs: Prefs;
   groups: Groups;
   connections: number;
@@ -140,6 +141,10 @@ export function LinkGrabber({
   async function addLinks(e?: React.FormEvent) {
     if (e) e.preventDefault();
     if (!text.trim()) return;
+    const lines=text.split(/\r?\n/);
+    const magnet=lines.find(x=>/^magnet:/i.test(x.trim()));
+    if(magnet){setText(lines.filter(x=>x!==magnet).join("\n"));onMagnet(magnet.trim());return}
+    if(lines.some(x=>/\.torrent$/i.test(x.trim())&&!/^https?:/i.test(x.trim()))){setNotice("Use Torrents → Add file to choose a local .torrent.");return}
     setBusy(true);
     setNotice("");
     try {

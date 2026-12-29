@@ -97,7 +97,7 @@ export type GrabAddResult = {
 };
 
 export type Send = (action: object) => Promise<View>;
-export type Workspace = "downloads" | "linkgrabber" | "settings";
+export type Workspace = "downloads" | "linkgrabber" | "torrents" | "settings";
 export type Density = "compact" | "standard" | "comfortable";
 export const densities: { id: Density; label: string; rowPx: number }[] = [
   { id: "compact", label: "Compact", rowPx: 21 },

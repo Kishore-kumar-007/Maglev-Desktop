@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod torrent;
 use maglev_core::http_dl::driver::desktop::{
     catalog::Packages, linkgrabber::LinkGrabber, AddRequest, ConcurrencyLimits, Desktop, QueueMove,
 };
@@ -71,6 +72,7 @@ struct Session {
 }
 #[derive(Default)]
 struct Host {
+    torrent: torrent::Bridge,
     session: Mutex<Option<Session>>,
     closing: AtomicBool,
 }
@@ -504,6 +506,7 @@ fn main() {
         .manage(Host::default())
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            torrent::torrent,
             apply,
             digest,
             pick,
