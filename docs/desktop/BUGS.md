@@ -26,4 +26,4 @@ On restart, rehash a remaining part before retry. With only a destination, requi
 
 ## D-005 · Open · GUI memory budget
 
-Debug Linux WebKit on Xvfb exceeded the 150 MB target. Measure release PSS for the app and WebView children on real KDE and Windows before optimizing. See QA.
+Debug Linux WebKit on Xvfb exceeded the 150 MB target. Release `maglev-desktop` (`29,546,272` B) profiled on native KDE Wayland measured `256.5 → 248.5 MiB` aggregate PSS (`497.0 → 489.5 MiB` summed RSS, `144.9 → 136.7 MiB` Private_Dirty, `0.0%` CPU) when idle, and `239.0 → 233.5 MiB` PSS (`482.5 → 476.6 MiB` RSS, `120.3 → 116.9 MiB` Private_Dirty, `1.88%` CPU) during 3 active concurrent transfers. `WebKitWebProcess` alone accounts for `124.7–133.8 MiB` PSS. Windows WebView2 profiling and any optimization remain pending; see QA.
