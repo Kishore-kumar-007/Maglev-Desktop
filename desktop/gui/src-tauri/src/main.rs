@@ -120,6 +120,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
     };
     engine.set_limits(settings.prefs.limits)?;
     let mut sub = engine.subscribe();
+    let mut previous = sub.snapshot.borrow_and_update().clone();
     engine.start_pump()?;
     let s = slot.insert(Session {
         engine,
@@ -128,7 +129,6 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
     });
     tauri::async_runtime::spawn(async move {
         // Watch coalesces updates. Always read fresh state, including after event overflow.
-        let mut previous = sub.snapshot.borrow_and_update().clone();
         while sub.snapshot.changed().await.is_ok() {
             let changed = {
                 let current = sub.snapshot.borrow_and_update();

@@ -90,12 +90,12 @@ function App() {
   }>();
   const [cols, columns] = pref<Column[]>("cols", allCols.slice(0, 6)),
     [widths, width] = pref<Record<string, number>>("widths", {
-      name: 270,
-      size: 94,
-      progress: 175,
+      name: 218,
+      size: 88,
+      progress: 138,
       state: 132,
-      down_bps: 111,
-      eta: 85,
+      down_bps: 108,
+      eta: 80,
     });
   const [collapsed, fold] = pref<string[]>("fold", []),
     [visible, panels] = pref("panels", [true, false]),
@@ -245,6 +245,7 @@ function App() {
     )
       return;
     if (e.ctrlKey && e.key === "n") dialog({ mode: "add" });
+    else if (e.ctrlKey && e.key === ",") dialog({ mode: "preferences" });
     else if (e.ctrlKey && e.key === "a") select(shown.map((j) => j.id));
     else if (e.key === "F5") void refresh();
     else if (e.key === "Delete") action("remove");
@@ -384,7 +385,7 @@ function App() {
           <PanelBottom />
         </button>
         <button
-          title="Preferences"
+          title="Preferences (Ctrl+,)"
           onClick={() => dialog({ mode: "preferences" })}
         >
           <Settings />

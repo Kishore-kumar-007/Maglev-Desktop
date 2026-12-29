@@ -46,6 +46,7 @@ export function Dialog({
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
+    dialog.current?.querySelector("textarea")?.focus();
   }, []);
   const options = Object.entries(groups).map(([k, g]) => (
     <option key={k} value={k}>
