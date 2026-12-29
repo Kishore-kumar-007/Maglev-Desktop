@@ -26,4 +26,11 @@ On restart, rehash a remaining part before retry. With only a destination, requi
 
 ## D-005 · Open · GUI memory budget
 
-Debug Linux WebKit on Xvfb exceeded the 150 MB target. Release `maglev-desktop` (`29,546,272` B) profiled on native KDE Wayland measured `256.5 → 248.5 MiB` aggregate PSS (`497.0 → 489.5 MiB` summed RSS, `144.9 → 136.7 MiB` Private_Dirty, `0.0%` CPU) when idle, and `239.0 → 233.5 MiB` PSS (`482.5 → 476.6 MiB` RSS, `120.3 → 116.9 MiB` Private_Dirty, `1.88%` CPU) during 3 active concurrent transfers. `WebKitWebProcess` alone accounts for `124.7–133.8 MiB` PSS. Windows WebView2 profiling and any optimization remain pending; see QA.
+Debug Linux WebKit on Xvfb exceeded the 150 MB target. Release `maglev-desktop` Phase 2B baseline (`29,546,272` B) on native KDE Wayland measured `256.5 → 248.5 MiB` aggregate PSS idle and `239.0 → 233.5 MiB` PSS during 3 concurrent transfers (`WebKitWebProcess` `124.7–133.8 MiB`).
+
+Phase 2C (`MD-037`) measured the bare empty **WebKitGTK 4.1 (`about:blank`)** floor on native KDE Wayland at **`224.9 MiB` PSS** (`438.3 MiB` RSS, `133.4 MiB` Private_Dirty: host `94.5`, `WebKitNetworkProcess` `32.4`, `WebKitWebProcess` `97.9`), establishing that `150 MiB` PSS is aspirational on Linux WebKitGTK 4.1. Scaling benchmarks across disposable synthetic histories (`0/100/500/1000` jobs):
+
+- Before virtualization (`JSON.stringify` row memo removed, all rows in DOM): `274.8 / 307.1 / 353.3 / 405.5 MiB` PSS (`WebKitWebProcess` climbed `145.0 → 261.1 MiB`).
+- After Downloads table viewport windowing + lazy `OnceLock<Client>` in `LinkGrabber`: `277.5 / 300.1 / 301.2 / 314.6 MiB` PSS (**`-90.9 MiB` saved at `1000` jobs**; `WebKitWebProcess` flat at `164.4–166.6 MiB` across `100–1000` jobs, `wk_ready = 0.35–0.41 s`).
+
+Remains open: `150 MiB` cannot be met on WebKitGTK 4.1 without changing runtimes; Windows WebView2 profiling remains pending. See `QA.md`.

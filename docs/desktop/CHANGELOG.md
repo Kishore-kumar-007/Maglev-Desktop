@@ -1,5 +1,12 @@
 # Desktop changelog
 
+## Unreleased · Phase 2C workspace & LinkGrabber (local, unpushed)
+
+- Added horizontal workspace tabs (`Downloads`, `LinkGrabber`, `Settings`; no fake `Torrents`/`Browser` tabs) preserving per-tab state/scroll, 3 persisted density presets (`Compact` `21px`, `Standard` `27px`, `Comfortable` `34px`), persistent queue movement (`Move top/up/down/bottom` backed by `Desktop::move_queue` priority ranks), 15 choose/reorder/resize columns with local file icons and host-only URLs, compact collapsible bottom Download Overview, multi-field search/status filter with clear action, and editable per-job `Comment` in Inspector.
+- Added initial `LinkGrabber` (`desktop/engine/linkgrabber.rs` + `LinkGrabber.tsx`) with separate `linkgrabber.json` staging store, lazy `OnceLock<reqwest::Client>`, bounded cancellable `HEAD` → 1-byte `Range: bytes=0-0` probes (never unbounded reads), `share_link` reuse, status classification (`available`, `unavailable`, `unknown`, `auth_required`, `unsupported_webpage`, `checking`, `failed`), expiring/secret query hint without leaking raw URLs, duplicate detection, package/folder assignment, selective transfer to `Downloads`, and persistence across restarts.
+- Added Downloads table viewport windowing and shallow `jobEquals` memo check (`D-005`/`MD-037`), cutting `1000`-job release PSS from `405.5 MiB` to `314.6 MiB` (`-90.9 MiB`, `WebKitWebProcess` flat at `164.4–166.6 MiB`); measured empty WebKitGTK 4.1 floor at `224.9 MiB` PSS. Fixed `<select>` vertical text clipping in `style.css` and confirm-dialog auto-focus in `Dialog.tsx`.
+- Verified locally (`desktop::` `15/15`, `model.test.mjs` `5/5`, release build zero new warnings, Xvfb `1366×768` + native KDE Wayland). Local only; no push, tag, or remote CI run.
+
 ## desktop-v0.2.0-alpha · Phase 2B initial desktop GUI qualification (local tag, unpushed)
 
 - Hosted CI verified at `ddbc928f1` on Ubuntu 24.04 (`x86_64-unknown-linux-gnu`) and Windows Server 2025 (`x86_64-pc-windows-msvc`): `Desktop Rust` run `52538224806` (core `1272/1272` & `1257/1257`, `desktop-cli` `1284/1284` & `1269/1269` incl. `catalog::` + 11 `desktop::`, CLI artifacts verified) and `Desktop GUI` run `52538224994` (`model.test.mjs` `3/3`, debug GUI binaries packaged with `SHA256SUMS`). Note: Windows GUI verification covers compilation and UI unit tests only; Windows runtime remains pending.
