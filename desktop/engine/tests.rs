@@ -1306,7 +1306,7 @@ async fn torrent_selected_magnet_and_staging() {
     .unwrap();
     let source = seeder
         .add_torrent(
-            AddTorrent::TorrentFileBytes(meta),
+            AddTorrent::TorrentFileBytes(meta.clone()),
             Some(AddTorrentOptions {
                 overwrite: true,
                 output_folder: Some(seed.display().to_string()),
@@ -1394,7 +1394,46 @@ async fn torrent_selected_magnet_and_staging() {
     let path = out.join("selected/nested/one.bin");
     assert_eq!(fs::read(&path).unwrap(), data);
     assert!(!out.join("selected/other.bin").exists());
+    assert!(h.maglev_no_seed());
+    let mut policy = db.torrent_policy();
+    policy.jobs.get_mut(hash).unwrap().seed_percent = 100;
+    db.configure_torrents(policy).await.unwrap();
+    assert!(!h.maglev_no_seed());
+    assert_eq!(db.torrent_rows()[0]["state"], "Seeding");
     db.pause_torrent(id).await.unwrap();
+
+    // Reverse the direction on the same isolated listener. A completed
+    // desktop job must upload genuine pieces when explicitly opted in.
+    seeder
+        .delete(TorrentIdOrHash::Id(source.id()), false)
+        .await
+        .unwrap();
+    let received = root.join("received");
+    let receiver = seeder
+        .add_torrent(
+            AddTorrent::TorrentFileBytes(meta),
+            Some(AddTorrentOptions {
+                only_files: Some(vec![index as usize]),
+                output_folder: Some(received.display().to_string()),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    receiver.wait_until_initialized().await.unwrap();
+    assert!(!receiver.stats().finished);
+    db.start_torrent(id).await.unwrap();
+    tokio::time::timeout(wait, receiver.wait_until_completed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(received.join("nested/one.bin")).unwrap(), data);
+    wait_until(wait, || db.torrent_rows()[0]["state"] == "Completed").await;
+    assert!(h.stats().uploaded_bytes >= data.len() as u64);
+    db.pause_torrent(id).await.unwrap();
+    drop(receiver);
     db.recheck_torrent(id).await.unwrap();
     h.wait_until_initialized().await.unwrap();
     assert!(h.is_paused() && h.stats().finished);
@@ -1418,6 +1457,7 @@ async fn torrent_selected_magnet_and_staging() {
     assert_eq!(h.only_files(), Some(vec![index as usize]));
     drop(h);
     db.remove_torrent(id).await.unwrap();
+    assert!(!db.torrent_policy().jobs.contains_key(hash));
     let waiting = db
         .stage_torrent(&preview, &out, "waiting", vec![index])
         .await
@@ -1432,6 +1472,10 @@ async fn torrent_selected_magnet_and_staging() {
     assert_eq!(paused.stats().progress_bytes, 0);
     drop(paused);
     db.start_torrent(waiting).await.unwrap();
+    assert!(s
+        .get(TorrentIdOrHash::Id(waiting))
+        .unwrap()
+        .maglev_no_seed());
     db.remove_torrent(waiting).await.unwrap();
     assert!(!db.has_torrent(hash).await.unwrap());
     assert_eq!(fs::read(path).unwrap(), data);

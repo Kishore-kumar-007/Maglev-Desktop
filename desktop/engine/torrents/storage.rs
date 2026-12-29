@@ -218,6 +218,10 @@ pub(super) fn open(
 
 #[test]
 fn refuse_aliases_replacements_and_collisions() {
+    // A backslash inside one metainfo component must never become a path
+    // separator when Windows later constructs a PathBuf.
+    assert!(!component(r"a\b"));
+    assert!(!component("a/b"));
     for bad in [
         "../x",
         "/root",
@@ -225,7 +229,6 @@ fn refuse_aliases_replacements_and_collisions() {
         "nested/CON",
         "C:/data",
         "folder/bad.",
-        "a\\b",
         "x:ss",
     ] {
         assert!(validate([Path::new(bad)].into_iter()).is_err(), "{bad}");

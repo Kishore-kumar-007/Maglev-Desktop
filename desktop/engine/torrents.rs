@@ -400,6 +400,9 @@ impl Desktop {
     pub async fn pause_torrent(&self, id: usize) -> Result<()> {
         let s = self.torrent_session().await?;
         let _gate = self.shutdown_lock.lock().await;
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err("Closing".into());
+        }
         let h = s.get(TorrentIdOrHash::Id(id)).ok_or("Unknown torrent")?;
         s.pause(&h)
             .await
@@ -408,6 +411,15 @@ impl Desktop {
     pub async fn remove_torrent(&self, id: usize) -> Result<()> {
         let s = self.torrent_session().await?;
         let _gate = self.shutdown_lock.lock().await;
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err("Closing".into());
+        }
+        // A new add of the same hash must not silently inherit seeding consent.
+        let hash = self.managed(id)?.info_hash().as_string();
+        let mut policy = self.torrent_policy();
+        if policy.jobs.remove(&hash).is_some() {
+            self.save_policy(&policy)?;
+        }
         s.delete(TorrentIdOrHash::Id(id), false)
             .await
             .map_err(|_| "Could not remove torrent".into())
@@ -425,7 +437,7 @@ impl Desktop {
             let st=h.stats();
             let live=st.live.as_ref();
             let peers=live.map(|l|&l.snapshot.peer_stats);
-            let only=h.only_files();
+            let only=h.only_files().map(|v|v.into_iter().collect::<std::collections::HashSet<_>>());
             let (total,size,done)=h.with_metadata(|m|{
                 let(mut total,mut size,mut done)=(0u64,0u64,0u64);
                 for (i,f) in m.file_infos.iter().enumerate(){
