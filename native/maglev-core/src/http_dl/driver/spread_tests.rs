@@ -243,7 +243,9 @@ async fn a_change_after_the_last_resume_is_caught_when_the_download_finishes() {
     assert!(!final_path(&dir, "a.bin").exists(), "a file that changed meanwhile is never reported as done");
     assert!(part_path(&dir, "a.bin").exists(), "the file is kept until the user downloads again");
     assert!(srv.asked.lock().unwrap().contains(&"bytes=500000-".to_string()));
-    // Download again starts from zero.
+    // Download again starts from zero. Hold transfers first so the loopback retry cannot
+    // finish the 1 MB file before this thread observes the reset `held == 0` state.
+    d.set_blocked(&["offline".to_string()]);
     d.retry("dl_a").unwrap();
     assert_eq!(rec(&d).held, 0);
     let _ = std::fs::remove_dir_all(&dir);
