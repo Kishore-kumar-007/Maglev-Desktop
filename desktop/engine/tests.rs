@@ -967,3 +967,57 @@ async fn concurrent_cancel_preserves_siblings_and_global_budget_holds() {
     db.shutdown().await.unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_queue_persists_and_changes_scheduling_order() {
+    let data = fixture_bytes(64 * 1024, 211);
+    let srv = start_server(data, 32 * 1024, Duration::ZERO, false).await;
+    let (root, state, out) = temp_pair("move_queue");
+    let limits = ConcurrencyLimits {
+        max_active: 1,
+        default_connections: 1,
+        max_global_connections: 1,
+        max_per_host_connections: 1,
+    };
+    let db = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+    for name in ["q1.bin", "q2.bin", "q3.bin", "q4.bin"] {
+        db.add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/{name}", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: None,
+            priority: 0,
+            start_paused: true,
+        })
+        .await
+        .unwrap();
+    }
+    // Read actual initial order (ties on same-second added_at break by ID).
+    let init: Vec<String> = db.snapshot().jobs.into_iter().map(|j| j.id).collect();
+    assert_eq!(init.len(), 4);
+    // Initial: [0, 1, 2, 3]. Move 3 to Top -> [3, 0, 1, 2]; 1 Down -> [3, 0, 2, 1]; 0 Bottom -> [3, 2, 1, 0].
+    db.move_queue(&[init[3].clone()], QueueMove::Top).unwrap();
+    db.move_queue(&[init[1].clone()], QueueMove::Down).unwrap();
+    db.move_queue(&[init[0].clone()], QueueMove::Bottom).unwrap();
+    let before: Vec<String> = db.snapshot().jobs.into_iter().map(|j| j.id).collect();
+    assert_eq!(before, vec![init[3].clone(), init[2].clone(), init[1].clone(), init[0].clone()]);
+
+    // Verify order survives restart.
+    db.shutdown().await.unwrap();
+    drop(db);
+    let db2 = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+    let after: Vec<String> = db2.snapshot().jobs.into_iter().map(|j| j.id).collect();
+    assert_eq!(after, before);
+    db2.move_queue(&[init[0].clone()], QueueMove::Up).unwrap();
+    let after_up: Vec<String> = db2.snapshot().jobs.into_iter().map(|j| j.id).collect();
+    assert_eq!(after_up, vec![init[3].clone(), init[2].clone(), init[0].clone(), init[1].clone()]);
+    // Queue position on resume_all must reflect the moved order.
+    db2.resume_all().unwrap();
+    let snap = db2.snapshot();
+    assert_eq!(snap.jobs[0].id, init[3]);
+    assert_eq!(snap.jobs[1].id, init[2]);
+    assert_eq!(snap.jobs[2].id, init[0]);
+    assert_eq!(snap.jobs[3].id, init[1]);
+    db2.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(&root);
+}

@@ -1,10 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use maglev_core::http_dl::driver::desktop::{
-    catalog::Packages, AddRequest, ConcurrencyLimits, Desktop,
+    catalog::Packages, linkgrabber::LinkGrabber, AddRequest, ConcurrencyLimits, Desktop, QueueMove,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -60,9 +61,11 @@ impl Preferences {
 struct Settings {
     prefs: Preferences,
     packages: Packages,
+    comments: BTreeMap<String, String>,
 }
 struct Session {
     engine: Arc<Desktop>,
+    grabber: Arc<LinkGrabber>,
     settings: Settings,
     seq: u64,
 }
@@ -82,7 +85,13 @@ impl Session {
                 .and_then(|u| u.host_str().map(str::to_owned))
                 .unwrap_or_default();
         }
-        json!({"seq":self.seq,"jobs":snap.jobs,"stats":snap.stats,"settings":self.settings})
+        json!({
+            "seq": self.seq,
+            "jobs": snap.jobs,
+            "stats": snap.stats,
+            "settings": self.settings,
+            "grab_count": self.grabber.count(),
+        })
     }
     fn save(&mut self, value: Settings) -> Result<(), String> {
         value.prefs.validate()?;
@@ -119,14 +128,21 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
         Err(e) => return Err(e.to_string()),
     };
     engine.set_limits(settings.prefs.limits)?;
+    let grabber = Arc::new(LinkGrabber::open(
+        engine.state_dir(),
+        tokio::runtime::Handle::current(),
+    )?);
     let mut sub = engine.subscribe();
+    let mut grab_sub = grabber.subscribe();
     let mut previous = sub.snapshot.borrow_and_update().clone();
     engine.start_pump()?;
     let s = slot.insert(Session {
         engine,
+        grabber,
         settings,
         seq: 0,
     });
+    let app_dl = app.clone();
     tauri::async_runtime::spawn(async move {
         // Watch coalesces updates. Always read fresh state, including after event overflow.
         while sub.snapshot.changed().await.is_ok() {
@@ -141,11 +157,20 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
             };
             while sub.events.try_recv().is_ok() {}
             if changed {
-                let h = app.state::<Host>();
+                let h = app_dl.state::<Host>();
                 let mut guard = h.session.lock().await;
                 let Some(s) = guard.as_mut() else { break };
-                let _ = app.emit("desktop-update", s.view());
+                let _ = app_dl.emit("desktop-update", s.view());
             }
+        }
+    });
+    tauri::async_runtime::spawn(async move {
+        while grab_sub.changed().await.is_ok() {
+            let h = app.state::<Host>();
+            let guard = h.session.lock().await;
+            let Some(s) = guard.as_ref() else { break };
+            let existing = s.engine.existing_urls();
+            let _ = app.emit("grab-update", s.grabber.snapshot(&existing));
         }
     });
     Ok(s.view())
@@ -183,6 +208,14 @@ enum Action {
         ids: Vec<String>,
         package: Option<String>,
     },
+    QueueMove {
+        ids: Vec<String>,
+        op: QueueMove,
+    },
+    Comment {
+        id: String,
+        text: String,
+    },
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -219,6 +252,25 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
             for id in ids {
                 d.info(&id)?;
                 settings.packages.assign(id, package.clone())?
+            }
+            s.save(settings)?
+        }
+        Action::QueueMove { ids, op } => {
+            d.move_queue(&ids, op)?;
+        }
+        Action::Comment { id, text } => {
+            d.info(&id)?;
+            let cleaned: String = text
+                .chars()
+                .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+                .take(1024)
+                .collect::<String>()
+                .trim()
+                .to_string();
+            if cleaned.is_empty() {
+                settings.comments.remove(&id);
+            } else {
+                settings.comments.insert(id, cleaned);
             }
             s.save(settings)?
         }
@@ -283,7 +335,9 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
                 } else {
                     d.cancel(&id, false).await?
                 }
-                if settings.packages.membership.remove(&id).is_some() {
+                let removed_pkg = settings.packages.membership.remove(&id).is_some();
+                let removed_note = settings.comments.remove(&id).is_some();
+                if removed_pkg || removed_note {
                     s.save(settings)?
                 }
             }
@@ -320,6 +374,121 @@ fn paste(app: tauri::AppHandle) -> Result<String, String> {
         .map_err(|_| "Clipboard has no text".into())
 }
 
+#[tauri::command]
+async fn grab_list(host: State<'_, Host>) -> Result<Value, String> {
+    let guard = host.session.lock().await;
+    let s = guard.as_ref().ok_or("Not running")?;
+    let existing = s.engine.existing_urls();
+    serde_json::to_value(s.grabber.snapshot(&existing)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn grab_add(
+    text: String,
+    package: Option<String>,
+    folder: PathBuf,
+    host: State<'_, Host>,
+) -> Result<Value, String> {
+    let guard = host.session.lock().await;
+    let s = guard.as_ref().ok_or("Not running")?;
+    if package
+        .as_ref()
+        .is_some_and(|k| !s.settings.packages.groups.contains_key(k))
+    {
+        return Err("Unknown package".into());
+    }
+    let existing = s.engine.existing_urls();
+    let res = s.grabber.add_links(&text, package, folder, &existing)?;
+    let snap = s.grabber.snapshot(&existing);
+    Ok(json!({ "result": res, "snapshot": snap }))
+}
+
+#[tauri::command]
+async fn grab_recheck(ids: Vec<String>, host: State<'_, Host>) -> Result<Value, String> {
+    let guard = host.session.lock().await;
+    let s = guard.as_ref().ok_or("Not running")?;
+    let count = s.grabber.recheck(&ids)?;
+    let existing = s.engine.existing_urls();
+    Ok(json!({ "count": count, "snapshot": s.grabber.snapshot(&existing) }))
+}
+
+#[tauri::command]
+async fn grab_cancel(ids: Vec<String>, host: State<'_, Host>) -> Result<Value, String> {
+    let guard = host.session.lock().await;
+    let s = guard.as_ref().ok_or("Not running")?;
+    let count = s.grabber.cancel_checks(&ids)?;
+    let existing = s.engine.existing_urls();
+    Ok(json!({ "count": count, "snapshot": s.grabber.snapshot(&existing) }))
+}
+
+#[tauri::command]
+async fn grab_update(
+    ids: Vec<String>,
+    package: Option<String>,
+    folder: Option<PathBuf>,
+    host: State<'_, Host>,
+) -> Result<Value, String> {
+    let guard = host.session.lock().await;
+    let s = guard.as_ref().ok_or("Not running")?;
+    let pkg_update = match package {
+        None => None,
+        Some(k) if k.is_empty() => Some(None),
+        Some(k) => {
+            if !s.settings.packages.groups.contains_key(&k) {
+                return Err("Unknown package".into());
+            }
+            Some(Some(k))
+        }
+    };
+    s.grabber.update(&ids, pkg_update, folder)?;
+    let existing = s.engine.existing_urls();
+    serde_json::to_value(s.grabber.snapshot(&existing)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn grab_remove(ids: Vec<String>, host: State<'_, Host>) -> Result<Value, String> {
+    let guard = host.session.lock().await;
+    let s = guard.as_ref().ok_or("Not running")?;
+    let removed = s.grabber.remove(&ids)?;
+    let existing = s.engine.existing_urls();
+    Ok(json!({ "removed": removed, "snapshot": s.grabber.snapshot(&existing) }))
+}
+
+#[tauri::command]
+async fn grab_transfer(
+    ids: Vec<String>,
+    start_paused: bool,
+    connections: Option<u32>,
+    host: State<'_, Host>,
+) -> Result<Value, String> {
+    let mut guard = host.session.lock().await;
+    let s = guard.as_mut().ok_or("Not running")?;
+    let d = s.engine.clone();
+    let grabber = s.grabber.clone();
+    let (result, assigns) = grabber.transfer(&ids, &d, start_paused, connections).await?;
+    if !assigns.is_empty() {
+        let mut settings = s.settings.clone();
+        let mut changed = false;
+        for (dl_id, pkg) in assigns {
+            if let Some(k) = pkg {
+                if settings.packages.groups.contains_key(&k) {
+                    settings.packages.assign(dl_id, Some(k))?;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            s.save(settings)?;
+        }
+    }
+    let existing = d.existing_urls();
+    Ok(json!({
+        "result": result,
+        "snapshot": grabber.snapshot(&existing),
+        "view": s.view(),
+    }))
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -332,7 +501,18 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Host::default())
         .invoke_handler(tauri::generate_handler![
-            snapshot, apply, digest, pick, paste
+            snapshot,
+            apply,
+            digest,
+            pick,
+            paste,
+            grab_list,
+            grab_add,
+            grab_recheck,
+            grab_cancel,
+            grab_update,
+            grab_remove,
+            grab_transfer,
         ])
         .build(tauri::generate_context!())
         .expect("Desktop initialization failed")
@@ -346,6 +526,7 @@ fn main() {
                         let h = app.state::<Host>();
                         let mut code = 0;
                         if let Some(s) = h.session.lock().await.take() {
+                            s.grabber.cancel_all();
                             if let Err(e) = s.engine.shutdown().await {
                                 eprintln!("Shutdown failed: {e}");
                                 code = 1

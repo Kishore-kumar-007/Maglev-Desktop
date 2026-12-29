@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 
 pub mod events;
 pub mod format;
+pub mod linkgrabber;
 
 pub use events::{
     AddRequest, AggregateStats, ConcurrencyLimits, DesktopConfig, DesktopSnapshot, EngineEvent,
@@ -18,6 +19,15 @@ pub use events::{
     DEFAULT_EVENT_BUFFER, DEFAULT_EVENT_INTERVAL, DEFAULT_MAX_ACTIVE,
     DEFAULT_MAX_GLOBAL_CONNECTIONS, DEFAULT_MAX_PER_HOST_CONNECTIONS,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueMove {
+    Top,
+    Up,
+    Down,
+    Bottom,
+}
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -793,6 +803,88 @@ impl Desktop {
         self.jobs.govern();
         self.publish(false);
         self.info(id)
+    }
+
+    /// Persistently reorders unfinished jobs by reassigning descending priority ranks
+    /// (`govern.rs` orders queued jobs by `(Reverse(priority), added_at, id)`).
+    pub fn move_queue(&self, ids: &[String], op: QueueMove) -> Result<Vec<(String, i32)>> {
+        self.ensure_open()?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wanted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let updated = {
+            let mut inner = self.jobs.inner.lock();
+            let mut order: Vec<(String, std::cmp::Reverse<i32>, i64)> = inner
+                .records
+                .values()
+                .filter(|r| !matches!(r.state, State::Finished | State::Gone | State::None))
+                .map(|r| (r.id.clone(), std::cmp::Reverse(r.priority), r.added_at))
+                .collect();
+            order.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.2.cmp(&b.2)).then_with(|| a.0.cmp(&b.0)));
+            let mut list: Vec<String> = order.into_iter().map(|(id, _, _)| id).collect();
+            if list.len() > 1 {
+                match op {
+                    QueueMove::Top => {
+                        let (sel, rest): (Vec<String>, Vec<String>) =
+                            list.into_iter().partition(|id| wanted.contains(id.as_str()));
+                        list = sel;
+                        list.extend(rest);
+                    }
+                    QueueMove::Bottom => {
+                        let (sel, rest): (Vec<String>, Vec<String>) =
+                            list.into_iter().partition(|id| wanted.contains(id.as_str()));
+                        list = rest;
+                        list.extend(sel);
+                    }
+                    QueueMove::Up => {
+                        for i in 1..list.len() {
+                            if wanted.contains(list[i].as_str())
+                                && !wanted.contains(list[i - 1].as_str())
+                            {
+                                list.swap(i - 1, i);
+                            }
+                        }
+                    }
+                    QueueMove::Down => {
+                        for i in (0..list.len() - 1).rev() {
+                            if wanted.contains(list[i].as_str())
+                                && !wanted.contains(list[i + 1].as_str())
+                            {
+                                list.swap(i, i + 1);
+                            }
+                        }
+                    }
+                }
+            }
+            let total = list.len() as i32;
+            let mut ranks = Vec::with_capacity(list.len());
+            for (idx, id) in list.into_iter().enumerate() {
+                let rank = total - 1 - idx as i32;
+                if let Some(rec) = inner.records.get_mut(&id) {
+                    rec.priority = rank;
+                    ranks.push((id, rank));
+                }
+            }
+            ranks
+        };
+        if !self.jobs.save() {
+            return Err("Could not save download state".into());
+        }
+        self.jobs.govern();
+        self.publish(false);
+        Ok(updated)
+    }
+
+    /// In-memory URL set strictly for duplicate checking against staged links.
+    pub fn existing_urls(&self) -> std::collections::HashSet<String> {
+        self.jobs
+            .inner
+            .lock()
+            .records
+            .values()
+            .map(|r| r.url.clone())
+            .collect()
     }
 
     /// Advances accounting, resolves filename-collision prompts, runs queue scheduling,
