@@ -1,12 +1,14 @@
 //! A peer session only. No Android engine, secondary runtime or HTTP state.
+mod storage;
 use super::*;
 use librqbit::{Session, SessionOptions, SessionPersistenceConfig};
 
-pub(super) struct TorrentAdapter(Arc<tokio::sync::OnceCell<Arc<Session>>>);
+type Cancellations = Mutex<HashMap<String, watch::Sender<bool>>>;
+pub(super) struct TorrentAdapter(Arc<tokio::sync::OnceCell<Arc<Session>>>, Cancellations);
 
 impl TorrentAdapter {
     pub(super) fn attach(jobs: &Downloads) -> Self {
-        let adapter = Self(Arc::new(tokio::sync::OnceCell::new()));
+        let adapter = Self(Arc::new(tokio::sync::OnceCell::new()), Default::default());
         let weak = Arc::downgrade(&adapter.0);
         jobs.set_torrent_writers(Box::new(move || {
             let Some(cell) = weak.upgrade() else {
@@ -31,6 +33,7 @@ impl TorrentAdapter {
     }
 
     pub(super) async fn stop(&self) {
+        self.1.lock().clear();
         if let Some(s) = self.0.get() {
             s.stop().await
         }
@@ -47,8 +50,7 @@ impl Desktop {
         self.torrents.0.get().is_some()
     }
 
-    /// Explicit opt-in. T1 allows directed peers only. Discovery and unsolicited
-    /// inbound traffic stay off until network policy is available.
+    /// Explicit opt-in. No DHT, port mapping, inbound listener or LAN discovery.
     pub async fn initialize_torrents(&self) -> Result<()> {
         self.torrent_session().await.map(|_| ())
     }
@@ -70,10 +72,16 @@ impl Desktop {
                 Session::new_with_opts(
                     folder.join("staging"),
                     SessionOptions {
+                        file_gate: Some(Arc::new({
+                            let state = folder.clone();
+                            move |hash, root, paths, restore| {
+                                storage::open(&state, hash, root, paths, restore)
+                            }
+                        })),
                         dht: None,
                         listen: None,
                         disable_local_service_discovery: true,
-                        disable_trackers: true,
+                        disable_trackers: false,
                         disable_web_seeds: true,
                         restore_paused: true,
                         persistence: Some(SessionPersistenceConfig::Json {
@@ -119,7 +127,11 @@ impl Desktop {
         ) {
             return Err("Not enough storage for concurrent downloads".into());
         }
-        session.unpause(&h).await.map_err(|e| e.to_string())
+        h.set_maglev_no_seed(true);
+        session
+            .unpause(&h)
+            .await
+            .map_err(|_| "Unable to start torrent".into())
     }
 }
 
@@ -147,6 +159,11 @@ impl Desktop {
         }
         let meta = librqbit::torrent_from_bytes(bytes).map_err(|_| "Invalid torrent")?;
         let info = meta.info.data.validate().map_err(|_| "Invalid metadata")?;
+        for d in info.iter_file_details().filter(|d| !d.attrs().padding) {
+            if !d.filename.iter_components().all(|n| storage::component(&n)) {
+                return Err("Unsafe path component".into());
+            }
+        }
         let files: Vec<_> = info
             .iter_file_details()
             .enumerate()
@@ -160,6 +177,7 @@ impl Desktop {
         if files.is_empty() {
             return Err("No selectable files".into());
         }
+        storage::validate(files.iter().map(|f| Path::new(&f.path))).map_err(|e| e.to_string())?;
         Ok(Metadata {
             info_hash: meta.info_hash.as_string(),
             name: info
@@ -194,5 +212,191 @@ impl Desktop {
                 .next()
                 .is_some()
         }))
+    }
+}
+
+use librqbit::{api::TorrentIdOrHash, AddTorrent, AddTorrentOptions, AddTorrentResponse};
+use std::net::SocketAddr;
+
+#[derive(Clone)]
+pub struct Preview {
+    bytes: bytes::Bytes,
+    peers: Vec<SocketAddr>,
+    metadata: Metadata,
+}
+impl Preview {
+    pub fn parse(data: Vec<u8>) -> Result<Self> {
+        let metadata = Desktop::inspect_metainfo(&data)?;
+        Ok(Self {
+            bytes: data.into(),
+            peers: vec![],
+            metadata,
+        })
+    }
+    pub fn metadata(&self) -> &Metadata {
+        &self.metadata
+    }
+}
+
+struct Resolution<'a>(&'a Cancellations, String);
+impl Drop for Resolution<'_> {
+    fn drop(&mut self) {
+        self.0.lock().remove(&self.1);
+    }
+}
+
+impl Desktop {
+    pub fn cancel_resolution(&self, hash: &str) {
+        if let Some(tx) = self.torrents.1.lock().get(hash) {
+            tx.send_replace(true);
+        }
+    }
+    pub async fn resolve_magnet(&self, uri: String) -> Result<Preview> {
+        self.resolve_from(uri, vec![], Duration::from_secs(90))
+            .await
+    }
+    pub(super) async fn resolve_from(
+        &self,
+        uri: String,
+        peers: Vec<SocketAddr>,
+        limit: Duration,
+    ) -> Result<Preview> {
+        let hash = Self::magnet_hash(&uri)?;
+        let (tx, mut rx) = watch::channel(false);
+        {
+            let mut active = self.torrents.1.lock();
+            if active.contains_key(&hash) || active.len() >= 4 {
+                return Err("Already resolving or too many requests".into());
+            }
+            active.insert(hash.clone(), tx);
+        }
+        let _registration = Resolution(&self.torrents.1, hash.clone());
+        let work = async {
+            if self.has_torrent(&hash).await? {
+                return Err("Torrent already added".into());
+            }
+            if !self.jobs.blocked.lock().is_empty() {
+                return Err("Network disabled".into());
+            }
+            let session = self.torrent_session().await?;
+            let result = session
+                .add_torrent(
+                    AddTorrent::from_url(uri.trim().replacen(&uri.trim()[..7], "magnet:", 1)),
+                    Some(AddTorrentOptions {
+                        list_only: true,
+                        initial_peers: Some(peers),
+                        ..Default::default()
+                    }),
+                )
+                .await
+                .map_err(|_| "Could not resolve metadata. A reachable tracker is required.")?;
+            let AddTorrentResponse::ListOnly(list) = result else {
+                return Err("Unexpected metadata response".into());
+            };
+            let mut preview = Preview::parse(list.torrent_bytes.to_vec())?;
+            if preview.metadata.info_hash != hash {
+                return Err("Metadata hash mismatch".into());
+            }
+            preview.peers = list.seen_peers;
+            Ok(preview)
+        };
+        tokio::select! {
+            biased;
+            _=rx.changed()=>Err("Resolution cancelled".into()),
+            r=tokio::time::timeout(limit,work)=>r.map_err(|_|"Metadata timed out")?
+        }
+    }
+
+    pub fn torrent_free(&self, parent: &Path) -> Option<u64> {
+        self.jobs
+            .admission_space(parent)
+            .map(|s| s.free.saturating_sub(self.jobs.others_need(parent, None)))
+    }
+    pub async fn stage_torrent(
+        &self,
+        preview: &Preview,
+        parent: &Path,
+        folder: &str,
+        indices: Vec<u32>,
+    ) -> Result<usize> {
+        let metadata = Self::inspect_metainfo(&preview.bytes)?;
+        let bytes = Self::selected_bytes(&metadata, &indices)?;
+        let base = parent
+            .canonicalize()
+            .map_err(|_| "Choose an existing folder")?;
+        if base.starts_with(&self.state) || !parent.is_absolute() {
+            return Err("Invalid destination".into());
+        }
+        let session = self.torrent_session().await?;
+        let _gate = self.shutdown_lock.lock().await;
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err("Closing".into());
+        }
+        if session.with_torrents(|all| {
+            all.filter(|(_, t)| t.info_hash().as_string() == metadata.info_hash)
+                .count()
+                > 0
+        }) {
+            return Err("Torrent already added".into());
+        }
+        if !resume_fits_space(
+            Some(bytes),
+            0,
+            self.jobs.others_need(parent, None),
+            Some(
+                self.jobs
+                    .admission_space(parent)
+                    .ok_or("Unknown free space")?,
+            ),
+            false,
+        ) {
+            return Err("Insufficient free space".into());
+        }
+        let path = storage::reserve(parent, folder)
+            .map_err(|e| format!("Cannot create a new torrent folder: {e}"))?;
+        let response = session
+            .add_torrent(
+                AddTorrent::from_bytes(preview.bytes.clone()),
+                Some(AddTorrentOptions {
+                    paused: true,
+                    only_files: Some(indices.into_iter().map(|i| i as usize).collect()),
+                    initial_peers: Some(preview.peers.clone()),
+                    output_folder: Some(
+                        path.to_str().ok_or("Invalid destination encoding")?.into(),
+                    ),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .map_err(|_| "Failed to stage torrent. Check destination permissions.")?;
+        let AddTorrentResponse::Added(_,h) = response else {
+            return Err("Torrent already added".into());
+        };
+        h.set_maglev_no_seed(true);
+        if h.wait_until_initialized().await.is_err() {
+            session
+                .delete(TorrentIdOrHash::Id(h.id()), false)
+                .await
+                .map_err(|_| "Staging failed. Remove the stopped record.")?;
+            return Err(
+                "Unsafe or unavailable destination. Check permissions and existing files.".into(),
+            );
+        }
+        Ok(h.id())
+    }
+    pub async fn pause_torrent(&self, id: usize) -> Result<()> {
+        let s = self.torrent_session().await?;
+        let _gate = self.shutdown_lock.lock().await;
+        let h = s.get(TorrentIdOrHash::Id(id)).ok_or("Unknown torrent")?;
+        s.pause(&h)
+            .await
+            .map_err(|_| "Could not pause torrent".into())
+    }
+    pub async fn remove_torrent(&self, id: usize) -> Result<()> {
+        let s = self.torrent_session().await?;
+        let _gate = self.shutdown_lock.lock().await;
+        s.delete(TorrentIdOrHash::Id(id), false)
+            .await
+            .map_err(|_| "Could not remove torrent".into())
     }
 }

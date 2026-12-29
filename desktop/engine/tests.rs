@@ -1240,3 +1240,171 @@ async fn torrent_loopback_with_http() {
     drop(seeder);
     fs::remove_dir_all(root).unwrap();
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn torrent_selected_magnet_and_staging() {
+    use librqbit::{
+        api::TorrentIdOrHash, spawn_utils::BlockingSpawner, AddTorrent, AddTorrentOptions,
+        CreateTorrentOptions, ListenerMode, ListenerOptions, Session, SessionOptions,
+    };
+    let (root, state, out) = temp_pair("select");
+    let seed = root.join("source");
+    fs::create_dir_all(seed.join("nested")).unwrap();
+    let data = fixture_bytes(500001, 77);
+    fs::write(seed.join("nested/one.bin"), &data).unwrap();
+    fs::write(seed.join("other.bin"), fixture_bytes(190001, 19)).unwrap();
+    let meta = librqbit::create_torrent(
+        &seed,
+        CreateTorrentOptions {
+            name: Some("sample"),
+            trackers: vec![],
+            piece_length: Some(32768),
+        },
+        &BlockingSpawner::new(2),
+    )
+    .await
+    .unwrap()
+    .as_bytes()
+    .unwrap();
+    let preview = torrents::Preview::parse(meta.to_vec()).unwrap();
+    assert_eq!(preview.metadata().files.len(), 2);
+    let hash = &preview.metadata().info_hash;
+    let uri = format!("magnet:?xt=urn:btih:{hash}");
+    let open =
+        || Desktop::open_with_config(Handle::current(), cfg(&state, Default::default())).unwrap();
+    let db = open();
+    let index = preview
+        .metadata()
+        .files
+        .iter()
+        .find(|f| f.path.ends_with("one.bin"))
+        .unwrap()
+        .index;
+    assert!(db
+        .stage_torrent(&preview, &out, "bad", vec![])
+        .await
+        .is_err());
+    assert!(!db.torrents_initialized());
+    let seeder = Session::new_with_opts(
+        seed.clone(),
+        SessionOptions {
+            dht: None,
+            disable_trackers: true,
+            disable_web_seeds: true,
+            disable_local_service_discovery: true,
+            ipv4_only: true,
+            listen: Some(ListenerOptions {
+                mode: ListenerMode::TcpOnly,
+                listen_addr: "127.0.0.1:0".parse().unwrap(),
+                enable_upnp_port_forwarding: false,
+                ipv4_only: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let source = seeder
+        .add_torrent(
+            AddTorrent::TorrentFileBytes(meta),
+            Some(AddTorrentOptions {
+                overwrite: true,
+                output_folder: Some(seed.display().to_string()),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    source.wait_until_initialized().await.unwrap();
+    assert!(source.stats().finished);
+    let stalled = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = stalled.local_addr().unwrap();
+    let wait = Duration::from_secs(15);
+    assert!(db
+        .resolve_from(uri.clone(), vec![addr], Duration::from_millis(100))
+        .await
+        .err()
+        .unwrap()
+        .contains("timed out"));
+    let (r, _) = tokio::join!(biased;db.resolve_from(uri.clone(),vec![addr],wait),async{
+    assert!(db.resolve_from(uri.clone(),vec![addr],wait).await.is_err());
+    db.cancel_resolution(hash);
+    });
+    assert!(r.err().unwrap().contains("cancelled"));
+    let resolved = db
+        .resolve_from(uri.clone(), vec![seeder.listen_addr().unwrap()], wait)
+        .await
+        .unwrap();
+    assert_eq!(resolved.metadata().info_hash, *hash);
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+    for bad in ["../bad", "CON", "x\\y", "NUL.txt", "x.", "/etc"] {
+        assert!(db
+            .stage_torrent(&preview, &out, bad, vec![index])
+            .await
+            .is_err());
+    }
+    fs::create_dir(out.join("busy")).unwrap();
+    fs::write(out.join("busy/one.bin"), b"keep").unwrap();
+    assert!(db
+        .stage_torrent(&preview, &out, "busy", vec![index])
+        .await
+        .is_err());
+    assert_eq!(fs::read(out.join("busy/one.bin")).unwrap(), b"keep");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&out, root.join("alias")).unwrap();
+        assert!(db
+            .stage_torrent(&preview, &root.join("alias"), "bad", vec![index])
+            .await
+            .is_err());
+    }
+    let (a, b) = tokio::join!(biased;db.stage_torrent(&resolved,&out,"selected",vec![index]),db.stage_torrent(&preview,&out,"duplicate",vec![index]));
+    let id = a.unwrap();
+    assert!(b.is_err());
+    let s = db.torrent_session().await.unwrap();
+    let h = s.get(TorrentIdOrHash::Id(id)).unwrap();
+    assert!(h.is_paused());
+    assert_eq!(h.stats().progress_bytes, 0);
+    db.start_torrent(id).await.unwrap();
+    tokio::time::timeout(wait, h.wait_until_completed())
+        .await
+        .unwrap()
+        .unwrap();
+    let path = out.join("selected/nested/one.bin");
+    assert_eq!(fs::read(&path).unwrap(), data);
+    assert!(!out.join("selected/other.bin").exists());
+    db.pause_torrent(id).await.unwrap();
+    drop(h);
+    db.shutdown().await.unwrap();
+    drop(db);
+    let db = open();
+    let s = db.torrent_session().await.unwrap();
+    let h = s.get(TorrentIdOrHash::Id(id)).unwrap();
+    h.wait_until_initialized().await.unwrap();
+    assert!(h.is_paused());
+    assert_eq!(h.only_files(), Some(vec![index as usize]));
+    drop(h);
+    db.remove_torrent(id).await.unwrap();
+    let waiting = db.stage_torrent(&preview, &out, "waiting", vec![index]).await.unwrap();
+    db.shutdown().await.unwrap();
+    drop(db);
+    let db = open();
+    let s = db.torrent_session().await.unwrap();
+    let paused = s.get(TorrentIdOrHash::Id(waiting)).unwrap();
+    paused.wait_until_initialized().await.unwrap();
+    assert!(paused.is_paused());
+    assert_eq!(paused.stats().progress_bytes, 0);
+    drop(paused);
+    db.start_torrent(waiting).await.unwrap();
+    db.remove_torrent(waiting).await.unwrap();
+    assert!(!db.has_torrent(hash).await.unwrap());
+    assert_eq!(fs::read(path).unwrap(), data);
+    db.shutdown().await.unwrap();
+    drop(db);
+    seeder.stop().await;
+    drop(source);
+    drop(seeder);
+    fs::remove_dir_all(root).unwrap();
+}

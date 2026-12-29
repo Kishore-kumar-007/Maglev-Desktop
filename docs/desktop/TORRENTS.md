@@ -107,3 +107,7 @@ T1 accepts directed peers only. No DHT, listener, tracker, web seed or local dis
 ## MD-039 partial T2
 
 Desktop::magnet_hash normalizes supported magnet hashes via source.rs. inspect_metainfo accepts local bytes up to 16 MiB and uses the vendored parser and validator. It omits padding while preserving indices. selected_bytes rejects empty, repeated or unknown indices. These operations do not initialize peers. has_torrent explicitly opens the isolated session for restored duplicates. It is advisory, so staging must still handle AlreadyManaged. Destination and selection must be validated against original bytes before adding. The fixture currently uses the vendor API to stage paused jobs. No remote metadata resolution or UI yet.
+
+## T2 staging and resolution
+
+Preview owns immutable bytes. Explicit magnet resolution uses list-only tracker discovery with a cancellable timeout. No DHT, incoming port, router mapping, web seeds or LAN discovery. Private payload discovery follows librqbit restrictions. Activation contacts supplied trackers and peers, and can upload pieces. Restores remain held. Desktop storage requires a fresh child directory, at most 512 non-padding files and stable file identity including creation time. Linux walks /proc/self/fd with no-follow directory handles. Windows pins ancestors against rename and rejects reparse points. Replaced files fail closed. Hidden .maglev-parts holds skipped file boundaries. Staging failures may leave newly created data. Remove preserves all files.

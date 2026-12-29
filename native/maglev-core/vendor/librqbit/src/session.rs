@@ -106,6 +106,7 @@ impl SessionDatabase {
 }
 
 pub struct Session {
+    pub(crate) file_gate: Option<FileGate>,
     // Core state and services
     pub(crate) db: RwLock<SessionDatabase>,
     next_id: AtomicUsize,
@@ -456,7 +457,11 @@ impl Default for DhtSessionConfig {
     }
 }
 
+/// Optional desktop policy which returns already validated, pinned handles.
+pub type FileGate = Arc<dyn Fn(&str, &std::path::Path, &[(PathBuf, bool, bool)], bool) -> std::io::Result<Vec<Option<std::fs::File>>> + Send + Sync>;
+
 pub struct SessionOptions {
+    pub file_gate: Option<FileGate>,
     /// DHT configuration. Set to None to disable DHT entirely.
     /// Defaults to DHT enabled with persistence.
     pub dht: Option<DhtSessionConfig>,
@@ -546,6 +551,7 @@ impl Default for SessionOptions {
         Self {
             dht: Some(DhtSessionConfig::default()),
             bind_device_name: None,
+            file_gate: None,
             disable_trackers: false,
             disable_web_seeds: false,
             web_seed_client: None,
@@ -643,6 +649,7 @@ impl Session {
                 .peer_id
                 .unwrap_or_else(|| generate_azereus_style(*b"rQ", crate_version!()));
             let token = opts.cancellation_token.take().unwrap_or_default();
+            let opts_restore_local_only = opts.file_gate.is_some();
             let hold_on_restore = std::mem::take(&mut opts.hold_on_restore); // MAGLEV PATCH (hunk 27)
 
             #[cfg(feature = "disable-upload")]
@@ -883,6 +890,7 @@ impl Session {
                 ipv4_only: opts.ipv4_only,
                 maglev_incoming: Default::default(),
                 trackers: opts.trackers,
+                file_gate: opts.file_gate,
                 disable_trackers: opts.disable_trackers,
                 disable_web_seeds: opts.disable_web_seeds,
                 web_seed_client: opts.web_seed_client,
@@ -966,6 +974,9 @@ impl Session {
                                     let span = add_torrent_span(st.info_hash());
                                     let held = opts.restore_paused || hold_on_restore.contains(st.info_hash()); // MAGLEV PATCH (hunk 27)
                                     let (add_torrent, mut opts) = st.into_add_torrent()?;
+                                    if opts_restore_local_only && !matches!(add_torrent, AddTorrent::TorrentFileBytes(_)) {
+                                        anyhow::bail!("Missing persisted desktop torrent metadata");
+                                    }
                                     opts.preferred_id = Some(id);
                                     if held {
                                         // MAGLEV PATCH (hunk 27): stopped, and its deleted files are not made again.

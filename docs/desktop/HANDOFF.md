@@ -1,3 +1,5 @@
+MD-039 20/20 passed. Next MD-040 build Tauri commands and Graphite workspace then test using scripts/desktop/torrent-fixture.py.
+Codex active MD-039 at 71493c032. Stage immutable previews in fresh folders then test selection, restore, resolution and safety via desktop:: tests.
 # desktop-dev · desktop-v0.3.0-alpha in progress
 
 Codex MD-038 Apex and T1 complete locally. Published baseline origin/desktop-dev a3143eec2, local tag desktop-v0.2.2-alpha. No pushes, releases, new tags or remote runs authorized. Keep private ancestry guards. See QA.md for verified checkpoint-b2c1ba2ef and Linux results. D-004 and D-005 open. No Windows or Android native qualification here.

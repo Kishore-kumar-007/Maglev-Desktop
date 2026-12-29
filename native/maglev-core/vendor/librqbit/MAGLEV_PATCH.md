@@ -498,3 +498,7 @@ torrent is added, re-added or restored at start, when the setting or the torrent
 ### Desktop T1 restore gate
 
 SessionOptions::restore_paused defaults to false. Desktop opts in so every restored torrent uses the existing hunk 27 hold and missing-file protection before any transfer can start. Keep the opt-in when rebasing. Android continues to apply only its per-hash holds.
+
+### Desktop T2 file gate
+
+Optional SessionOptions::file_gate supplies pinned handles before normal filesystem initialization. The desktop gate validates ownership on restore and redirects unselected piece boundaries to side storage. Empty reopen paths prevent fallback to a name after close. Missing persisted metainfo cannot silently turn into network magnet resolution. Default Android sessions keep normal storage.

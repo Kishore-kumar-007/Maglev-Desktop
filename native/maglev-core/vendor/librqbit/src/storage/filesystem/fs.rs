@@ -148,6 +148,21 @@ impl TorrentStorage for FilesystemStorage {
         let mut files = Vec::<OpenedFile>::new();
         // MAGLEV PATCH (hunk 25): only included files are created and opened here.
         let only_files: Option<Vec<usize>> = shared.init_only_files.lock().clone();
+        // Desktop never reopens a payload path after admission, even for boundary pieces.
+        let session = shared.session.upgrade().context("session closed")?;
+        if let Some(gate) = &session.file_gate {
+            let paths = metadata.file_infos.iter().enumerate().map(|(i,f)| (
+                f.relative_filename.clone(), f.attrs.padding,
+                only_files.as_ref().is_none_or(|ids| ids.contains(&i))
+            )).collect::<Vec<_>>();
+            let handles = gate(&shared.info_hash.as_string(), &self.output_folder, &paths, shared.options.allow_overwrite)?;
+            anyhow::ensure!(handles.len() == paths.len(), "missing desktop handles");
+            self.opened_files = handles.into_iter().map(|f| match f {
+                Some(file) => OpenedFile::new(PathBuf::new(), file),
+                None => OpenedFile::new_dummy(),
+            }).collect();
+            return Ok(());
+        }
         for (idx, file_details) in metadata.file_infos.iter().enumerate() {
             let mut full_path = self.output_folder.clone();
             let relative_path = &file_details.relative_filename;

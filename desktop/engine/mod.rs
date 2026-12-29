@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 pub mod events;
 pub mod format;
 pub mod linkgrabber;
-mod torrents;
+pub mod torrents;
 
 pub use events::{
     AddRequest, AggregateStats, ConcurrencyLimits, DesktopConfig, DesktopSnapshot, EngineEvent,
