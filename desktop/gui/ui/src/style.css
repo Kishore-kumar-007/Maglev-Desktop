@@ -199,6 +199,13 @@ aside nav {
 }
 .toolbar button {
   padding: 2px 5px;
+  color: var(--text);
+}
+.toolbar button:not(:disabled) svg {
+  stroke-width: 2;
+}
+.toolbar button:disabled {
+  opacity: 0.32;
 }
 .toolbar-right {
   margin-left: auto;
@@ -257,13 +264,15 @@ button.remove:not(:disabled) svg,
   color: var(--hold);
 }
 .status-filter {
-  max-width: 145px;
+  width: auto;
+  flex: 0 0 auto;
 }
 .density-pick {
-  max-width: 108px;
+  width: auto;
+  flex: 0 0 auto;
 }
 .search {
-  width: clamp(130px, 16vw, 220px);
+  width: clamp(110px, 16vw, 220px);
   color: var(--muted);
   padding: 0 3px 0 6px;
   gap: 4px;
@@ -425,23 +434,25 @@ tbody tr {
 }
 .meter {
   overflow: hidden;
-  background: var(--window);
-  border: var(--line);
+  background: color-mix(in srgb, var(--window) 88%, var(--text) 12%);
+  border: 1px solid color-mix(in srgb, var(--border) 85%, var(--text) 15%);
   border-radius: 2px;
   text-align: center;
   position: relative;
   height: min(17px, calc(var(--row-h) - 4px));
   font-size: 11px;
+  font-weight: 500;
   line-height: min(15px, calc(var(--row-h) - 6px));
 }
 .meter i {
-  background: color-mix(in srgb, var(--fill) 42%, transparent);
+  background: color-mix(in srgb, var(--fill) 56%, transparent);
   position: absolute;
   inset: 0;
   border-bottom: 2px solid var(--fill);
 }
 .meter span {
   position: relative;
+  color: var(--text);
 }
 tbody .group {
   background: var(--bar);
@@ -801,10 +812,23 @@ button svg {
   pointer-events: none;
 }
 @media (max-width: 1120px) {
-  .status-filter {
-    max-width: 105px;
+  .toolbar {
+    padding: 0 4px;
+    gap: 1px;
+  }
+  .toolbar button {
+    padding: 2px 3px;
+  }
+  .toolbar .add span {
+    display: none;
+  }
+  .toolbar em {
+    margin: 0 2px;
+  }
+  .toolbar-right {
+    gap: 2px;
   }
   .search {
-    width: 140px;
+    width: 112px;
   }
 }

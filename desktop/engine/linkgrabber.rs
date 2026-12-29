@@ -1146,6 +1146,15 @@ mod tests {
                         ("HEAD", "/page.html") => {
                             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 120\r\nConnection: close\r\n\r\n".to_string()
                         }
+                        ("HEAD", "/unknown_len.bin") | ("GET", "/unknown_len.bin") => {
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n".to_string()
+                        }
+                        ("HEAD", "/redir.bin") => {
+                            "HTTP/1.1 302 Found\r\nLocation: /ok.bin\r\nConnection: close\r\n\r\n".to_string()
+                        }
+                        ("HEAD", "/bad_redir.bin") => {
+                            "HTTP/1.1 302 Found\r\nLocation: file:///etc/passwd\r\nConnection: close\r\n\r\n".to_string()
+                        }
                         ("HEAD", "/slow.bin") | ("GET", "/slow.bin") => {
                             thread::sleep(Duration::from_secs(5));
                             return;
@@ -1265,6 +1274,74 @@ mod tests {
         assert_eq!(snap.checking, 0);
         assert_eq!(snap.items[0].status, GrabStatus::Unknown);
         lg.cancel_all();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn redirects_unknown_length_updates_and_failed_candidates() {
+        let (port, _) = spawn_probe_server();
+        let root = temp_dir("extra");
+        let state = root.join("state");
+        let out = root.join("out");
+        let out2 = root.join("out2");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(&out2).unwrap();
+        let lg = Arc::new(LinkGrabber::open(&state, Handle::current()).unwrap());
+        let text = format!(
+            "http://127.0.0.1:{port}/unknown_len.bin\n\
+             http://127.0.0.1:{port}/redir.bin\n\
+             http://127.0.0.1:{port}/bad_redir.bin\n\
+             http://127.0.0.1:{port}/missing.bin\n"
+        );
+        let added = lg.add_links(&text, Some("pkg-1".into()), out.clone(), &HashSet::new()).unwrap();
+        assert_eq!(added.added_ids.len(), 4);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let snap = loop {
+            let s = lg.snapshot(&HashSet::new());
+            if s.checking == 0 {
+                break s;
+            }
+            assert!(std::time::Instant::now() < deadline, "inspection hung: {s:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        let find = |needle: &str| {
+            snap.items
+                .iter()
+                .find(|i| i.url_display.contains(needle))
+                .unwrap_or_else(|| panic!("missing {needle} in {snap:?}"))
+        };
+        let unk = find("/unknown_len.bin");
+        assert_eq!(unk.status, GrabStatus::Available);
+        assert_eq!(unk.size, None);
+        let redir = find("/redir.bin");
+        assert_eq!(redir.status, GrabStatus::Available);
+        assert_eq!(redir.filename, "renamed.bin");
+        assert_eq!(redir.size, Some(4096));
+        let bad = find("/bad_redir.bin");
+        assert_eq!(bad.status, GrabStatus::Failed);
+        assert!(bad.detail.as_deref().unwrap_or("").contains("redirect"));
+
+        // Update package -> Standalone & folder -> out2.
+        lg.update(&[unk.id.clone()], Some(None), Some(out2.clone())).unwrap();
+        let after = lg.snapshot(&HashSet::new());
+        let unk2 = after.items.iter().find(|i| i.id == unk.id).unwrap();
+        assert_eq!(unk2.package_id, None);
+        assert_eq!(unk2.folder, out2.to_string_lossy());
+
+        // Transferring one valid item leaves unavailable/failed items in LinkGrabber.
+        let desktop = Desktop::open_with_config(
+            Handle::current(),
+            super::super::DesktopConfig {
+                state_dir: Some(state.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let (tr, _) = lg.transfer(&[redir.id.clone()], &desktop, true, Some(1)).await.unwrap();
+        assert_eq!(tr.transferred_ids, vec![redir.id.clone()]);
+        assert_eq!(lg.count(), 3);
+        desktop.shutdown().await.unwrap();
         let _ = fs::remove_dir_all(&root);
     }
 }

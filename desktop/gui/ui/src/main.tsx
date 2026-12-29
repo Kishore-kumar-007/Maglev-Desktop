@@ -532,6 +532,7 @@ function App() {
       <header className="toolbar">
         <button
           title="Toggle sidebar"
+          aria-label="Toggle sidebar"
           aria-pressed={visible[0]}
           disabled={workspace !== "downloads"}
           onClick={() => toggle(0)}
@@ -542,16 +543,18 @@ function App() {
           className="add"
           onClick={() => dialog({ mode: "add" })}
           title="Add links (Ctrl+N)"
+          aria-label="Add links"
         >
           <Plus />
           <span>Add</span>
         </button>
-        <button title="New package" onClick={() => dialog({ mode: "package" })}>
+        <button title="New package" aria-label="New package" onClick={() => dialog({ mode: "package" })}>
           <FolderPlus />
         </button>
         <em />
         <button
           title="Start / Resume selection (Space)"
+          aria-label="Start or resume selection"
           disabled={!selected.some((j) => can("resume", j))}
           onClick={() => action("resume")}
         >
@@ -559,6 +562,7 @@ function App() {
         </button>
         <button
           title="Pause selection (Space)"
+          aria-label="Pause selection"
           disabled={!selected.some((j) => can("pause", j))}
           onClick={() => action("pause")}
         >
@@ -566,6 +570,7 @@ function App() {
         </button>
         <button
           title="Pause all active and queued downloads"
+          aria-label="Pause all downloads"
           disabled={!jobs.some(active)}
           onClick={() => handle(send({ type: "pause_all" }))}
         >
@@ -573,6 +578,7 @@ function App() {
         </button>
         <button
           title="Retry failed selection"
+          aria-label="Retry failed selection"
           disabled={!selected.some((j) => can("retry", j))}
           onClick={() => action("retry")}
         >
@@ -581,6 +587,7 @@ function App() {
         <button
           className="cancel"
           title="Cancel unfinished selection"
+          aria-label="Cancel unfinished selection"
           disabled={!selected.some((j) => can("cancel", j))}
           onClick={() => action("cancel")}
         >
@@ -589,6 +596,7 @@ function App() {
         <em />
         <button
           title="Move to top of queue (Alt+Home)"
+          aria-label="Move to top of queue"
           disabled={!movableIds.length}
           onClick={() => queueMove("top")}
         >
@@ -596,6 +604,7 @@ function App() {
         </button>
         <button
           title="Move up in queue (Alt+Up)"
+          aria-label="Move up in queue"
           disabled={!movableIds.length}
           onClick={() => queueMove("up")}
         >
@@ -603,6 +612,7 @@ function App() {
         </button>
         <button
           title="Move down in queue (Alt+Down)"
+          aria-label="Move down in queue"
           disabled={!movableIds.length}
           onClick={() => queueMove("down")}
         >
@@ -610,6 +620,7 @@ function App() {
         </button>
         <button
           title="Move to bottom of queue (Alt+End)"
+          aria-label="Move to bottom of queue"
           disabled={!movableIds.length}
           onClick={() => queueMove("bottom")}
         >
@@ -619,6 +630,7 @@ function App() {
         <button
           className="remove"
           title="Remove completed from history (Delete)"
+          aria-label="Remove completed from history"
           disabled={!selected.some((j) => can("remove", j))}
           onClick={() => action("remove")}
         >
@@ -626,12 +638,13 @@ function App() {
         </button>
         <button
           title="Open destination folder"
+          aria-label="Open destination folder"
           disabled={selected.length !== 1}
           onClick={() => action("reveal")}
         >
           <FolderOpen />
         </button>
-        <button title="More actions" onClick={(e) => pop(e, "job")}>
+        <button title="More actions" aria-label="More actions" onClick={(e) => pop(e, "job")}>
           <MoreHorizontal />
         </button>
 
@@ -695,6 +708,7 @@ function App() {
           </select>
           <button
             title="Choose and reorder columns"
+            aria-label="Choose and reorder columns"
             disabled={workspace !== "downloads"}
             onClick={(e) => pop(e, "cols")}
           >
@@ -702,6 +716,7 @@ function App() {
           </button>
           <button
             title="Toggle Download Overview"
+            aria-label="Toggle Download Overview"
             aria-pressed={overviewOpen}
             disabled={workspace !== "downloads"}
             onClick={() => setOverviewOpen(!overviewOpen)}
@@ -710,6 +725,7 @@ function App() {
           </button>
           <button
             title="Toggle Inspector"
+            aria-label="Toggle Inspector"
             aria-pressed={visible[1]}
             disabled={workspace !== "downloads"}
             onClick={() => toggle(1)}
@@ -718,6 +734,7 @@ function App() {
           </button>
           <button
             title="Settings (Ctrl+,)"
+            aria-label="Settings"
             aria-pressed={workspace === "settings"}
             onClick={() => switchTab("settings")}
           >
@@ -1068,16 +1085,25 @@ function App() {
           </span>
         )}
         <em />
-        <span>
-          {stats.active_jobs} active · {stats.queued_jobs} queued ·{" "}
-          {stats.paused_jobs} paused
-        </span>
-        <strong>
-          <ArrowDown />
-          {bytes(stats.total_down_bps)}/s
-        </strong>
-        <em />
-        <span>{stats.active_connections} conn</span>
+        {overviewOpen ? (
+          <span>
+            {stats.paused_jobs} paused · {stats.finished_jobs} completed ·{" "}
+            {stats.failed_jobs} failed
+          </span>
+        ) : (
+          <>
+            <span>
+              {stats.active_jobs} active · {stats.queued_jobs} queued ·{" "}
+              {stats.paused_jobs} paused
+            </span>
+            <strong>
+              <ArrowDown />
+              {bytes(stats.total_down_bps)}/s
+            </strong>
+            <em />
+            <span>{stats.active_connections} conn</span>
+          </>
+        )}
       </footer>
 
       {menu && (

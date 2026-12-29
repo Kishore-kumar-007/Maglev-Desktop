@@ -58,6 +58,28 @@ export function LinkGrabber({
     setFolder((prev) => prev || prefs.folder);
   }, [prefs.folder]);
 
+  // Explicit Ctrl+V pastes into LinkGrabber when no editable control holds focus.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey && (e.key === "v" || e.key === "V"))) return;
+      const root = document.querySelector(".grabber")?.parentElement;
+      if (!root || root.hasAttribute("hidden")) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input,textarea,select,[contenteditable]")) return;
+      e.preventDefault();
+      invoke<string>("paste")
+        .then((x) => {
+          if (x?.trim()) {
+            setText((prev) => (prev ? prev + "\n" + x : x));
+            setNotice("Pasted clipboard text. Click Add & inspect to check links.");
+          }
+        })
+        .catch((err) => onError(String(err)));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onError]);
+
   const applySnap = (next: GrabSnapshot) => {
     setSnap((prev) => (prev.seq > next.seq && next.seq !== 0 ? prev : next));
     onCount(next.items.length);
@@ -253,7 +275,7 @@ export function LinkGrabber({
           value={text}
           spellCheck={false}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Paste direct HTTP/HTTPS links or supported share links (one per line). Links are inspected with HEAD / 1-byte Range only and are not downloaded automatically."
+          placeholder="Paste direct HTTP/HTTPS or share links (one per line) — HEAD / Range checked before download."
         />
         <div className="grab-controls">
           <div className="grab-row">

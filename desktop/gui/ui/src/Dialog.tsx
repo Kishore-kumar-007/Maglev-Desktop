@@ -397,7 +397,7 @@ export function Dialog({
               </label>
               <b>About</b>
               <small>
-                Maglev Desktop 0.2.0-alpha · GPL-3.0
+                Maglev Desktop 0.2.2-alpha · GPL-3.0
                 <br />
                 Unofficial desktop fork of Kaos599/Maglev on GitHub.
               </small>

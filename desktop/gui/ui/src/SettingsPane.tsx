@@ -194,7 +194,7 @@ export function SettingsPane({
         <fieldset>
           <legend>About</legend>
           <small>
-            Maglev Desktop 0.2.0-alpha (Phase 2C local dev) · GPL-3.0
+            Maglev Desktop 0.2.2-alpha · GPL-3.0
             <br />
             Direct HTTP/HTTPS downloads and LinkGrabber staging are active. Native torrent
             management (v0.3.0-alpha) and integrated browsing (v0.4.0-alpha) are planned next.
