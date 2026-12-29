@@ -1,3 +1,4 @@
+Apex verified checkpoint-0dbc352ab. b90ebb54b corrected KWin app ID. T1 edit desktop/engine and vendor restore hold, then run desktop::tests::torrent.
 Codex MD-038 from b957ad8e9. Verify Apex build then T1 lazy session with disposable peers and HTTP regression.
 # desktop-dev · post desktop-v0.2.2-alpha (ready for Codex milestone T1)
 
@@ -38,3 +39,5 @@ Read `docs/desktop/TORRENTS.md` (exact verified entry points) before editing. **
    - Test zero torrent sockets/threads before first torrent is added.
    - Add a local loopback two-peer transfer test (no public swarm required) plus clean shutdown with active HTTP + active torrent simultaneously.
    - Preserve `owner.lock` single-owner protection and all existing `desktop::` (`16/16`) and core tests.
+
+T1 sources in desktop/engine/{mod,torrents,tests}.rs and vendor/librqbit/src/session.rs. Initial two tests passed before admission guard. Full rerun logs /tmp/t1-* on this host. Check grep FAILED /tmp/t1-desktop and rerun cargo test -j2 --locked --manifest-path native/maglev-core/Cargo.toml --no-default-features --features desktop-cli --lib desktop::tests::torrent.

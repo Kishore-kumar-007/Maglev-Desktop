@@ -494,3 +494,7 @@ finishing piece on.
 Behaviour notes: downloading is untouched, and so is upload while the torrent is still downloading (`is_finished` is
 false). A chunk the writer is already sending when the last piece is verified can still go out. Maglev sets the flag when a
 torrent is added, re-added or restored at start, when the setting or the torrent's own choice changes, and on every pass.
+
+### Desktop T1 restore gate
+
+SessionOptions::restore_paused defaults to false. Desktop opts in so every restored torrent uses the existing hunk 27 hold and missing-file protection before any transfer can start. Keep the opt-in when rebasing. Android continues to apply only its per-hash holds.

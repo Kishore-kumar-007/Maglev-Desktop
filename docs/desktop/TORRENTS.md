@@ -1,6 +1,6 @@
 # Desktop Torrent Integration Architecture Audit (Core Priority)
 
-Status: source-backed design audit (no torrent networking wired into desktop GUI/CLI yet).
+Status: T1 peer adapter implemented. GUI and CLI remain HTTP-only. See MD-038 below.
 Target milestone: `v0.3.0-alpha` (directly after `v0.2.2-alpha` LinkGrabber; promoted ahead of cosmetic polish, archive extraction, and media extraction).
 
 ## 1. Existing reusable components (`native/maglev-core`)
@@ -95,3 +95,11 @@ Inspected at `ddbc928f1` (`native/maglev-core/Cargo.toml`, `src/engine.rs`, `src
 2. **T2 (LinkGrabber & state):** Parse `.torrent` files and `magnet:` URIs in `LinkGrabber`, file selection before start, restart persistence of session + seeding ratio limits.
 3. **T3 (GUI `Torrents` tab):** Dense table, inspector `Files`/`Peers`/`Trackers`/`Pieces`, global + per-torrent down/up limits, upload speed in overview bar.
 4. **T4 (CI & cross-platform):** Run Linux + Windows hosted builds and local two-peer loopback tests; verify clean shutdown with active torrent + active HTTP download simultaneously.
+
+## MD-038 implementation · T1
+
+Use Desktop::initialize_torrents on the caller's Tokio runtime. The HTTP adapter attaches a weak writer callback at open. No session, tasks or torrent directory are needed until explicit initialization. The async shutdown lock covers construction and admission. OnceCell retains only success. No MaglevEngine construction means no second Downloads, Android runtime, stream listener, debrid or sign-in tasks. The GUI and CLI do not call it yet.
+
+Session JSON is under state_dir/torrents. Restore applies the vendored hold to all records. Explicit start_torrent checks blocking tags and volume space including HTTP writers. HTTP admission also counts active torrents. This is admission accounting, not an atomic filesystem reservation. Shutdown awaits Session::stop (upstream pause, cancellation and one-second grace period), then completes HTTP shutdown. Drop cancellation is a fallback. No proof of forced-exit durability.
+
+T1 accepts directed peers only. No DHT, listener, tracker, web seed or local discovery in the adapter. The test seeder alone listens on IPv4 loopback. T2 must define metadata network policy, recheck selection and destination safety, and preserve pause across restarts before exposing controls.

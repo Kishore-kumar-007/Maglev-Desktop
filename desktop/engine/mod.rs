@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 pub mod events;
 pub mod format;
 pub mod linkgrabber;
+mod torrents;
 
 pub use events::{
     AddRequest, AggregateStats, ConcurrencyLimits, DesktopConfig, DesktopSnapshot, EngineEvent,
@@ -199,6 +200,7 @@ impl EventHub {
 }
 
 pub struct Desktop {
+    torrents: torrents::TorrentAdapter,
     jobs: Arc<Downloads>,
     state: PathBuf,
     handle: Handle,
@@ -256,6 +258,7 @@ impl Desktop {
         if !jobs.save() {
             return Err("Cannot persist download state".into());
         }
+        let torrents = torrents::TorrentAdapter::attach(&jobs);
         let initial = Self::build_snapshot(&jobs, limits, false);
         let hub = Arc::new(EventHub::new(
             initial,
@@ -263,6 +266,7 @@ impl Desktop {
             config.event_interval.max(Duration::from_millis(50)),
         ));
         Ok(Self {
+            torrents,
             jobs,
             state,
             handle,
@@ -955,6 +959,7 @@ impl Desktop {
             return Ok(());
         }
         self.shutting_down.store(true, Ordering::SeqCst);
+        self.torrents.stop().await;
         let pump = self.pump_task.lock().take();
         if let Some(jh) = pump {
             jh.abort();
@@ -993,6 +998,7 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
+        self.torrents.cancel();
         if let Some(jh) = self.pump_task.lock().take() {
             jh.abort();
         }

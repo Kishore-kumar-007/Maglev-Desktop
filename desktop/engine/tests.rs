@@ -1021,3 +1021,160 @@ async fn move_queue_persists_and_changes_scheduling_order() {
     db2.shutdown().await.unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn torrent_lifecycle() {
+    let (root, state, _) = temp_pair("lazy");
+    let open = || Desktop::open_with_config(Handle::current(), cfg(&state, Default::default()));
+    let db = open().unwrap();
+    let path = state.join("torrents");
+    assert!(!db.torrents_initialized() && !path.exists());
+    fs::write(&path, b"blocked").unwrap();
+    assert!(db.initialize_torrents().await.is_err());
+    fs::remove_file(path).unwrap();
+    let (a, b) = tokio::join!(db.torrent_session(), db.torrent_session());
+    assert!(Arc::ptr_eq(a.unwrap(), b.unwrap()));
+    assert!(open().is_err());
+    db.shutdown().await.unwrap();
+    assert!(db.initialize_torrents().await.is_err());
+    drop(db);
+    let db = open().unwrap();
+    let (_, closed) = tokio::join!(biased; db.initialize_torrents(), db.shutdown());
+    closed.unwrap();
+    assert!(db.initialize_torrents().await.is_err());
+    drop(db);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn torrent_loopback_with_http() {
+    use librqbit::{
+        spawn_utils::BlockingSpawner, AddTorrent, AddTorrentOptions, CreateTorrentOptions,
+        ListenerMode, ListenerOptions, Session, SessionOptions,
+    };
+    let (root, state, out) = temp_pair("peers");
+    let seed = root.join("seed");
+    fs::create_dir(&seed).unwrap();
+    let path = seed.join("fixture.bin");
+    let data = fixture_bytes(2 * 1024 * 1024, 31);
+    fs::write(&path, &data).unwrap();
+    let meta = librqbit::create_torrent(
+        &path,
+        CreateTorrentOptions {
+            name: None,
+            trackers: vec![],
+            piece_length: Some(32768),
+        },
+        &BlockingSpawner::new(2),
+    )
+    .await
+    .unwrap()
+    .as_bytes()
+    .unwrap();
+    let seeder = Session::new_with_opts(
+        seed.clone(),
+        SessionOptions {
+            dht: None,
+            disable_trackers: true,
+            disable_web_seeds: true,
+            disable_local_service_discovery: true,
+            ipv4_only: true,
+            listen: Some(ListenerOptions {
+                mode: ListenerMode::TcpOnly,
+                listen_addr: "127.0.0.1:0".parse().unwrap(),
+                enable_upnp_port_forwarding: false,
+                ipv4_only: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let source = seeder
+        .add_torrent(
+            AddTorrent::TorrentFileBytes(meta.clone()),
+            Some(AddTorrentOptions {
+                overwrite: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    source.wait_until_initialized().await.unwrap();
+    let open =
+        || Desktop::open_with_config(Handle::current(), cfg(&state, Default::default())).unwrap();
+    let db = open();
+    let srv = start_server(data.clone(), 16384, Duration::from_millis(20), false).await;
+    let req = |name: &str, paused| AddRequest {
+        url: format!("http://127.0.0.1:{}/{name}", srv.port),
+        folder: out.clone(),
+        connections: Some(1),
+        sha256: None,
+        priority: 0,
+        start_paused: paused,
+    };
+    let held = db.add_request(req("held.bin", true)).await.unwrap();
+    let history = fs::read(state.join("maglev-downloads.json")).unwrap();
+    let s = db.torrent_session().await.unwrap();
+    assert_eq!(
+        history,
+        fs::read(state.join("maglev-downloads.json")).unwrap()
+    );
+    assert!(s.listen_addr().is_none());
+    let http = db.add_request(req("http.bin", false)).await.unwrap();
+    wait_until(Duration::from_secs(10), || {
+        db.tick().unwrap();
+        db.info(&http).unwrap().downloaded > 0
+    })
+    .await;
+    let h = s
+        .add_torrent(
+            AddTorrent::TorrentFileBytes(meta),
+            Some(AddTorrentOptions {
+                initial_peers: Some(vec![seeder.listen_addr().unwrap()]),
+                output_folder: Some(out.display().to_string()),
+                paused: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    h.wait_until_initialized().await.unwrap();
+    assert!(h.is_paused());
+    assert_eq!(db.info(&http).unwrap().state, "downloading");
+    db.start_torrent(h.id()).await.unwrap();
+    assert!(!db.jobs.torrent_rows().is_empty());
+    tokio::time::timeout(Duration::from_secs(30), h.wait_until_completed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(out.join("fixture.bin")).unwrap(), data);
+    wait_until(Duration::from_secs(15), || {
+        db.tick().unwrap();
+        db.info(&http).unwrap().state == "finished"
+    })
+    .await;
+    assert_eq!(fs::read(out.join("http.bin")).unwrap(), data);
+    s.pause(&h).await.unwrap();
+    drop(h);
+    db.shutdown().await.unwrap();
+    drop(db);
+    seeder.stop().await;
+    let db = open();
+    assert_eq!(db.info(&held).unwrap().state, "paused");
+    let s = db.torrent_session().await.unwrap();
+    assert_eq!(
+        s.with_torrents(|all| all.filter(|(_, t)| t.is_paused()).count()),
+        1
+    );
+    assert!(state.join("torrents/session.json").is_file());
+    db.shutdown().await.unwrap();
+    drop(db);
+    drop(source);
+    drop(seeder);
+    fs::remove_dir_all(root).unwrap();
+}

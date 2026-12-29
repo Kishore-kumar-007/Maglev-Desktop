@@ -536,6 +536,8 @@ pub struct SessionOptions {
     /// MAGLEV PATCH (hunk 27, see MAGLEV_PATCH.md): torrents whose files were deleted while the app was
     /// closed. When the persisted session is restored they are added paused, and `FilesystemStorage::init`
     /// leaves their missing files missing instead of creating them empty.
+    /// Desktop admission gate. Restore stopped until the owner explicitly admits a writer.
+    pub restore_paused: bool,
     pub hold_on_restore: HashSet<Id20>,
 }
 
@@ -568,6 +570,7 @@ impl Default for SessionOptions {
             disable_local_service_discovery: false,
             ipv4_only: false,
             client_name_and_version: None,
+            restore_paused: false,
             hold_on_restore: HashSet::new(), // MAGLEV PATCH (hunk 27)
         }
     }
@@ -961,7 +964,7 @@ impl Session {
                                 Some(st) => {
                                     let (id, st) = st?;
                                     let span = add_torrent_span(st.info_hash());
-                                    let held = hold_on_restore.contains(st.info_hash()); // MAGLEV PATCH (hunk 27)
+                                    let held = opts.restore_paused || hold_on_restore.contains(st.info_hash()); // MAGLEV PATCH (hunk 27)
                                     let (add_torrent, mut opts) = st.into_add_torrent()?;
                                     opts.preferred_id = Some(id);
                                     if held {
