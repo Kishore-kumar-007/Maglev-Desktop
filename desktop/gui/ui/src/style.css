@@ -517,3 +517,14 @@ button.primary:hover:not(:disabled) {
   overflow-wrap: anywhere;
 }
 button svg { pointer-events: none; }
+
+/* Keep actions reachable at minimum window height and increased text scale. */
+dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(95vh - 2px);
+}
+dialog section {
+  overflow: auto;
+  min-height: 0;
+}
