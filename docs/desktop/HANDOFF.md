@@ -1,3 +1,4 @@
+Codex MD-038 from b957ad8e9. Verify Apex build then T1 lazy session with disposable peers and HTTP regression.
 # desktop-dev · post desktop-v0.2.2-alpha (ready for Codex milestone T1)
 
 No active writer (Antigravity released after qualifying `desktop-v0.2.2-alpha` on hosted Ubuntu 24.04 & Windows Server 2025, creating the versioned external backup, and finalizing `TORRENTS.md` entry points).

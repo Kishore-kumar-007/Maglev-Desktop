@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Maglev Desktop
+Exec=maglev-desktop
+Icon=org.maglev.desktop
+StartupWMClass=org.maglev.desktop
+Categories=Network;FileTransfer;
+Terminal=false

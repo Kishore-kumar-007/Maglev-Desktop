@@ -193,6 +193,7 @@ export function SettingsPane({
 
         <fieldset>
           <legend>About</legend>
+          <img src="/apex.svg" width="32" height="32" alt="" style={{ float: "left", marginRight: 10 }} />
           <small>
             Maglev Desktop 0.2.2-alpha · GPL-3.0
             <br />
