@@ -103,3 +103,7 @@ Use Desktop::initialize_torrents on the caller's Tokio runtime. The HTTP adapter
 Session JSON is under state_dir/torrents. Restore applies the vendored hold to all records. Explicit start_torrent checks blocking tags and volume space including HTTP writers. HTTP admission also counts active torrents. This is admission accounting, not an atomic filesystem reservation. Shutdown awaits Session::stop (upstream pause, cancellation and one-second grace period), then completes HTTP shutdown. Drop cancellation is a fallback. No proof of forced-exit durability.
 
 T1 accepts directed peers only. No DHT, listener, tracker, web seed or local discovery in the adapter. The test seeder alone listens on IPv4 loopback. T2 must define metadata network policy, recheck selection and destination safety, and preserve pause across restarts before exposing controls.
+
+## MD-039 partial T2
+
+Desktop::magnet_hash normalizes supported magnet hashes via source.rs. inspect_metainfo accepts local bytes up to 16 MiB and uses the vendored parser and validator. It omits padding while preserving indices. selected_bytes rejects empty, repeated or unknown indices. These operations do not initialize peers. has_torrent explicitly opens the isolated session for restored duplicates. It is advisory, so staging must still handle AlreadyManaged. Destination and selection must be validated against original bytes before adding. The fixture currently uses the vendor API to stage paused jobs. No remote metadata resolution or UI yet.

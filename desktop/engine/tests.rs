@@ -1106,6 +1106,22 @@ async fn torrent_loopback_with_http() {
     let open =
         || Desktop::open_with_config(Handle::current(), cfg(&state, Default::default())).unwrap();
     let db = open();
+    assert!(Desktop::inspect_metainfo(b"invalid").is_err());
+    let preview = Desktop::inspect_metainfo(&meta).unwrap();
+    assert_eq!(preview.files[0].path, "fixture.bin");
+    assert_eq!(
+        Desktop::selected_bytes(&preview, &[0]).unwrap(),
+        data.len() as u64
+    );
+    assert!(Desktop::selected_bytes(&preview, &[1]).is_err());
+    assert!(Desktop::selected_bytes(&preview, &[0, 0]).is_err());
+    assert_eq!(
+        Desktop::magnet_hash(&format!("magnet:?xt=urn:btih:{}", preview.info_hash)).unwrap(),
+        preview.info_hash
+    );
+    assert!(Desktop::magnet_hash("magnet:?xt=invalid").is_err());
+    assert!(!db.torrents_initialized());
+    assert!(!out.join("fixture.bin").exists());
     let srv = start_server(data.clone(), 16384, Duration::from_millis(20), false).await;
     let req = |name: &str, paused| AddRequest {
         url: format!("http://127.0.0.1:{}/{name}", srv.port),
@@ -1131,7 +1147,7 @@ async fn torrent_loopback_with_http() {
     .await;
     let h = s
         .add_torrent(
-            AddTorrent::TorrentFileBytes(meta),
+            AddTorrent::TorrentFileBytes(meta.clone()),
             Some(AddTorrentOptions {
                 initial_peers: Some(vec![seeder.listen_addr().unwrap()]),
                 output_folder: Some(out.display().to_string()),
@@ -1145,6 +1161,7 @@ async fn torrent_loopback_with_http() {
         .unwrap();
     h.wait_until_initialized().await.unwrap();
     assert!(h.is_paused());
+    assert!(db.has_torrent(&preview.info_hash).await.unwrap());
     assert_eq!(db.info(&http).unwrap().state, "downloading");
     db.start_torrent(h.id()).await.unwrap();
     assert!(!db.jobs.torrent_rows().is_empty());
@@ -1163,7 +1180,6 @@ async fn torrent_loopback_with_http() {
     drop(h);
     db.shutdown().await.unwrap();
     drop(db);
-    seeder.stop().await;
     let db = open();
     assert_eq!(db.info(&held).unwrap().state, "paused");
     let s = db.torrent_session().await.unwrap();
@@ -1174,6 +1190,52 @@ async fn torrent_loopback_with_http() {
     assert!(state.join("torrents/session.json").is_file());
     db.shutdown().await.unwrap();
     drop(db);
+    // A fresh client closes with both kinds of transfer live.
+    let other = root.join("other-state");
+    let other_out = root.join("other-output");
+    fs::create_dir(&other_out).unwrap();
+    let reopen =
+        || Desktop::open_with_config(Handle::current(), cfg(&other, Default::default())).unwrap();
+    let client = reopen();
+    let active = client.add_request(req("closing.bin", false)).await.unwrap();
+    let session = client.torrent_session().await.unwrap();
+    let pending = session
+        .add_torrent(
+            AddTorrent::TorrentFileBytes(meta),
+            Some(AddTorrentOptions {
+                output_folder: Some(other_out.display().to_string()),
+                initial_peers: Some(vec![seeder.listen_addr().unwrap()]),
+                paused: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    pending.wait_until_initialized().await.unwrap();
+    wait_until(Duration::from_secs(10), || {
+        client.tick().unwrap();
+        client.info(&active).unwrap().downloaded > 0
+    })
+    .await;
+    client.start_torrent(pending.id()).await.unwrap();
+    assert!(!pending.is_paused());
+    assert_eq!(client.info(&active).unwrap().state, "downloading");
+    client.shutdown().await.unwrap();
+    assert!(session.cancellation_token().is_cancelled());
+    drop(pending);
+    drop(client);
+    let restored = reopen();
+    assert!(restored.info(&active).is_ok());
+    let session = restored.torrent_session().await.unwrap();
+    assert_eq!(
+        session.with_torrents(|all| all.filter(|(_, t)| t.is_paused()).count()),
+        1
+    );
+    restored.shutdown().await.unwrap();
+    drop(restored);
+    seeder.stop().await;
     drop(source);
     drop(seeder);
     fs::remove_dir_all(root).unwrap();
