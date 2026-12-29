@@ -155,7 +155,15 @@ impl TorrentStorage for FilesystemStorage {
                 f.relative_filename.clone(), f.attrs.padding,
                 only_files.as_ref().is_none_or(|ids| ids.contains(&i))
             )).collect::<Vec<_>>();
-            let handles = gate(&shared.info_hash.as_string(), &self.output_folder, &paths, shared.options.allow_overwrite)?;
+            let restore = shared.options.allow_overwrite
+                || shared.desktop_opened.load(std::sync::atomic::Ordering::Acquire);
+            let handles = gate(&shared.info_hash.as_string(), &self.output_folder, &paths, restore)?;
+            for (entry, handle) in metadata.file_infos.iter().zip(&handles) {
+                if let Some(file) = handle {
+                    anyhow::ensure!(file.metadata()?.len() <= entry.len, "refusing to shorten a modified file");
+                }
+            }
+            shared.desktop_opened.store(true, std::sync::atomic::Ordering::Release);
             anyhow::ensure!(handles.len() == paths.len(), "missing desktop handles");
             self.opened_files = handles.into_iter().map(|f| match f {
                 Some(file) => OpenedFile::new(PathBuf::new(), file),

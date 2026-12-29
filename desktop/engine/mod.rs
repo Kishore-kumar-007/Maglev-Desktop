@@ -258,7 +258,7 @@ impl Desktop {
         if !jobs.save() {
             return Err("Cannot persist download state".into());
         }
-        let torrents = torrents::TorrentAdapter::attach(&jobs);
+        let torrents = torrents::TorrentAdapter::attach(&jobs,&state);
         let initial = Self::build_snapshot(&jobs, limits, false);
         let hub = Arc::new(EventHub::new(
             initial,

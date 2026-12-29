@@ -111,3 +111,9 @@ Desktop::magnet_hash normalizes supported magnet hashes via source.rs. inspect_m
 ## T2 staging and resolution
 
 Preview owns immutable bytes. Explicit magnet resolution uses list-only tracker discovery with a cancellable timeout. No DHT, incoming port, router mapping, web seeds or LAN discovery. Private payload discovery follows librqbit restrictions. Activation contacts supplied trackers and peers, and can upload pieces. Restores remain held. Desktop storage requires a fresh child directory, at most 512 non-padding files and stable file identity including creation time. Linux walks /proc/self/fd with no-follow directory handles. Windows pins ancestors against rename and rejects reparse points. Replaced files fail closed. Hidden .maglev-parts holds skipped file boundaries. Staging failures may leave newly created data. Remove preserves all files.
+
+## T3 and T4
+
+The main host stores one immutable preview token and serializes sequenced torrent views separately from HTTP events. A notification wakes the bridge for changes. Live jobs sample every 300 ms, selected inspector details at one second. No tracker URL query or peer address is sent. Metadata source URLs may be sensitive and stay in engine state.
+
+torrent-policy.json contains offline mode, global and per-hash KiB/s limits, preferred first file and seed target. Default completion disables peer uploads in the engine and the host pauses the job. Higher targets compare bytes uploaded this live run to selected length and can wait indefinitely without demand. Stop by pausing or closing. No deletion or automatic resumption.

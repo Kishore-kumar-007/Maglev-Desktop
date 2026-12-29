@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
+  Settings,
+  RotateCw,
+  ScanLine,
   Plus,
   Magnet,
   Play,
@@ -17,6 +20,7 @@ import { call, TreeView, TorrentDialog } from "./TorrentDialog";
 import { bytes, load } from "./model";
 import { Meter } from "./Rows";
 import "./torrent.css";
+import { TorrentPreferences } from "./TorrentPreferences";
 type Row = {
   id: number;
   hash: string;
@@ -26,7 +30,8 @@ type Row = {
   size: number;
   done: number;
   state: string;
-  uploaded: number;
+  uploaded: number | null;
+  seed: number;
   down: number | null;
   up: number | null;
   eta: string | null;
@@ -68,7 +73,7 @@ function value(r: Row, k: Col) {
       ? (r.done / r.size) * 100
       : null
     : k === "ratio"
-      ? r.done
+      ? r.done && r.uploaded != null
         ? r.uploaded / r.done
         : null
       : r[k];
@@ -127,6 +132,8 @@ export function Torrents({
       saved: false,
     }),
     latest = useRef(view);
+  const [prefs, settings] = useState(false),
+    [removal, remove] = useState<Row[]>([]);
   const [dialog, open] = useState<string | null | undefined>(),
     [err, error] = useState(""),
     [sel, select] = useState<number[]>([]),
@@ -223,20 +230,27 @@ export function Torrents({
   }, [active, visible, r?.hash, r?.state, tab]);
   const size = (k: Col) => widths[k] || 89;
   const eligible = (op: string, t: Row) =>
-    op === "start" ? t.state === "Paused" : op === "pause" ? t.live : true;
+    op === "retry"
+      ? t.state === "Error"
+      : op === "recheck"
+        ? ["Paused", "Completed"].includes(t.state) && !t.live
+        : op === "start"
+          ? t.state === "Paused" ||
+            (t.state === "Completed" && t.seed > 0 && !t.live)
+          : op === "pause"
+            ? t.live
+            : true;
   async function act(op: string, list = chosen) {
     pop(undefined);
     error("");
-    if (
-      op === "remove" &&
-      !window.confirm(
-        "Remove selected torrents from history? All downloaded files and partial data will be kept.",
-      )
-    )
+    if (op === "remove") {
+      remove(list);
       return;
+    }
+    if (op === "confirmed") op = "remove";
     try {
       for (const t of list.filter((t) => eligible(op, t)))
-        await call(op, { id: t.id });
+        await call(op === "retry" ? "recheck" : op, { id: t.id });
       if (op === "remove") select([]);
     } catch (e) {
       error(String(e));
@@ -258,7 +272,7 @@ export function Torrents({
     );
   }
   useEffect(() => {
-    if (!active) return;
+    if (!active || prefs || removal.length) return;
     function key(e: KeyboardEvent) {
       if (
         dialog !== undefined ||
@@ -295,6 +309,8 @@ export function Torrents({
           [
             ["start", "Start", Play],
             ["pause", "Pause", Pause],
+            ["retry", "Retry check (stays paused)", RotateCw],
+            ["recheck", "Recheck while paused", ScanLine],
             ["folder", "Open destination", FolderOpen],
             ["copy", "Copy hash magnet", Copy],
             ["remove", "Remove", ListMinus],
@@ -335,6 +351,9 @@ export function Torrents({
         >
           <PauseCircle />
           Pause all
+        </button>
+        <button title="Torrent preferences" onClick={() => settings(true)}>
+          <Settings />
         </button>
         <input
           placeholder="Search torrents"
@@ -492,7 +511,10 @@ export function Torrents({
                       Destination: r.folder,
                       Selected: bytes(r.size),
                       Downloaded: bytes(r.done),
-                      Uploaded: bytes(r.uploaded),
+                      "Uploaded this run": bytes(r.uploaded),
+                      Seeding: r.seed
+                        ? "Stop at " + r.seed / 100 + "×"
+                        : "Stop on completion",
                       "Connected peers": r.peers ?? "—",
                       "Peers seen": r.known ?? "—",
                       "Connected seeds": r.seeds ?? "—",
@@ -585,6 +607,42 @@ export function Torrents({
               ))
             : actions(true)}
         </nav>
+      )}
+      {prefs && (
+        <TorrentPreferences
+          row={chosen.length === 1 ? r : undefined}
+          files={
+            details?.files.filter(
+              (f) => !details.selected || details.selected.includes(f.index),
+            ) || []
+          }
+          close={() => settings(false)}
+        />
+      )}
+      {!!removal.length && (
+        <dialog
+          ref={(d) => {
+            if (d && !d.open) d.showModal();
+          }}
+          onCancel={() => remove([])}
+        >
+          <header>Remove {removal.length} torrent(s)?</header>
+          <section>
+            Downloaded files and partial data will be kept. Physical deletion is
+            disabled because ownership of every path cannot be guaranteed.
+          </section>
+          <footer>
+            <button onClick={() => remove([])}>Cancel</button>
+            <button
+              onClick={() => {
+                void act("confirmed", removal);
+                remove([]);
+              }}
+            >
+              Remove from history
+            </button>
+          </footer>
+        </dialog>
       )}
       {dialog !== undefined && (
         <TorrentDialog

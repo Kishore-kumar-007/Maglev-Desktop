@@ -7,7 +7,7 @@ pub(super) struct Bridge {
     preview: Mutex<Option<(u64, Preview)>>,
     sequence: Mutex<u64>,
     running: AtomicBool,
-    wake: tokio::sync::Notify,
+    pub(super) wake: tokio::sync::Notify,
 }
 impl Bridge {
     async fn view(&self, d: &Desktop) -> Value {
@@ -56,6 +56,13 @@ impl Bridge {
 pub(super) enum Request {
     View,
     Restore,
+    Policy,
+    Configure {
+        policy: maglev_core::http_dl::driver::desktop::torrents::Policy,
+    },
+    Recheck {
+        id: usize,
+    },
     File,
     Magnet {
         uri: String,
@@ -130,6 +137,9 @@ pub(super) async fn torrent(
     match request {
         View => return Ok(b.view(&d).await),
         Restore => d.initialize_torrents().await?,
+        Policy => return Ok(json!(d.torrent_policy())),
+        Configure { policy } => d.configure_torrents(policy).await?,
+        Recheck { id } => d.recheck_torrent(id).await?,
         Magnet { uri } => return Ok(json!(Desktop::magnet_hash(&uri)?)),
         Cancel { hash } => d.cancel_resolution(&hash),
         Discard => {

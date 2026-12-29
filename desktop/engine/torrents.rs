@@ -1,14 +1,24 @@
 //! A peer session only. No Android engine, secondary runtime or HTTP state.
+mod policy;
 mod storage;
 use super::*;
 use librqbit::{Session, SessionOptions, SessionPersistenceConfig};
+pub use policy::{Policy, Rate, Rule};
 
 type Cancellations = Mutex<HashMap<String, watch::Sender<bool>>>;
-pub(super) struct TorrentAdapter(Arc<tokio::sync::OnceCell<Arc<Session>>>, Cancellations);
+pub(super) struct TorrentAdapter(
+    Arc<tokio::sync::OnceCell<Arc<Session>>>,
+    Cancellations,
+    Mutex<Policy>,
+);
 
 impl TorrentAdapter {
-    pub(super) fn attach(jobs: &Downloads) -> Self {
-        let adapter = Self(Arc::new(tokio::sync::OnceCell::new()), Default::default());
+    pub(super) fn attach(jobs: &Downloads, state: &Path) -> Self {
+        let adapter = Self(
+            Arc::new(tokio::sync::OnceCell::new()),
+            Default::default(),
+            Mutex::new(Policy::load(state)),
+        );
         let weak = Arc::downgrade(&adapter.0);
         jobs.set_torrent_writers(Box::new(move || {
             let Some(cell) = weak.upgrade() else {
@@ -102,14 +112,17 @@ impl Desktop {
     pub async fn start_torrent(&self, id: usize) -> Result<()> {
         self.initialize_torrents().await?;
         let _gate = self.shutdown_lock.lock().await;
-        if self.shutting_down.load(Ordering::SeqCst) || !self.jobs.blocked.lock().is_empty() {
+        if self.shutting_down.load(Ordering::SeqCst)
+            || self.torrents.2.lock().offline
+            || !self.jobs.blocked.lock().is_empty()
+        {
             return Err("Torrent startup blocked by transfer policy".into());
         }
         let session = self.torrents.0.get().ok_or("No torrent session")?;
         let h = session
             .with_torrents(|all| all.filter_map(|(k, t)| (k == id).then(|| t.clone())).next())
             .ok_or("Unknown torrent")?;
-        if !h.is_paused() {
+        if !h.is_paused() || !matches!(h.stats().state, librqbit::TorrentStatsState::Paused) {
             return Err("Torrent must be paused".into());
         }
         let stats = h.stats();
@@ -127,7 +140,7 @@ impl Desktop {
         ) {
             return Err("Not enough storage for concurrent downloads".into());
         }
-        h.set_maglev_no_seed(true);
+        self.torrents.2.lock().apply(session, &h)?;
         session
             .unpause(&h)
             .await
@@ -275,7 +288,7 @@ impl Desktop {
             if self.has_torrent(&hash).await? {
                 return Err("Torrent already added".into());
             }
-            if !self.jobs.blocked.lock().is_empty() {
+            if self.torrents.2.lock().offline || !self.jobs.blocked.lock().is_empty() {
                 return Err("Network disabled".into());
             }
             let session = self.torrent_session().await?;
@@ -372,7 +385,7 @@ impl Desktop {
         let AddTorrentResponse::Added(_, h) = response else {
             return Err("Torrent already added".into());
         };
-        h.set_maglev_no_seed(true);
+        self.torrents.2.lock().apply(session, &h)?;
         if h.wait_until_initialized().await.is_err() {
             session
                 .delete(TorrentIdOrHash::Id(h.id()), false)
@@ -425,16 +438,18 @@ impl Desktop {
                 }
                 (total,size,done)
             }).unwrap_or_default();
+            let target=self.torrents.2.lock().jobs.get(&h.info_hash().as_string()).map_or(0,|rule|rule.seed_percent);
+            let seed=target>0 && (st.uploaded_bytes as u128)*100 < (size as u128)*(target as u128);
             let status=match st.state{
                 librqbit::TorrentStatsState::Initializing{..}=>"Checking",
                 librqbit::TorrentStatsState::Error=>"Error",
-                _ if st.finished && live.is_some() && !h.maglev_no_seed()=>"Seeding",
+                _ if st.finished && live.is_some() && seed=>"Seeding",
                 _ if st.finished=>"Completed",
                 _ if h.is_paused()=>"Paused",
                 _=>"Downloading",
             };
             json!({"id":h.id(),"hash":h.info_hash().as_string(),"name":h.name(),"folder":h.output_folder(),
-                "total":total,"size":size,"done":done,"state":status,"uploaded":st.uploaded_bytes,
+                "total":total,"size":size,"done":done,"state":status,"uploaded":live.map(|_|st.uploaded_bytes),"seed":target,
                 "down":live.map(|l|l.download_speed.as_bytes()),"up":live.map(|l|l.upload_speed.as_bytes()),
                 "eta":live.and_then(|l|l.time_remaining.as_ref().map(|t|t.to_string())),
                 "seeds":peers.map(|p|p.live_seeders),"peers":peers.map(|p|p.live),"known":peers.map(|p|p.seen),

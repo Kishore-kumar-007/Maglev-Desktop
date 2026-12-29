@@ -1,0 +1,155 @@
+import { useEffect, useRef, useState } from "react";
+import { call } from "./TorrentDialog";
+type Rate = { up: number; down: number };
+type Rule = { rate: Rate; first: number | null; seed_percent: number };
+type Policy = { offline: boolean; global: Rate; jobs: Record<string, Rule> };
+const fresh: Rule = { rate: { up: 0, down: 0 }, seed_percent: 0, first: null };
+
+function Rates({ rate, update }: { rate: Rate; update: (r: Rate) => void }) {
+  return (
+    <>
+      {(["down", "up"] as const).map((k) => (
+        <label key={k}>
+          {k === "down" ? "Download" : "Upload"} KiB/s
+          <input
+            type="number"
+            min={0}
+            max={4194303}
+            required
+            value={rate[k]}
+            onChange={(e) => update({ ...rate, [k]: Number(e.target.value) })}
+          />
+        </label>
+      ))}
+    </>
+  );
+}
+export function TorrentPreferences({
+  row,
+  files,
+  close,
+}: {
+  row?: { hash: string; name: string };
+  files: { index: number; path: string }[];
+  close: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [policy, set] = useState<Policy>(),
+    [error, warn] = useState(""),
+    [busy, lock] = useState(false);
+  useEffect(() => {
+    ref.current?.showModal();
+    call<Policy>("policy")
+      .then(set)
+      .catch((e) => warn(String(e)));
+  }, []);
+  const rule = (row && policy?.jobs[row.hash]) || fresh;
+  function edit(changes: Partial<Rule>) {
+    if (row && policy)
+      set({
+        ...policy,
+        jobs: { ...policy.jobs, [row.hash]: { ...rule, ...changes } },
+      });
+  }
+  return (
+    <dialog ref={ref} onCancel={close}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          lock(true);
+          try {
+            await call("configure", { policy });
+            close();
+          } catch (e) {
+            warn(String(e));
+            lock(false);
+          }
+        }}
+      >
+        <header>
+          <strong>Torrent preferences</strong>
+        </header>
+        <section>
+          {policy && (
+            <>
+              <b>All torrents</b>
+              <label>
+                Offline mode
+                <input
+                  type="checkbox"
+                  checked={policy.offline}
+                  onChange={(e) =>
+                    set({ ...policy, offline: e.target.checked })
+                  }
+                />
+              </label>
+              <small>
+                Going offline pauses all torrents and cancels metadata requests.
+                Resume manually. Active transfers may upload pieces to peers.
+              </small>
+              <Rates
+                rate={policy.global}
+                update={(global) => set({ ...policy, global })}
+              />
+              <small>
+                0 means unlimited. Both global and individual caps apply.
+              </small>
+              {row && (
+                <>
+                  <b>{row.name}</b>
+                  <Rates rate={rule.rate} update={(rate) => edit({ rate })} />
+                  <label>
+                    Download first
+                    <select
+                      value={rule.first ?? -1}
+                      onChange={(e) =>
+                        edit({
+                          first: +e.target.value < 0 ? null : +e.target.value,
+                        })
+                      }
+                    >
+                      <option value={-1}>Engine order</option>
+                      {files.map((f) => (
+                        <option value={f.index} key={f.index}>
+                          {f.path}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Seed after finish
+                    <select
+                      value={rule.seed_percent}
+                      onChange={(e) => edit({ seed_percent: +e.target.value })}
+                    >
+                      <option value={0}>Stop on completion</option>
+                      {[50, 100, 150, 200].map((n) => (
+                        <option key={n} value={n}>
+                          Until ratio {(n / 100).toFixed(1)} this run
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <small>
+                    Ratio uses uploads since Start divided by selected bytes.
+                    Pausing resets this counter. Seeding may continue until you
+                    pause or close if no peer requests data.
+                  </small>
+                </>
+              )}
+            </>
+          )}
+          {error && <span role="alert">{error}</span>}
+        </section>
+        <footer>
+          <button type="button" onClick={close}>
+            Cancel
+          </button>
+          <button className="primary" disabled={busy || !policy}>
+            Save
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  );
+}

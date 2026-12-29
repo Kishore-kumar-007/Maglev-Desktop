@@ -210,6 +210,7 @@ pub struct ManagedTorrentShared {
     // Read on every chunk the writer sends, so it holds from the finishing piece on, whatever the embedder's
     // own planning loop is doing.
     pub(crate) maglev_no_seed: std::sync::atomic::AtomicBool,
+    pub(crate) desktop_opened: std::sync::atomic::AtomicBool,
 
     /// The web seeds (BEP 19) of the torrent.
     pub(crate) web_seeds: crate::webseed::WebSeeds, // MAGLEV PATCH (webseed backport)
@@ -884,4 +885,29 @@ fn spawn_peer_adder(live: &Arc<TorrentStateLive>, mut peer_rx: PeerStream) {
             }
         },
     );
+}
+
+// Desktop recheck retains the database entry and the validated file descriptors.
+impl ManagedTorrent {
+    pub fn recheck_paused(self: &Arc<Self>) -> anyhow::Result<()> {
+        if self.with_state(|state| matches!(state, ManagedTorrentState::Error(_))) {
+            return self.start(None, true);
+        }
+        {
+            let mut g = self.locked.write();
+            let ManagedTorrentState::Paused(paused) = &g.state else {
+                bail!("pause before rechecking")
+            };
+            let files = paused.files.take()?;
+            let check = TorrentStateInitializing::new(
+                self.shared.clone(),
+                paused.metadata.clone(),
+                g.only_files.clone(),
+                files,
+                true, // invalidate cached bitfield
+            );
+            g.state = ManagedTorrentState::Initializing(Arc::new(check));
+        }
+        self.start(None, true)
+    }
 }

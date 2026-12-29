@@ -47,5 +47,5 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-038 | Done | Codex Apex assets and T1 lazy session, verify build, loopback and restart |
 | MD-039 | Done | T2 offline magnet and metainfo inspection. Verify no peer initialization, file enumeration, selection and duplicates |
 | MD-040 | Done | Torrent workspace and native dialog, verify real local transfer |
-| MD-041 | Active | Torrent lifecycle, metrics and policy, verify limits and removal |
-| MD-042 | Pending | Local regression, visual QA, CI and recovery |
+| MD-041 | Done | Torrent lifecycle, metrics and policy, verify limits and removal |
+| MD-042 | Active | Local regression, visual QA, CI and recovery |

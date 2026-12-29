@@ -1,3 +1,4 @@
+MD-042 T5 regression running after T4 preferences, recheck and retry. Verify /tmp/t5-* results, theme captures and checkpoint. First combined attempt SIGTERM, no result.
 MD-040 functional GUI passed local loopback. MD-041 next verify persisted limits, recheck and seeding controls. Run npm run build in desktop/gui/ui then locked Cargo build in ../src-tauri.
 MD-039 20/20 passed. Next MD-040 build Tauri commands and Graphite workspace then test using scripts/desktop/torrent-fixture.py.
 Codex active MD-039 at 71493c032. Stage immutable previews in fresh folders then test selection, restore, resolution and safety via desktop:: tests.

@@ -765,7 +765,13 @@ function App() {
           LinkGrabber
           <small>{grabCount}</small>
         </button>
-        <button aria-pressed={workspace==="torrents"} onClick={()=>switchTab("torrents")}><Network/>Torrents<small>{torrentSummary.count}</small></button>
+        <button
+          aria-pressed={workspace === "torrents"}
+          onClick={() => switchTab("torrents")}
+        >
+          <Network />
+          Torrents<small>{torrentSummary.count}</small>
+        </button>
         <button
           aria-pressed={workspace === "settings"}
           onClick={() => switchTab("settings")}
@@ -1068,7 +1074,13 @@ function App() {
         />
       </div>
 
-      <Torrents active={workspace==="torrents"} folder={prefs.folder} summary={summary} incoming={magnet} clear={()=>route("")} />
+      <Torrents
+        active={workspace === "torrents"}
+        folder={prefs.folder}
+        summary={summary}
+        incoming={magnet}
+        clear={() => route("")}
+      />
       <div className="body" hidden={workspace !== "settings"}>
         <SettingsPane
           prefs={prefs}
@@ -1085,9 +1097,15 @@ function App() {
 
       <footer className="status">
         <span>{jobs.length} downloads</span>
-        {torrentSummary.count>0 && <span>{torrentSummary.active} active torrents · ↓ {bytes(stats.total_down_bps+torrentSummary.down)}/s · ↑ {bytes(torrentSummary.up)}/s</span>}
-        {workspace==="downloads" && <span>{selected.length} selected</span>}
-        {workspace==="downloads" && sort && (
+        {torrentSummary.count > 0 && (
+          <span>
+            {torrentSummary.active} active torrents · ↓{" "}
+            {bytes(stats.total_down_bps + torrentSummary.down)}/s · ↑{" "}
+            {bytes(torrentSummary.up)}/s
+          </span>
+        )}
+        {workspace === "downloads" && <span>{selected.length} selected</span>}
+        {workspace === "downloads" && sort && (
           <span className="sort-badge">
             Sorted by {fields[sort.key]} {sort.dir === 1 ? "▴" : "▾"}
           </span>

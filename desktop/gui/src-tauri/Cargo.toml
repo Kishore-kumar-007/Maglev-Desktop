@@ -1,6 +1,6 @@
 [package]
 name="maglev-desktop"
-version="0.2.2-alpha"
+version="0.3.0-alpha"
 edition="2021"
 [build-dependencies]
 tauri-build="2"

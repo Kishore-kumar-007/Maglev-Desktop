@@ -525,6 +525,7 @@ fn main() {
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 let h = app.state::<Host>();
                 if !h.closing.swap(true, Ordering::AcqRel) {
+                    h.torrent.wake.notify_one();
                     api.prevent_exit();
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {

@@ -195,10 +195,9 @@ export function SettingsPane({
           <legend>About</legend>
           <img src="/apex.svg" width="32" height="32" alt="" style={{ float: "left", marginRight: 10 }} />
           <small>
-            Maglev Desktop 0.2.2-alpha · GPL-3.0
+            Maglev Desktop 0.3.0-alpha · GPL-3.0
             <br />
-            Direct HTTP/HTTPS downloads and LinkGrabber staging are active. Native torrent
-            management (v0.3.0-alpha) and integrated browsing (v0.4.0-alpha) are planned next.
+            Unofficial desktop fork of Kaos599/Maglev. Native BitTorrent powered by librqbit.
           </small>
         </fieldset>
 

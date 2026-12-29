@@ -1367,6 +1367,25 @@ async fn torrent_selected_magnet_and_staging() {
     let h = s.get(TorrentIdOrHash::Id(id)).unwrap();
     assert!(h.is_paused());
     assert_eq!(h.stats().progress_bytes, 0);
+    let mut policy = db.torrent_policy();
+    policy.offline = true;
+    policy.global.down = 2048;
+    policy.jobs.insert(
+        hash.clone(),
+        torrents::Rule {
+            rate: torrents::Rate {
+                down: 1024,
+                up: 128,
+            },
+            seed_percent: 0,
+            first: Some(index as usize),
+        },
+    );
+    db.configure_torrents(policy.clone()).await.unwrap();
+    assert!(db.start_torrent(id).await.is_err());
+    policy.offline = false;
+    db.configure_torrents(policy).await.unwrap();
+    assert_eq!(s.ratelimits.get_download_bps().unwrap().get(), 2097152);
     db.start_torrent(id).await.unwrap();
     tokio::time::timeout(wait, h.wait_until_completed())
         .await
@@ -1376,10 +1395,22 @@ async fn torrent_selected_magnet_and_staging() {
     assert_eq!(fs::read(&path).unwrap(), data);
     assert!(!out.join("selected/other.bin").exists());
     db.pause_torrent(id).await.unwrap();
+    db.recheck_torrent(id).await.unwrap();
+    h.wait_until_initialized().await.unwrap();
+    assert!(h.is_paused() && h.stats().finished);
+    assert_eq!(db.torrent_rows()[0]["done"], data.len());
+    assert_eq!(
+        db.torrent_details(id).unwrap()["files"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     drop(h);
     db.shutdown().await.unwrap();
     drop(db);
     let db = open();
+    assert_eq!(db.torrent_policy().jobs[hash].rate.up, 128);
     let s = db.torrent_session().await.unwrap();
     let h = s.get(TorrentIdOrHash::Id(id)).unwrap();
     h.wait_until_initialized().await.unwrap();
@@ -1387,7 +1418,10 @@ async fn torrent_selected_magnet_and_staging() {
     assert_eq!(h.only_files(), Some(vec![index as usize]));
     drop(h);
     db.remove_torrent(id).await.unwrap();
-    let waiting = db.stage_torrent(&preview, &out, "waiting", vec![index]).await.unwrap();
+    let waiting = db
+        .stage_torrent(&preview, &out, "waiting", vec![index])
+        .await
+        .unwrap();
     db.shutdown().await.unwrap();
     drop(db);
     let db = open();
