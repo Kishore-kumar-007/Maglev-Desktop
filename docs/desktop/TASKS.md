@@ -37,5 +37,10 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-028 | Done | Phase 2A qualified as local annotated tag `desktop-v0.1.1-alpha` (`ec439dbc7`); run `52356741951` green on Ubuntu 24.04 (`1272/1272`, `1283/1283`, CLI `5/5`, `test-cli.py`) & Windows 2025 (`1257/1257`, `1268/1268`, CLI `5/5`, `test-cli.py`), hosted `v0.1.0-alpha` compat, benchmark root cause, external backup (89 MiB) & Phase 2B GUI contract verified, see QA.md |
 | MD-029 | Done | Local Tauri host and logical packages, lock and restart smoke in QA.md |
 | MD-030 | Done | Local Graphite Classic GUI, settings, table, inspector and job controls. See QA limits |
-| MD-031 | Active | Native KDE Wayland launch/theme/active-transfer/D-005 release PSS (`233.5–256.5 MiB`), sorting fix (`3/3` UI tests), Xvfb rename/move/cancel/dissolve/prefs & `desktop-gui.yml` readiness complete locally; `actionlint` absent and Windows hosted GUI build pending push approval, see QA.md |
-| MD-032 | Pending | Future safe manual and automatic archive extraction |
+| MD-031 | Done | Phase 2B qualified as local annotated tag `desktop-v0.2.0-alpha` (`ddbc928f1`); `Desktop Rust` `52538224806` & `Desktop GUI` `52538224994` green on Ubuntu 24.04 & Windows Server 2025, `128M` external backup verified, KDE Wayland/Xvfb QA & `D-005` baseline recorded; Windows GUI runtime pending hardware |
+| MD-032 | Pending | `v0.5.0-alpha`: safe manual and automatic archive extraction and multipart sets |
+| MD-033 | Active | `v0.2.1-alpha` local: desktop workspace improvements (tabs, 3 densities, persistent queue movement, full columns, reorder/resize, bottom overview, multi-field search/clear) |
+| MD-034 | Pending | `v0.2.2-alpha` local: persistent LinkGrabber staging workspace with bounded cancellable inspection & share-link resolution |
+| MD-035 | Done | `v0.3.0-alpha` core priority: torrent architecture audit written in `docs/desktop/TORRENTS.md` (implementation next core engine milestone) |
+| MD-036 | Done | `v0.4.0-alpha`/`v0.4.1-alpha` core priority: browser architecture audit written in `docs/desktop/BROWSER.md` (implementation follows torrents) |
+| MD-037 | Pending | `D-005` scaling investigation: empty WebView baseline, 100/500/1000 synthetic history profiling & evidence-backed optimizations |

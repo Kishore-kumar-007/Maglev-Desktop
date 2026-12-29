@@ -1,0 +1,72 @@
+# Desktop Integrated Browser Architecture Audit (Core Priority)
+
+Status: source-backed design audit (no browser tab implemented yet).
+Target milestones: `v0.4.0-alpha` (integrated browser, directly following `v0.3.0-alpha` native torrents) and `v0.4.1-alpha` (external browser extension / native messaging).
+
+## 1. Reusable upstream Maglev browser assets
+
+Inspected `utils/browser/*`, `native/maglev-core/src/filters/*`, and `modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/*` at `ddbc928f1`:
+
+- **Pure Rust ad/content blocker (`native/maglev-core/src/filters/`):**
+  - Brave's `adblock-rust` `0.13.6` behind `ArcSwapOption`, zero JVM dependency (`filters/jni.rs` already gated under `#[cfg(feature = "jni-bridge")]`).
+  - Supports network rules, cosmetic CSS/procedural selectors (`css-validation`), `$redirect` resources, and canary checks (`preprocess.rs`, `canary.rs`).
+- **Pure TypeScript browser logic (`utils/browser/` — portable with minimal adaptation):**
+  - `bookmarks.ts`, `bookmarkFile.ts`, `bookmarkTransfer.ts` (bookmarks + import/export).
+  - `hardening.ts` (download-requires-user-tap `downloadTapped`, Back-button hijacking guard `backSteps`, HTTPS-first host checks, local/LAN literal detection).
+  - `popups.ts`, `popupLog.ts`, `redirects.ts`, `blockedRedirects.ts`, `referrer.ts`, `siteRules.ts`, `privateHosts.ts`, `privateSession.ts`, `tabStore.ts`, `tabs.ts`.
+  - `mediaHit.ts` (link/media candidate classification).
+- **Reference Kotlin logic (`.../browser/*.kt`, port rules to Rust/TS rather than copying Android WebView calls):**
+  - `FoundClassifier.kt` (URL normalization, extension/MIME classification, installer warnings, dedupe).
+  - `PageFiles.kt`, `PageScan.kt`, `Blocklist.kt`, `CnameUncloak.kt`, `BrowserHardening.kt`, `HandOver.kt`.
+  - Note: `MaglevBrowserView.kt` (`155 KB`) is tightly coupled to Android `WebView` and cannot be reused directly.
+
+## 2. Architecture options evaluated
+
+| Option | Isolation | Memory | Complexity | Recommendation |
+|---|---|---|---|---|
+| **A. Tauri 2 multi-webview (`WebviewBuilder`) inside main window** | Separate webview label (`browser-*`) with **zero capabilities**, isolated data context | Lowest (shares main app's WebKitGTK/WebView2 runtime) | Low–Medium | **Recommended for `v0.4.0-alpha`** — keep strict zero-IPC boundary + Rust-side navigation/download hooks |
+| **B. Separate OS browser child process (same binary `--browser-child` or dedicated helper)** | Strongest process & crash boundary; separate UID/sandbox possible | Higher (+80–120 MiB base process) | High (custom IPC framing, window embedding X11/Wayland/HWND bugs) | Evaluate later if WebKitGTK data-context isolation proves insufficient on Wayland |
+| **C. External system browser + WebExtension + native messaging (`v0.4.1-alpha`)** | Complete (user's Firefox/Chrome/Edge owns browsing) | Zero added RAM inside Maglev | Medium (extension packaging + native messaging manifest per OS) | **Complementary (`v0.4.1-alpha`)** — never treated as equivalent to embedded browsing |
+
+## 3. Platform capability matrix (authoritative docs: Tauri v2, WebKitGTK, WebView2)
+
+| Capability | Linux (`WebKitGTK 4.1` via Wry/Tauri 2) | Windows (`WebView2` via Wry/Tauri 2) |
+|---|---|---|
+| Isolated webview label (`zero` Tauri capabilities) | Yes (`WebviewBuilder` + capability scoping) | Yes (`WebviewBuilder` + capability scoping) |
+| Multi-tab switching | Hide/show child webviews or destroy inactive tabs to reclaim RAM | Same (`Show`/`Hide` + optional tab suspension) |
+| Cookie / storage isolation from app UI | Separate `WebKitWebsiteDataManager` / ephemeral context (requires Wry/native GTK hook; verify Tauri 2 exposure) | Separate `CoreWebView2Environment` with distinct User Data Folder (UDF) |
+| Download interception | `WebKitDownload` signal (`decide-destination` / cancel & hand URL to `LinkGrabber`) | `CoreWebView2.DownloadStarting` (`Cancel = true`, hand URI + metadata to `LinkGrabber`) |
+| Request / ad blocking | Native compiled `WebKitUserContentFilterStore` (JSON) or URI-scheme hook; `adblock-rust` needs request hook | `WebResourceRequested` or Chromium `declarativeNetRequest` extension (`AddBrowserExtensionAsync`) |
+| Separate renderer process | `WEBKIT_PROCESS_MODEL_MULTIPLE_SECONDARY_PROCESSES` (`WebKitWebProcess` per context) | Built-in Chromium multi-process + site isolation |
+| External extensions | `WebKitWebExtensions` (native `.so`, not Chrome extensions) | Unpacked Edge/Chrome extensions via `CoreWebView2Profile.AddBrowserExtensionAsync` |
+| Site permissions (camera/mic/geo/clipboard) | Explicit `permission-request` handler defaulting to **deny** | `PermissionRequested` defaulting to **deny** |
+
+*Sources: Tauri v2 capabilities & multi-webview docs (`v2.tauri.app`), WebKitGTK `WebKitWebContext`/`WebKitWebsiteDataManager`/`WebKitUserContentFilterStore` docs (`webkitgtk.org`), Microsoft WebView2 `CoreWebView2Environment` / `AddBrowserExtensionAsync` docs (`learn.microsoft.com`). Note: WebKitGTK and WebView2 APIs differ substantially; abstract behind a Rust `BrowserBackend` trait.*
+
+## 4. Non-negotiable security boundaries
+
+1. **Zero privileged IPC for remote content:** Every remote browsing webview gets a distinct label (e.g. `browser-tab-<n>`) omitted from **all** Tauri capability files (`capabilities/default.json` lists `"webviews": ["main"]` explicitly!). Untrusted pages can never call `invoke`, filesystem, clipboard, shell, or download-state commands.
+2. **Trust boundary split:** Only the trusted local `main` webview renders the chrome (tabs, address bar, Back/Forward/Reload, security indicator, "Send to LinkGrabber" button). All navigation, URL sanitization, download interception, and bookmark storage happen in Rust on the trusted side.
+3. **No automatic unrequested downloads:** Port `hardening.ts`'s `downloadTapped` rule — intercepted downloads require user confirmation in `LinkGrabber` (never auto-start writing to disk).
+4. **Separate profile & cookie isolation:** Remote browsing cookies/cache/localStorage live in `<state_dir>/browser-profile/` (or ephemeral private context), **never** sharing storage with the `main` app webview. Never log cookies, `Authorization` headers, or signed query parameters.
+5. **Default-deny permissions & popups:** Deny camera, mic, geolocation, notifications, clipboard read, and popup windows unless explicitly allowed per origin by the user. Enforce HTTPS-first upgrade (matching `hardening.ts`).
+6. **External `v0.4.1-alpha` extension boundary:** Use OS native messaging (`stdio` JSON with strict origin/manifest allowlist) communicating **only** candidate URLs into `LinkGrabber` (never direct shell/file operations or auto-executing downloads). Do not claim parity between WebKitGTK and Chromium extensions.
+
+## 5. Memory considerations (`D-005`)
+
+- A single `WebKitWebProcess` already uses `~125–134 MiB` PSS on KDE Wayland (`D-005`).
+- Loading the `Browser` workspace **lazily** ensures zero extra WebView/process memory when only `Downloads`/`LinkGrabber`/`Torrents` are used.
+- Suspend/destroy background browser webviews beyond an LRU cap (e.g., 3 live tabs, keeping URL/title/scroll in `tabStore`) so 20 open tabs do not exhaust 8 GB RAM laptops.
+
+## 6. Recommended implementation milestones & dependencies
+
+- **Dependencies:** No new system libraries on Arch/Ubuntu (`webkit2gtk-4.1`, `gtk3` already installed) or Windows (`WebView2`). Requires enabling Tauri's `unstable` multi-webview API or direct `webkit2gtk`/`webview2-com` platform hooks in `desktop/gui/src-tauri`.
+- **B1 (`v0.4.0-alpha` core):** Lock `capabilities/default.json` to `webviews: ["main"]`; implement lazy single isolated tab (`WebviewBuilder`) with zero capabilities, Rust-owned chrome (address bar, Back/Forward/Reload, stop), default-deny permissions, and `DownloadStarting` / `decide-destination` capture into `LinkGrabber`.
+- **B2 (`v0.4.0-alpha` parity):** Multi-tab LRU suspension, persistent bookmarks/history (reusing `utils/browser/bookmarks.ts`), private ephemeral context, optional `adblock-rust` blocking via native `BrowserBackend`.
+- **B3 (`v0.4.1-alpha` external):** Standalone WebExtension (Manifest V3 for Chrome/Edge/Firefox) + native-messaging bridge binary forwarding user-selected links into `LinkGrabber` via single-owner handoff (reusing `owner.lock` constraints explicitly — never bypassing lock safety).
+
+## 7. Known limitations & testing strategy
+
+- Automated capability-isolation test: load a local HTML fixture trying `window.__TAURI__.core.invoke(...)` inside the browser webview and assert it fails / is undefined.
+- Automated permission & download-capture tests: verify camera/popup/file-download requests default to deny / stage into `LinkGrabber` without starting a transfer or leaking cookies.
+- Platform matrix must be tested separately on Arch KDE Wayland (`WebKitGTK`), Ubuntu LTS (`WebKitGTK`), and Windows 10/11 (`WebView2`); never assume identical behavior across engines.

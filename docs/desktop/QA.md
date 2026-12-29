@@ -273,3 +273,16 @@ Pushed fast-forward `4d5c843b8..ea9722acb` (privacy-clean, no tags pushed), then
   - Preferences (`Ctrl+,` Save persisted `folder`, `limits.max_active = 2`, `theme = "Paper"`, `confirm = false`).
   - Minor UX note: `dialog.showModal()` initially focuses header `Close (X)` on confirm dialogs, so pressing `Return` dismisses instead of confirming (safe default; explicit button click confirmed).
 - **CI workflow & Windows readiness (`.github/workflows/desktop-gui.yml`):** `actionlint` is not installed locally (not recorded as a pass). PyYAML + 40-hex pin audit passed. Hardened workflow with `rustc -Vv` host check, `cargo -V`, `cargo fetch --locked --target "$HOST_TRIPLE"`, `CARGO_NET_OFFLINE=true`, binary byte count, UI test summary, and `desktop-report.txt` upload (`actions/upload-artifact@cf430e03...`). Verified `desktop/gui/src-tauri/Cargo.lock` includes Windows Tauri crates (`webview2-com`, `tauri-runtime-wry`, `wry`, `windows-sys`: 7 entries), `windows_subsystem = "windows"`, and `icons/icon.ico`. No remote run, push, tag, or release; Windows hosted build remains pending explicit push approval. `MD-032` extraction deferred.
+
+### Hosted qualification & milestone backup (desktop-v0.2.0-alpha)
+
+Pre-push external checkpoint `checkpoint-ddbc928f1` verified. Fast-forward push `ec439dbc7..ddbc928f1` to `desktop-dev` triggered both workflows on attempt 1 (exact commit `ddbc928f11e48964a16b1b8f3b1b7092e3fe2984`):
+
+- **`Desktop Rust` [52538224806](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52538224806) (`success`):**
+  - Linux: core `1272/1272` (65.54s), `desktop-cli` `1284/1284` (68.89s, incl. `catalog::` + 11 `desktop::`), `maglev-linux-x86_64` `4,934,616` B (SHA-256 `d2b5f694ee73ef0e1ce171454ebec409d2a035a4aebd1586e4f0105bbe37b2ab`).
+  - Windows: core `1257/1257` (92.89s), `desktop-cli` `1269/1269` (110.12s, incl. `catalog::` + 11 `desktop::`), `maglev-windows-x86_64.exe` `5,125,120` B (SHA-256 `ab85e57dcc7096e73f0437325cdc089113ab3430ce3c2725beb13bb47cbaa05e`).
+- **`Desktop GUI` [52538224994](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52538224994) (`success`, compile + UI unit tests only; Windows GUI runtime not exercised on CI):**
+  - Linux: `model.test.mjs` `3/3`, `maglev-desktop-linux-x86_64` debug `62,999,440` B (SHA-256 `b366295ecdf0039634f6ebefe6b2e6956839c793f50383d05038a63c3cacdc2d`).
+  - Windows: `model.test.mjs` `3/3`, `maglev-desktop-windows-x86_64.exe` debug `26,410,496` B (SHA-256 `48e7fd8e31db6770c0a2531e98f1c535074a8692bbec52a4d81124d3657f22f4`).
+- Artifacts downloaded to gitignored `desktop-package/hosted-ddbc928f1/{cli,gui}`; all 4 `SHA256SUMS` sets and `file` headers verified; prior `hosted-4d5c843b8` and `hosted-ec439dbc7` preserved.
+- Local annotated tag `desktop-v0.2.0-alpha` created at `ddbc928f11e48964a16b1b8f3b1b7092e3fe2984` (unpushed). External HDD backup `desktop-v0.2.0-alpha` (`128M`, all prior checkpoints/tags preserved) passed `backup.py verify` (`history.bundle is okay`, `git fsck --full` over `52,975` objects) and all 10 `SHA256SUMS` entries.

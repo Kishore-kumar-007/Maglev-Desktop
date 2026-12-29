@@ -1,0 +1,94 @@
+# Desktop Torrent Integration Architecture Audit (Core Priority)
+
+Status: source-backed design audit (no torrent networking wired into desktop GUI/CLI yet).
+Target milestone: `v0.3.0-alpha` (directly after `v0.2.2-alpha` LinkGrabber; promoted ahead of cosmetic polish, archive extraction, and media extraction).
+
+## 1. Existing reusable components (`native/maglev-core`)
+
+Inspected at `ddbc928f1` (`native/maglev-core/Cargo.toml`, `src/engine.rs`, `src/engine/*.rs`, `src/source.rs`, `vendor/librqbit/MAGLEV_PATCH.md`).
+
+- **`librqbit = "=9.1.0"` & `librqbit-core = "=9.1.0"` (vendored, `[patch.crates-io]`):**
+  - Default features disabled; `rust-tls` selected (no OpenSSL dependency inside `librqbit`, `ring` SHA-1, `http-api`/`webui`/`upnp-serve-adapter` off).
+  - Documented patches (`vendor/librqbit/MAGLEV_PATCH.md`):
+    - Hunks 1–6: runtime `set_file_priority_order` (`ManagedTorrentShared::file_priority_order`).
+    - Hunks 7–11: runtime per-torrent `set_ratelimits` (`ratelimits_override`).
+    - Hunk 12: strict `governor` `burst_for` (`min(bps, max(16 KiB, bps / 8))`).
+    - Hunks 13–23: BEP 19 web seeds (`url-list`, `ws=`, `name.utf8`/`path.utf8`, up to 4 concurrent mirror workers, JSON persistence).
+    - Hunks 24–25: `remove_files_data`, `forget_files_data`, lazy `OpenedFile::new_lazy`, and `close_file` (never create 0-byte skipped files).
+    - Hunk 26: `ensure_file_length` skips redundant `ftruncate` so mtime stays intact for `file_health.rs`.
+    - Hunks T1–T4: runtime tracker list override (`trackers_override`, persisted in `maglev-trackers.json`).
+    - Hunk 27+: lost-while-closed guard (stops in `HEALTH_FILES_MISSING` instead of recreating deleted files).
+- **`MaglevEngine` (`src/engine.rs`, `src/engine/*.rs`):**
+  - **Zero `jni` or `android` `#[cfg]` gates** inside `engine.rs` or `engine/*.rs`; already builds and passes `1272`/`1257` tests on Linux and Windows.
+  - Reusable public methods already implemented:
+    - Lifecycle: `MaglevEngine::new`, `init_result`, `shutdown`, `apply_config`, `effective_config`.
+    - Add / resolve: `resolve_source`, `cancel_resolve`, `add_torrent`, `resolve_files` (magnet metadata + `.torrent` file loading + file selection).
+    - Control: `pause`, `resume`, `resume_anyway`, `recheck`, `delete(id, delete_files)`, `set_included_files`, `set_file_priorities`, `remove_files`.
+    - Limits & seeding: `set_torrent_limits`, `set_torrent_stop_when_done`, `set_global_limits`, `set_transfers_allowed`, `set_network_metered`, `network_changed`.
+    - Trackers & export: `reannounce`, `add_trackers`, `remove_tracker`, `export_torrent`.
+    - Snapshots & telemetry: `list` (includes exact per-file bytes, `down_bps`, `up_bps`, `peers_live`, `peers_seen`, `seeds_live`, `uploaded_bytes`, `ratio`, `eta_secs`), `detail` (files, peers, web seeds, trackers), `piece_bitfield` (`MATRIX_SIZE`), `stream_url`.
+  - Pure source parser (`src/source.rs`): `parse_source`, `check_supported`, `normalize_btih`, `MAX_MAGNET_LINKS = 8`.
+  - Existing Rust unit coverage: `engine/tests.rs` (`2198` lines), `trackers.rs`, `takeover.rs`, `relocate.rs`, `priority.rs`, `torrent_limits.rs`, `file_health.rs`, `storage_guard.rs`.
+  - **Android-specific code is already isolated outside `engine.rs`:** `src/jni.rs` and `src/filters/jni.rs` are gated under `#[cfg(feature = "jni-bridge")]`; `android_log.rs` has host fallback; `boost.rs`/`boost_torrent.rs` stay inert unless mobile relay is activated.
+
+## 2. Key blocker for direct embedding: eager initialization
+
+`MaglevEngine::new()` currently:
+1. Spawns its own 2-thread Tokio runtime (`maglev-rt`).
+2. Eagerly calls `Session::new_with_opts(...)` (binds TCP/uTP/DHT/UPnP/LSD sockets immediately).
+3. Eagerly starts `StreamServer::start(...)` (local HTTP streaming helper).
+4. Eagerly starts `debrid_loop` and `tick_loop` and creates a second `Downloads` manager (`Downloads::new(...)`).
+5. Imposes `STARTUP_HOLD` until the host calls `set_transfers_allowed(true, STARTUP_HOLD)`.
+
+**Smallest maintainable path (no `librqbit` replacement, no external daemon):**
+- Add a thin `desktop/engine/torrents.rs` adapter behind `tokio::sync::OnceCell<Arc<MaglevEngine>>` (or extract a `TorrentService` constructor sharing the existing `Desktop` Tokio handle and `owner.lock` state directory).
+- Keep `torrents` **uninitialized (`None`)** when only HTTP downloads exist — zero DHT traffic, zero listening sockets, zero `StreamServer`, zero extra threads.
+- Initialize lazily on the first of: (a) user adds a magnet or `.torrent` file, (b) user opens the `Torrents` workspace when a non-empty persisted torrent session exists under `<state_dir>/torrents/`, or (c) startup detects existing `<state_dir>/torrents/session.json` with saved torrents.
+- Avoid duplicating HTTP downloads: keep desktop HTTP jobs in `Desktop`'s existing `Downloads::http_only` manager (`<state_dir>/maglev-downloads.json`), and store torrent state in `<state_dir>/torrents/` (passing an empty HTTP dir or disabling the inner `Downloads` loop when hosted inside `Desktop` — minimal `MaglevEngine::new_torrents_only` option or `without_http_dl` flag).
+- Release `STARTUP_HOLD` explicitly inside the desktop torrent adapter once policy/limits are applied.
+
+## 3. Proposed Rust interfaces (`desktop/engine/torrents.rs`)
+
+- `TorrentSummary`: `id`, `name`, `state`, `progress_bytes`, `total_bytes`, `held_bytes`, `uploaded_bytes`, `ratio`, `down_bps`, `up_bps`, `eta_secs`, `peers_live`, `peers_seen`, `seeds_live`, `web_seeds`, `queue_position`, `paused_by`, `error`, `folder`, `stop_when_done`.
+- `TorrentDetail`: summary + `files` (index, path, length, progress, included, priority), `peers` (addr, client, down/up bps, flags), `trackers` (url, status, peers), `bitfield`.
+- `TorrentAdapter` (owned by `Desktop` or sibling `Host` field sharing `owner.lock`):
+  - `has_saved_session(&self) -> bool`
+  - `ensure_started(&self) -> Result<Arc<MaglevEngine>>` (lazy)
+  - `resolve(&self, source: &str) -> Result<ResolvedTorrent>` (feeds `LinkGrabber` or Add dialog)
+  - `add(&self, req: AddTorrentRequest) -> Result<String>`
+  - `list(&self) -> Vec<TorrentSummary>` (returns `vec![]` while uninitialized!)
+  - `detail(&self, id: &str) -> Result<TorrentDetail>`
+  - `pause` / `resume` / `recheck` / `delete(id, delete_files)`
+  - `set_included_files` / `set_file_priorities` / `set_limits` / `set_stop_when_done`
+  - `add_trackers` / `remove_tracker` / `reannounce` / `export_torrent`
+  - `shutdown(&self) -> Result<()>` (only shuts down if initialized!)
+
+## 4. Proposed Tauri commands & UI integration
+
+- Tauri commands (exposed only to trusted main window capability):
+  - `torrent_list`, `torrent_detail`, `torrent_resolve`, `torrent_add`, `torrent_op` (`pause`, `resume`, `recheck`, `delete`, `reannounce`), `torrent_files` (`included`, `priorities`, `remove_files`), `torrent_limits`, `torrent_trackers`, `torrent_export`.
+- **Workspace UI (`Torrents` tab — added only once functional):**
+  - Reuses existing horizontal tabs, density presets (`Compact`/`Standard`/`Comfortable`), column chooser/reorder/resize, bottom `Download Overview` (now including live **Upload speed** and seeding counts!), and resizable bottom inspector (`Details`, `Files`, `Peers`, `Trackers`, `Pieces` bitmap, `Speed`).
+  - `LinkGrabber` routes `.torrent` paths and `magnet:` URIs directly into `torrent_resolve` (staging file list & total size before starting).
+  - Confirmation required for `delete_files = true` and `remove_files`.
+
+## 5. Lifecycle, resources & licensing considerations
+
+- **Lazy RAM/socket cost:** Zero while inactive; once active, `librqbit` adds peer sockets, DHT UDP sockets (when enabled), and a `Session` buffer pool. Re-profile `D-005` PSS with 1 active + 10 seeding torrents.
+- **Shutdown:** Single `Host` exit handler shuts down `TorrentAdapter` (if initialized) and `Desktop` HTTP manager in order before releasing `owner.lock`.
+- **Nofile limits:** `try_increase_nofile_limit()` already runs on Unix; keep conservative peer caps in defaults for 8 GB RAM laptops.
+- **Already linked today:** `librqbit` is already compiled into `maglev-desktop` even when unused (which also explains part of the binary size).
+
+## 6. Linux & Windows compatibility gaps
+
+- `vendor/librqbit/src/storage/filesystem/fs.rs` has Windows branches, but positional writes lack zero-progress loop guards (noted in `ARCHITECTURE.md`).
+- `StreamServer` binds localhost — verify Windows Firewall prompt behavior (or leave `StreamServer` off on desktop until video playback needs it).
+- Verify UPnP/DHT/IPv6 fallback and NTFS sparse file behavior on Windows Server 2025 CI + physical Windows 10 (still pending).
+- Hardware limits remain: exFAT/FAT32 checked HTTP downloads (`D-004`), physical multi-drive transfers, real power loss.
+
+## 7. Testing strategy & milestones
+
+1. **T1 (Adapter & lazy init):** Add `TorrentAdapter` with `OnceCell`, `new_torrents_only` (no duplicate HTTP `Downloads`, no `StreamServer`), test zero sockets/tasks before first torrent, and local loopback two-peer transfer test (no public swarm required).
+2. **T2 (LinkGrabber & state):** Parse `.torrent` files and `magnet:` URIs in `LinkGrabber`, file selection before start, restart persistence of session + seeding ratio limits.
+3. **T3 (GUI `Torrents` tab):** Dense table, inspector `Files`/`Peers`/`Trackers`/`Pieces`, global + per-torrent down/up limits, upload speed in overview bar.
+4. **T4 (CI & cross-platform):** Run Linux + Windows hosted builds and local two-peer loopback tests; verify clean shutdown with active torrent + active HTTP download simultaneously.

@@ -1,5 +1,12 @@
 # Desktop changelog
 
+## desktop-v0.2.0-alpha · Phase 2B initial desktop GUI qualification (local tag, unpushed)
+
+- Hosted CI verified at `ddbc928f1` on Ubuntu 24.04 (`x86_64-unknown-linux-gnu`) and Windows Server 2025 (`x86_64-pc-windows-msvc`): `Desktop Rust` run `52538224806` (core `1272/1272` & `1257/1257`, `desktop-cli` `1284/1284` & `1269/1269` incl. `catalog::` + 11 `desktop::`, CLI artifacts verified) and `Desktop GUI` run `52538224994` (`model.test.mjs` `3/3`, debug GUI binaries packaged with `SHA256SUMS`). Note: Windows GUI verification covers compilation and UI unit tests only; Windows runtime remains pending.
+- Local KDE Wayland QA verified live `System` theme switching, exclusive `owner.lock`, active concurrent transfers, release `D-005` PSS (`233.5–256.5 MiB`, open), and isolated Xvfb verified sorting fix (`compareJobs`), package rename/move/dissolve, cancel keeping `.part`, and Preferences persistence.
+- External version backup `desktop-v0.2.0-alpha` (`128M`, `fsck` `52,975` objects) verified with both CLI and GUI executables, metadata, and CI reports.
+- Promoted native torrent management (`v0.3.0-alpha`) and integrated browser (`v0.4.0-alpha`) to core priorities in `ROADMAP.md`, with source-backed audits in `TORRENTS.md` and `BROWSER.md`.
+
 ## desktop-v0.1.0-alpha · Phase 1 CLI milestone (local tag, unpushed)
 
 - Verified foreground `maglev` CLI on hosted Ubuntu 24.04 (`x86_64-unknown-linux-gnu`) and Windows Server 2025 (`x86_64-pc-windows-msvc`) at `4d5c843b8` (run `52335739921`): core suites `1272/1272` and `1257/1257`, CLI unit tests `3/3`, all 10 process acceptance scenarios, artifact `SHA256SUMS`, and live HTTPS smoke tests on Linux (including non-zero pause/resume of `gh_2.108.0_linux_amd64.tar.gz`).
