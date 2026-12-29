@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { progress, duration, bytes, can } from "./src/model.ts";
+import { progress, duration, bytes, can, compareJobs } from "./src/model.ts";
 
 test("missing measurements stay distinct from zero", () => {
   assert.equal(bytes(null), "—");
@@ -19,4 +19,32 @@ test("history removal is distinct from cancellation and retry", () => {
   }
   assert.equal(can("cancel", { state: "finished" }), false);
   assert.equal(can("remove", { state: "finished" }), true);
+});
+
+test("table sorting keeps missing values last and compares numbers/names consistently", () => {
+  const rows = [
+    { id: "c", name: "file10.bin", size: null, priority: 0, downloaded: 5, state: "downloading" },
+    { id: "a", name: "B.bin", size: 500, priority: -10, downloaded: 250, state: "paused" },
+    { id: "b", name: "file2.bin", size: 0, priority: 10, downloaded: 0, state: "queued" },
+  ];
+  assert.deepEqual(
+    [...rows].sort((x, y) => compareJobs(x, y, "size", 1)).map((j) => j.id),
+    ["b", "a", "c"],
+  );
+  assert.deepEqual(
+    [...rows].sort((x, y) => compareJobs(x, y, "size", -1)).map((j) => j.id),
+    ["a", "b", "c"],
+  );
+  assert.deepEqual(
+    [...rows].sort((x, y) => compareJobs(x, y, "progress", 1)).map((j) => j.id),
+    ["a", "b", "c"],
+  );
+  assert.deepEqual(
+    [...rows].sort((x, y) => compareJobs(x, y, "name", 1)).map((j) => j.id),
+    ["a", "b", "c"],
+  );
+  assert.deepEqual(
+    [...rows].sort((x, y) => compareJobs(x, y, "priority", 1)).map((j) => j.id),
+    ["a", "c", "b"],
+  );
 });

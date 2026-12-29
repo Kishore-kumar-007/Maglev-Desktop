@@ -34,6 +34,7 @@ import {
   Job,
   labels,
   progress,
+  compareJobs,
   bytes,
   fields,
   load,
@@ -179,14 +180,8 @@ function App() {
       (lists.get(k) || lists.get("")!).push(j);
   }
   if (sort) {
-    const value = (j: Job) =>
-      sort.key === "progress" ? progress(j) : j[sort.key];
     for (const list of lists.values())
-      list.sort((a, b) => {
-        const x = value(a) ?? "",
-          y = value(b) ?? "";
-        return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
-      });
+      list.sort((a, b) => compareJobs(a, b, sort.key, sort.dir));
   }
   const blocks = [...lists].filter(
     ([k, list]) => list.length || (k && filter === "all" && !query),

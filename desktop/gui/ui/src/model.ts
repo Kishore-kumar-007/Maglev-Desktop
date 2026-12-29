@@ -99,6 +99,22 @@ export const progress = (j: Job) =>
     : j.size
       ? Math.min(100, (j.downloaded / j.size) * 100)
       : null;
+export function compareJobs(a: Job, b: Job, key: Column, dir: number) {
+  const raw = (j: Job) => (key === "progress" ? progress(j) : j[key]);
+  const x = raw(a),
+    y = raw(b);
+  const xm = x == null || x === "",
+    ym = y == null || y === "";
+  if (xm || ym) return xm === ym ? a.id.localeCompare(b.id) : xm ? 1 : -1;
+  const cmp =
+    typeof x === "number" && typeof y === "number"
+      ? x - y
+      : String(x).localeCompare(String(y), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        });
+  return cmp ? cmp * dir : a.id.localeCompare(b.id);
+}
 export const active = (j: Job) =>
   ["resolving", "downloading", "verifying", "queued"].includes(j.state);
 export function can(op: string, j: Job) {
