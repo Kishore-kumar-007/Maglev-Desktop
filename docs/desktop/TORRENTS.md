@@ -20,14 +20,14 @@ Inspected at `ddbc928f1` (`native/maglev-core/Cargo.toml`, `src/engine.rs`, `src
     - Hunk 27+: lost-while-closed guard (stops in `HEALTH_FILES_MISSING` instead of recreating deleted files).
 - **`MaglevEngine` (`src/engine.rs`, `src/engine/*.rs`):**
   - **Zero `jni` or `android` `#[cfg]` gates** inside `engine.rs` or `engine/*.rs`; already builds and passes `1272`/`1257` tests on Linux and Windows.
-  - Reusable public methods already implemented:
-    - Lifecycle: `MaglevEngine::new`, `init_result`, `shutdown`, `apply_config`, `effective_config`.
-    - Add / resolve: `resolve_source`, `cancel_resolve`, `add_torrent`, `resolve_files` (magnet metadata + `.torrent` file loading + file selection).
-    - Control: `pause`, `resume`, `resume_anyway`, `recheck`, `delete(id, delete_files)`, `set_included_files`, `set_file_priorities`, `remove_files`.
-    - Limits & seeding: `set_torrent_limits`, `set_torrent_stop_when_done`, `set_global_limits`, `set_transfers_allowed`, `set_network_metered`, `network_changed`.
-    - Trackers & export: `reannounce`, `add_trackers`, `remove_tracker`, `export_torrent`.
-    - Snapshots & telemetry: `list` (includes exact per-file bytes, `down_bps`, `up_bps`, `peers_live`, `peers_seen`, `seeds_live`, `uploaded_bytes`, `ratio`, `eta_secs`), `detail` (files, peers, web seeds, trackers), `piece_bitfield` (`MATRIX_SIZE`), `stream_url`.
-  - Pure source parser (`src/source.rs`): `parse_source`, `check_supported`, `normalize_btih`, `MAX_MAGNET_LINKS = 8`.
+  - Reusable public methods already verified in source (`native/maglev-core/src/engine.rs`, `engine/*.rs`, `source.rs`):
+    - Lifecycle: `MaglevEngine::new` (`engine.rs:939`), `init_result` (`:1180`), `shutdown` (`:1227`), `apply_config` (`engine/settings.rs:133`), `effective_config` (`:181`), `set_network_off` (`engine.rs:123`).
+    - Add / resolve: `resolve_metadata(&self, source: &str, timeout_ms: i64)` (`engine/add.rs:278`), `resolve_activity` (`:311`), `cancel_resolve` (`:317`), `add_torrent` (`:576`), `resolve_files` (`:983`) (magnet metadata + `.torrent` file loading + file selection).
+    - Control: `pause` (`engine/control.rs:10`), `resume` (`:47`), `resume_anyway` (`:53`), `recheck` (`:363`), `delete(id, delete_files)` (`:475`), `set_included_files` (`:517`), `set_file_priorities` (`:579`), `remove_files` (`:639`).
+    - Limits & seeding: `set_torrent_limits` (`engine/settings.rs:53`), `set_torrent_stop_when_done` (`:79`), `set_global_limits` (`:117`), `set_transfers_allowed` (`:235`), `set_network_metered` (`:256`), `network_changed` (`:263`).
+    - Trackers & export: `reannounce` (`engine/trackers.rs:72`), `add_trackers` (`:230`), `remove_tracker` (`:276`), `export_torrent` (`:299`).
+    - Snapshots & telemetry: `list` (`engine/snapshot.rs:296` — per-file bytes, `down_bps`, `up_bps`, `peers_live`, `peers_seen`, `seeds_live`, `uploaded_bytes`, `ratio`, `eta_secs`), `detail` (`:354` — files, peers, web seeds, trackers), `piece_bitfield` (`:525`, `MATRIX_SIZE`), `stream_url` (`:541`).
+  - Pure source parser (`src/source.rs`): `is_fetchable_https` (`:35`), `parse_source` (`:57`), `check_supported` (`:96`), `normalize_btih` (`:168`), `MAX_MAGNET_LINKS = 8`.
   - Existing Rust unit coverage: `engine/tests.rs` (`2198` lines), `trackers.rs`, `takeover.rs`, `relocate.rs`, `priority.rs`, `torrent_limits.rs`, `file_health.rs`, `storage_guard.rs`.
   - **Android-specific code is already isolated outside `engine.rs`:** `src/jni.rs` and `src/filters/jni.rs` are gated under `#[cfg(feature = "jni-bridge")]`; `android_log.rs` has host fallback; `boost.rs`/`boost_torrent.rs` stay inert unless mobile relay is activated.
 
@@ -40,12 +40,15 @@ Inspected at `ddbc928f1` (`native/maglev-core/Cargo.toml`, `src/engine.rs`, `src
 4. Eagerly starts `debrid_loop` and `tick_loop` and creates a second `Downloads` manager (`Downloads::new(...)`).
 5. Imposes `STARTUP_HOLD` until the host calls `set_transfers_allowed(true, STARTUP_HOLD)`.
 
+**Critical overlap warning (`engine.rs:1098`):**
+`MaglevEngine::new(config_json, session_dir, default_download_dir)` unconditionally constructs **`Downloads::new(..., &session_dir, ...)`**, which reads/writes **`<session_dir>/maglev-downloads.json`**. Passing `Desktop`'s root `state_dir` into `MaglevEngine::new` **would create a second `Downloads` manager against the exact same persistent HTTP state file!**
+
 **Smallest maintainable path (no `librqbit` replacement, no external daemon):**
-- Add a thin `desktop/engine/torrents.rs` adapter behind `tokio::sync::OnceCell<Arc<MaglevEngine>>` (or extract a `TorrentService` constructor sharing the existing `Desktop` Tokio handle and `owner.lock` state directory).
+- Add a thin `desktop/engine/torrents.rs` adapter behind `tokio::sync::OnceCell<Arc<MaglevEngine>>` (owned by `Host` / `Desktop`, sharing `owner.lock`).
+- Always isolate torrent session state under **`<state_dir>/torrents/`** (never `<state_dir>/`), AND add a `torrents_only` constructor option in `native/maglev-core/src/engine.rs` that skips `Downloads::new`, `StreamServer::start`, and `DebridJobs::load` when hosted inside `Desktop` (zero duplicate HTTP manager, zero duplicate `tick_loop` HTTP writes, zero stray localhost stream listener).
 - Keep `torrents` **uninitialized (`None`)** when only HTTP downloads exist — zero DHT traffic, zero listening sockets, zero `StreamServer`, zero extra threads.
 - Initialize lazily on the first of: (a) user adds a magnet or `.torrent` file, (b) user opens the `Torrents` workspace when a non-empty persisted torrent session exists under `<state_dir>/torrents/`, or (c) startup detects existing `<state_dir>/torrents/session.json` with saved torrents.
-- Avoid duplicating HTTP downloads: keep desktop HTTP jobs in `Desktop`'s existing `Downloads::http_only` manager (`<state_dir>/maglev-downloads.json`), and store torrent state in `<state_dir>/torrents/` (passing an empty HTTP dir or disabling the inner `Downloads` loop when hosted inside `Desktop` — minimal `MaglevEngine::new_torrents_only` option or `without_http_dl` flag).
-- Release `STARTUP_HOLD` explicitly inside the desktop torrent adapter once policy/limits are applied.
+- Release `STARTUP_HOLD` (`engine.rs:116`, via `set_transfers_allowed(true, STARTUP_HOLD)` at `engine/settings.rs:235`) explicitly inside the desktop torrent adapter once policy/limits are applied.
 
 ## 3. Proposed Rust interfaces (`desktop/engine/torrents.rs`)
 
