@@ -65,6 +65,14 @@ pub(super) struct Proof {
 
 impl Proof {
     pub(super) fn publish(self, r: &mut DlRecord) -> io::Result<()> {
+        self.publish_with(r, |part, target| fs::hard_link(part, target))
+    }
+
+    fn publish_with(
+        self,
+        r: &mut DlRecord,
+        link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<()> {
         let dir = Path::new(&r.folder);
         let part = part_path(dir, &r.name);
         let target = final_path(dir, &r.name);
@@ -75,7 +83,7 @@ impl Proof {
         }
         // Atomic no-replace. Keep the part until Finished is saved so a crash
         // can replay verification even if the final link already exists.
-        if let Err(e) = fs::hard_link(&part, &target) {
+        if let Err(e) = link(&part, &target) {
             if e.kind() != io::ErrorKind::AlreadyExists {
                 return Err(e);
             }
@@ -269,6 +277,72 @@ mod tests {
         assert!(writable_part(&part, &target));
         fs::hard_link(&part, &target).unwrap();
         assert!(!writable_part(&part, &target));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn checksum_publication_faults_preserve_ownership() {
+        use io::ErrorKind::*;
+        let dir = std::env::temp_dir().join(format!(
+            "maglev-publish-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let part = part_path(&dir, "file");
+        let target = final_path(&dir, "file");
+        fs::write(&part, b"abc").unwrap();
+        let mut rec = DlRecord {
+            folder: dir.to_string_lossy().into_owned(),
+            name: "file".into(),
+            state: State::Verifying,
+            checksum_required: true,
+            verify_pending: true,
+            expected_sha256: Some(Sha256::digest(b"abc").into()),
+            ..DlRecord::default()
+        };
+        let proof = || {
+            let file = Identity::from_path(&part).unwrap();
+            assert_eq!(
+                digest(file.as_file(), 3, || true).unwrap(),
+                <[u8; 32]>::from(Sha256::digest(b"abc"))
+            );
+            Proof {
+                stamp: Stamp::of(file.as_file()).unwrap(),
+                file,
+            }
+        };
+        for kind in [
+            Unsupported,
+            PermissionDenied,
+            StorageFull,
+            FileTooLarge,
+            Interrupted,
+        ] {
+            let err = proof()
+                .publish_with(&mut rec, |_, _| Err(kind.into()))
+                .unwrap_err();
+            assert_eq!(err.kind(), kind);
+            assert_eq!(rec.state, State::Verifying);
+            assert!(rec.verify_pending && !target.exists());
+            assert_eq!(fs::read(&part).unwrap(), b"abc");
+        }
+        for foreign in [b"abc", b"xyz"] {
+            let err = proof()
+                .publish_with(&mut rec, |src, dst| {
+                    fs::write(dst, foreign)?;
+                    fs::hard_link(src, dst)
+                })
+                .unwrap_err();
+            assert_eq!(err.kind(), AlreadyExists);
+            assert_eq!(fs::read(&target).unwrap(), foreign);
+            assert_eq!(fs::read(&part).unwrap(), b"abc");
+            fs::remove_file(&target).unwrap();
+        }
+        let stale = proof();
+        fs::rename(&part, dir.join("saved")).unwrap();
+        assert_eq!(stale.publish(&mut rec).unwrap_err().kind(), NotFound);
+        assert!(!target.exists());
         fs::remove_dir_all(dir).unwrap();
     }
 }

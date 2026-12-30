@@ -45,3 +45,7 @@ One Linux parallel desktop-enabled run at T5 failed in engine/tests.rs:472, a_fo
 MD-042 follow-up at bffebb4b5. In vendor/librqbit/src/session.rs the database publishes a handle before awaiting persistence and starting it. In engine/add.rs run_pending clears pending after add_resolved returns Added or Duplicate. Other errors can leave a pending record with an error. The fixture separately checks handle visibility and pending clearance. There is also a later cleanup window between clearing pending and unlinking the held copy. Neither ordering alone explains the original five-second failure. If it recurs, capture the pending error code, task completion state and time spent in persistence and startup, without logging the source path. No production or timeout change.
 
 MD-046 reran both Linux suites with D-006 passing. Retain instrumentation plan above. D-005 remains open for sustained browser/transfer profiling.
+
+### MD-052 · D-004 remains open
+
+The checked path consumes a file identity and stamp after full SHA-256. Recovery can rehash the retained part and distinguish the same hard link from a foreign file with identical bytes. A move would consume that witness. The record has no durable pre-move ownership proof for a destination-only restart. Neither a matching hash nor a reusable file ID alone proves ownership on removable media. Keep atomic link publication until a platform-specific durable ownership and reconciliation design is tested. FAT32 cannot store a file above 4,294,967,295 bytes even with another promotion primitive.
