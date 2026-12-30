@@ -116,6 +116,19 @@ impl Sites {
         )
     }
 
+    pub(super) fn is_excepted(&self, raw: &str) -> bool {
+        let Some(host) = web(raw).and_then(|u| u.host_str().and_then(normalize_exception_host)) else {
+            return false;
+        };
+        let d = self.data.borrow();
+        if !d.block_enabled {
+            return false;
+        }
+        d.block_exceptions
+            .iter()
+            .any(|e| host == *e || host.ends_with(&format!(".{e}")))
+    }
+
     pub(super) fn set_on_filter_change(&self, cb: FilterChangeCb) {
         self.on_filter_change.replace(Some(cb));
     }

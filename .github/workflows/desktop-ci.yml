@@ -73,7 +73,7 @@ jobs:
       - name: Require local torrent coverage on each host
         run: |
           tr -d '\r' < desktop-test.log > desktop-native.log
-          for case in tests::torrent_lifecycle tests::torrent_loopback_with_http tests::torrent_selected_magnet_and_staging torrents::storage::refuse_aliases_replacements_and_collisions torrents::policy::rate_bounds_fit_peer_chunks; do
+          for case in tests::torrent_lifecycle tests::torrent_loopback_with_http tests::torrent_selected_magnet_and_staging tests::torrent_saved_history_visible_before_session_init torrents::storage::refuse_aliases_replacements_and_collisions torrents::policy::rate_bounds_fit_peer_chunks; do
             grep -Fx "test http_dl::driver::desktop::$case ... ok" desktop-native.log
           done
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7

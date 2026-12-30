@@ -7,7 +7,7 @@ use super::filters::{
     native::{compile_async, remove_from, CompiledFilter},
 };
 use super::input::{classify_input, url_has_sensitive_query, InputAction, SearchEngine};
-use super::web;
+use super::{classify_response, review_banner_text, sanitize_title, web, ResponseAction};
 use gtk::{prelude::*, Button, EventBox, Image, Label, Notebook, Orientation::*, Spinner, Window};
 use std::{
     cell::{Cell, RefCell},
@@ -397,15 +397,6 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-fn sanitize_title(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| {
-            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-        .take(120)
-        .collect()
-}
-
 fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     let page = gtk::Box::new(Vertical, 2);
     let bar = gtk::Box::new(Horizontal, 3);
@@ -553,19 +544,10 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
         if pending.borrow().is_some() {
             return;
         }
-        let target = if let Some(u) = web(&url) {
-            u.origin().ascii_serialization()
-        } else if url.starts_with("magnet:?")
-            && url.len() <= 8192
-            && !url.chars().any(char::is_control)
-        {
-            "Magnet link".into()
-        } else {
+        let Some(text) = review_banner_text(&url) else {
             return;
         };
-        candidate.set_text(&format!(
-            "{target} · URL only, no cookies · Keeps browser open"
-        ));
+        candidate.set_text(&text);
         pending.replace(Some(url));
         review.show_all();
     });
@@ -659,26 +641,22 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
             } else if let Some(r) = d.downcast_ref::<ResponsePolicyDecision>() {
                 if let (Some(req), Some(res)) = (r.request(), r.response()) {
                     if let Some(url) = req.uri().and_then(|u| web(&u)) {
-                        let attachment = res
+                        let disposition = res
                             .http_headers()
                             .and_then(|h| h.one("Content-Disposition"))
-                            .is_some_and(|h| {
-                                h.trim_start()
-                                    .to_ascii_lowercase()
-                                    .starts_with("attachment")
-                            });
-                        if !attachment
-                            && r.is_mime_type_supported()
-                            && !url.path().to_ascii_lowercase().ends_with(".torrent")
-                        {
-                            return false;
-                        }
-                        if req.http_method().as_deref() == Some("GET")
-                            && r.is_main_frame_main_resource()
-                        {
-                            offer(url.to_string())
-                        } else {
-                            s.set_text("Cannot transfer embedded or POST downloads")
+                            .map(|s| s.to_string());
+                        match classify_response(
+                            &url,
+                            req.http_method().as_deref(),
+                            r.is_main_frame_main_resource(),
+                            r.is_mime_type_supported(),
+                            disposition.as_deref(),
+                        ) {
+                            ResponseAction::Allow => return false,
+                            ResponseAction::OfferReview => offer(url.to_string()),
+                            ResponseAction::RefuseUnsupported => {
+                                s.set_text("Cannot transfer embedded or POST downloads")
+                            }
                         }
                     }
                 }
@@ -736,7 +714,16 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
             sp.stop();
             sp.hide();
             if s.text() == "Loading…" || s.text().starts_with("Searching via ") {
-                s.set_text(&filter_note.filter_status.borrow())
+                let excepted = filter_note
+                    .sites
+                    .as_ref()
+                    .zip(v.uri())
+                    .is_some_and(|(sites, uri)| sites.is_excepted(&uri));
+                if excepted {
+                    s.set_text("Blocking off for this site");
+                } else {
+                    s.set_text(&filter_note.filter_status.borrow());
+                }
             }
         }
     });

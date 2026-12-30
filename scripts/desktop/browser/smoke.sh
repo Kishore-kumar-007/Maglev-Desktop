@@ -61,7 +61,7 @@ click(){ xdotool mousemove "$1" "$2" click 1; sleep 0.25; }
 measure(){ python3 "$tools/measure.py" "$pid" "$1" >>"$D/metrics"; }
 
 start_app(){
-  desktop/gui/src-tauri/target/debug/maglev-desktop >"$D/log" 2>&1 &
+  "${MAGLEV_GUI_BIN:-desktop/gui/src-tauri/target/debug/maglev-desktop}" >"$D/log" 2>&1 &
   pid=$!
   trap 'kill "$pid" "$server" "${peer:-}" 2>/dev/null || true' EXIT
   main=$(wait_win '^Maglev Desktop$')
