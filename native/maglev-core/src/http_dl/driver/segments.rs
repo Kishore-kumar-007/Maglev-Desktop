@@ -608,6 +608,32 @@ impl Downloads {
             let mut running: HashMap<Id, Running> = HashMap::new();
             let (mut wifi_n, mut mobile_n) = (0usize, 0usize);
             let mut waiting: VecDeque<usize> = (0..shared.segs.lock().len()).collect();
+            // After a share-link expiry, probe the previously refused offset alone until its response
+            // headers arrive. A single-use URL that serves any first request returns 206 and clears the
+            // refusal streak; a permanently refused range fails alone with no sibling progress, so
+            // `moved == false` trips `part_reads` without starving working offsets.
+            let mut lead_tx: Option<tokio::sync::oneshot::Sender<bool>> = None;
+            let mut lead_rx: Option<tokio::sync::oneshot::Receiver<bool>> = None;
+            let mut lead_tid: Option<Id> = None;
+            if shared.refresh_direct {
+                if let Some((target_pos, _)) = *last_refusal {
+                    let lead_idx = {
+                        let g = shared.segs.lock();
+                        waiting.iter().copied().find(|&i| g[i].pos == target_pos && g[i].pos <= g[i].end)
+                    };
+                    if let Some(i) = lead_idx {
+                        waiting.retain(|&w| w != i);
+                        waiting.push_front(i);
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        lead_tx = Some(tx);
+                        lead_rx = Some(rx);
+                        #[cfg(test)]
+                        if std::env::var_os("MAGLEV_TRACE_EXPIRY").is_some() {
+                            eprintln!("[D007] lead_armed id={id} idx={i} pos={target_pos} last_refusal={last_refusal:?}");
+                        }
+                    }
+                }
+            }
             // Parts whose mobile task was told to stop. Each goes back to the queue only once that task has ended, so
             // a part never has a Wi-Fi task and a mobile task writing at once.
             let mut stopped: HashSet<usize> = HashSet::new();
@@ -623,21 +649,28 @@ impl Downloads {
                 };
                 if ready {
                     resume_at = None;
+                    let wifi_cap = if lead_rx.is_some() { 1 } else { max_live };
                     // One in, one out: a free slot goes to the next waiting segment, lowest index first.
-                    while wifi_n < max_live {
+                    while wifi_n < wifi_cap {
                         let Some(idx) = waiting.pop_front() else { break };
                         let s = shared.segs.lock()[idx].clone();
                         if s.pos > s.end {
                             continue;
                         }
-                        self.spawn_part(&mut set, &mut running, id, client, &mut lanes, &shared, idx, typed_host, refused_once, false);
+                        let lead = if lead_rx.is_some() && lead_tid.is_none() { lead_tx.take() } else { None };
+                        let is_lead = lead.is_some();
+                        let tid = self.spawn_part(&mut set, &mut running, id, client, &mut lanes, &shared, idx, typed_host, refused_once, false, lead);
+                        if is_lead {
+                            lead_tid = Some(tid);
+                        }
                         wifi_n += 1;
                     }
                 }
                 // Mobile slots are on top of the Wi-Fi ones and take from the other end of the queue, and only while
                 // more parts wait than mobile parts run, so mobile data never takes the last parts from Wi-Fi.
                 if let Some(m) = &mobile {
-                    let open = !m.off
+                    let open = lead_rx.is_none()
+                        && !m.off
                         && boost::enabled()
                         && m.pause_until.is_none_or(|t| now >= t)
                         && boost::network_on()
@@ -648,7 +681,7 @@ impl Downloads {
                         if s.pos > s.end {
                             continue;
                         }
-                        self.spawn_part(&mut set, &mut running, id, &m.client, &mut lanes, &shared, idx, typed_host, false, true);
+                        self.spawn_part(&mut set, &mut running, id, &m.client, &mut lanes, &shared, idx, typed_host, false, true, None);
                         mobile_n += 1;
                     }
                 }
@@ -656,12 +689,40 @@ impl Downloads {
                     break Outcome::AllDone;
                 }
                 tokio::select! {
+                    lead_res = async {
+                        match lead_rx.as_mut() {
+                            Some(rx) => rx.await,
+                            None => std::future::pending().await,
+                        }
+                    }, if lead_rx.is_some() => {
+                        lead_rx = None;
+                        lead_tid = None;
+                        if lead_res == Ok(true) {
+                            #[cfg(test)]
+                            if std::env::var_os("MAGLEV_TRACE_EXPIRY").is_some() {
+                                eprintln!("[D007] lead_accepted id={id} cleared_last_refusal={last_refusal:?}");
+                            }
+                            *last_refusal = None;
+                        }
+                    }
                     joined = set.join_next_with_id(), if !set.is_empty() => {
                         let (tid, res) = match joined {
                             None => continue,
                             Some(Ok((tid, (_, end)))) => (tid, Ok(end)),
                             Some(Err(e)) => (e.id(), Err(e)),
                         };
+                        if lead_tid == Some(tid) {
+                            if let Some(mut rx) = lead_rx.take() {
+                                if rx.try_recv() == Ok(true) {
+                                    #[cfg(test)]
+                                    if std::env::var_os("MAGLEV_TRACE_EXPIRY").is_some() {
+                                        eprintln!("[D007] lead_accepted_on_join id={id} cleared_last_refusal={last_refusal:?}");
+                                    }
+                                    *last_refusal = None;
+                                }
+                            }
+                            lead_tid = None;
+                        }
                         let Some(info) = running.remove(&tid) else {
                             if res.is_err() {
                                 break Outcome::Fallback;
@@ -697,15 +758,31 @@ impl Downloads {
                                     resume_at = Some(Instant::now() + backoff_delay(0, retry_after, jitter()));
                                 }
                             }
-                            SegEnd::Fallback => break Outcome::Fallback,
+                            SegEnd::Fallback => {
+                                #[cfg(test)]
+                                if std::env::var_os("MAGLEV_TRACE_EXPIRY").is_some() {
+                                    let snap = shared.snapshot();
+                                    let pos = snap[idx].pos;
+                                    let held = held_of(&snap);
+                                    eprintln!("[D007] seg_fallback id={id} idx={idx} pos={pos} held={held} refresh_direct={} last_refusal={last_refusal:?}", shared.refresh_direct);
+                                }
+                                break Outcome::Fallback;
+                            }
                             SegEnd::Expired => {
                                 // Other lanes may advance while this same byte is refused
                                 // across refreshed addresses. Bound that case independently.
-                                let pos = shared.snapshot()[idx].pos;
+                                let snap = shared.snapshot();
+                                let pos = snap[idx].pos;
                                 let reads = match *last_refusal {
                                     Some((prev, count)) if prev == pos => count,
                                     _ => 0,
                                 };
+                                #[cfg(test)]
+                                if std::env::var_os("MAGLEV_TRACE_EXPIRY").is_some() {
+                                    let held = held_of(&snap);
+                                    let done: Vec<usize> = snap.iter().enumerate().filter(|(_, s)| s.pos > s.end).map(|(i, _)| i).collect();
+                                    eprintln!("[D007] seg_expired id={id} idx={idx} pos={pos} held={held} done={done:?} prev_last_refusal={last_refusal:?} reads={reads} cap={}", super::transfer::MAX_PART_READS);
+                                }
                                 if reads >= super::transfer::MAX_PART_READS {
                                     break Outcome::Fallback;
                                 }
@@ -935,7 +1012,8 @@ impl Downloads {
         typed_host: &str,
         patient: bool,
         mobile: bool,
-    ) {
+        lead: Option<tokio::sync::oneshot::Sender<bool>>,
+    ) -> Id {
         // Each running part on a lane of its own, so parts never share one HTTP/2 connection (see `own_client`): a
         // client an ended part gave back (its idle connection and TLS session reused, which matters over Tor), else a
         // new one. At most as many lanes as parts run at once on that network.
@@ -944,8 +1022,10 @@ impl Downloads {
             .or_else(|| self.own_client(id, mobile))
             .unwrap_or_else(|| client.clone());
         let (me, id2, client2, sh, host) = (self.clone(), id.to_string(), lane.clone(), shared.clone(), typed_host.to_string());
-        let abort = set.spawn(async move { (idx, me.segment_loop(&id2, &client2, &sh, idx, &host, patient, mobile).await) });
-        running.insert(abort.id(), Running { idx, mobile, started: Instant::now(), abort, lane });
+        let abort = set.spawn(async move { (idx, me.segment_loop(&id2, &client2, &sh, idx, &host, patient, mobile, lead).await) });
+        let tid = abort.id();
+        running.insert(tid, Running { idx, mobile, started: Instant::now(), abort, lane });
+        tid
     }
 
     /// Splitting is over for this download, for good. The sidecar is cut down to the contiguous prefix, which the
@@ -1074,6 +1154,7 @@ impl Downloads {
     }
 
     /// One segment: request its remaining range, write the body at its offsets, retry what is retryable.
+    #[allow(clippy::too_many_arguments)]
     async fn segment_loop(
         self: &Arc<Self>,
         id: &str,
@@ -1083,6 +1164,7 @@ impl Downloads {
         typed_host: &str,
         patient: bool,
         mobile: bool,
+        mut lead: Option<tokio::sync::oneshot::Sender<bool>>,
     ) -> SegEnd {
         let _live = ActiveTick::new(shared);
         let _mobile = mobile.then(|| MobileTick::new(shared));
@@ -1111,6 +1193,9 @@ impl Downloads {
                     if let Some(r) = refusal(&e, typed_host) {
                         return SegEnd::Fatal(refusal_event(r));
                     }
+                    if let Some(tx) = lead.take() {
+                        let _ = tx.send(false);
+                    }
                     if !self.part_retry(&mut attempts, None).await {
                         return SegEnd::Exhausted;
                     }
@@ -1121,11 +1206,19 @@ impl Downloads {
             let headers = read_headers(resp.headers());
             // A share link's file address that is refused, gone or answers a page has usually run out: every part
             // stops and the share link is read again, instead of leaving the split for good.
+            #[cfg(test)]
+            if std::env::var_os("MAGLEV_TRACE_EXPIRY").is_some() && status != 206 {
+                eprintln!("[D007] seg_status id={id} idx={idx} pos={pos} status={status} refresh_direct={}", shared.refresh_direct);
+            }
             if shared.refresh_direct && direct_ran_out(status, &headers) {
                 return SegEnd::Expired;
             }
             match judge_part(status, &headers, pos, end, shared.total, &shared.validator) {
-                PartReply::Body => {}
+                PartReply::Body => {
+                    if let Some(tx) = lead.take() {
+                        let _ = tx.send(true);
+                    }
+                }
                 // Mobile data answering with a page (a carrier's portal) is mobile data refused, not the link gone.
                 PartReply::Page if mobile => return SegEnd::MobileRefused,
                 PartReply::Page => return SegEnd::Page,
@@ -1133,6 +1226,9 @@ impl Downloads {
                 PartReply::Fallback => return SegEnd::Fallback,
                 PartReply::Retry { .. } if mobile => return SegEnd::MobileLost,
                 PartReply::Retry { retry_after } => {
+                    if let Some(tx) = lead.take() {
+                        let _ = tx.send(false);
+                    }
                     if !self.part_retry(&mut attempts, retry_after).await {
                         return SegEnd::Exhausted;
                     }

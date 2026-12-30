@@ -302,9 +302,20 @@ impl Downloads {
             let host = self.update(&id, |r, _| host_of(&r.url)).unwrap_or_default();
             let held_before = self.update(&id, |r, _| r.held).unwrap_or(0);
             let may_refresh = share && !read_again && part_reads < MAX_PART_READS;
+            #[cfg(test)]
+            if std::env::var_os("MAGLEV_TRACE_EXPIRY").is_some() && share {
+                eprintln!("[D007] run_parts_start id={id} held_before={held_before} read_again={read_again} part_reads={part_reads} may_refresh={may_refresh} last_refusal={last_refusal:?}");
+            }
             match self.run_parts(&id, &client, segs, fresh, &host, may_refresh, &mut last_refusal).await {
                 PartsEnd::Done | PartsEnd::Stop => return,
-                PartsEnd::Fallback => break,
+                PartsEnd::Fallback => {
+                    #[cfg(test)]
+                    if std::env::var_os("MAGLEV_TRACE_EXPIRY").is_some() && share {
+                        let held_now = self.update(&id, |r, _| r.held).unwrap_or(0);
+                        eprintln!("[D007] run_parts_fallback id={id} held_before={held_before} held_now={held_now} read_again={read_again} part_reads={part_reads} last_refusal={last_refusal:?}");
+                    }
+                    break;
+                }
                 // A part got a web page: the link now leads to a page. The split layout stays on disk, so a new link
                 // goes on from every part's own offset. No status is kept, so the wait reads as an expired link.
                 PartsEnd::Page => {
@@ -316,10 +327,15 @@ impl Downloads {
                     // saved layout. A run that moved bytes first may do this again next time, and does not count
                     // against the cap: a long download outlives many addresses, only a run that got nowhere is a
                     // refusal for good.
-                    let moved = self.update(&id, |r, _| r.held).unwrap_or(0) > held_before;
+                    let held_after = self.update(&id, |r, _| r.held).unwrap_or(0);
+                    let moved = held_after > held_before;
                     read_again = !moved;
                     if !moved {
                         part_reads += 1;
+                    }
+                    #[cfg(test)]
+                    if std::env::var_os("MAGLEV_TRACE_EXPIRY").is_some() {
+                        eprintln!("[D007] run_parts_expired id={id} held_before={held_before} held_after={held_after} moved={moved} read_again={read_again} part_reads={part_reads} last_refusal={last_refusal:?}");
                     }
                     self.update(&id, |_, l| l.direct = None);
                     if self.state_of(&id) != Some(State::Downloading) {

@@ -33,9 +33,14 @@ enum Kind {
     PageOnResumeAll(usize),
     /// A part request (a closed range) that starts at this offset answers 404 on every address; anything else is served.
     PartGone(usize),
+    /// Like `PartGone`, but delays the refusal so a healthy sibling writes bytes before the 404 arrives.
+    PartGoneDelayed(usize),
     /// Each address serves this many part requests (closed ranges, each after a short pause so the part that is
     /// served has written its bytes) and then answers 404, as a signed address that runs out does.
     PartsExpire(u32),
+    /// Like `PartsExpire(1)`, except the target offset yields briefly before competing so it deterministically
+    /// loses concurrent races and reports 404 before other losers, yet succeeds if requested first alone.
+    PartsExpireLosesRaces(usize),
     /// Like `PageOnResumeAll`, but the page comes as a 206 with a `Content-Range`.
     PartialPageOnResumeAll(usize),
 }
@@ -110,12 +115,6 @@ async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
         let log = host.log.lock().unwrap();
         log[..log.len() - 1].iter().any(|l| l.starts_with("1 bytes=") && l.ends_with('-') && !l.starts_with("1 bytes=0-"))
     };
-    let n = {
-        let mut u = host.uses.lock().unwrap();
-        let n = u.entry(gen).or_insert(0);
-        *n += 1;
-        *n
-    };
     let start = range
         .as_deref()
         .and_then(|r| r.strip_prefix("bytes="))
@@ -123,13 +122,25 @@ async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
         .and_then(|n| n.parse::<usize>().ok())
         .unwrap_or(0);
     let end = range.as_deref().and_then(|r| r.rsplit('-').next()).and_then(|n| n.parse::<usize>().ok());
+    if let Kind::PartsExpireLosesRaces(target) = host.kind {
+        if end.is_some() && start == target {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }
+    let n = {
+        let mut u = host.uses.lock().unwrap();
+        let n = u.entry(gen).or_insert(0);
+        *n += 1;
+        *n
+    };
     let (refuse, cut) = match host.kind {
         Kind::RefuseFirst => (gen == 1, len),
         Kind::RefuseAll => (true, len),
         Kind::OneUseEach(chunk) => (n > 1, chunk),
         Kind::BareExpiresAtEnd => (gen == 1 && resumed_on_first, len),
-        Kind::PartGone(at) => (end.is_some() && start == at, len),
+        Kind::PartGone(at) | Kind::PartGoneDelayed(at) => (end.is_some() && start == at, len),
         Kind::PartsExpire(k) => (end.is_some() && n > k, len),
+        Kind::PartsExpireLosesRaces(_) => (end.is_some() && n > 1, len),
         Kind::PageOnResumeFirst(chunk) | Kind::PageOnResumeAll(chunk) | Kind::PartialPageOnResumeAll(chunk) => (false, chunk),
     };
     let page = match host.kind {
@@ -149,10 +160,24 @@ async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
         return sock.shutdown().await;
     }
     if refuse {
-        if matches!(host.kind, Kind::PartsExpire(_)) {
-            tokio::time::sleep(Duration::from_millis(300)).await;
+        match host.kind {
+            Kind::PartsExpire(_) => tokio::time::sleep(Duration::from_millis(300)).await,
+            Kind::PartsExpireLosesRaces(target) if start != target => tokio::time::sleep(Duration::from_millis(300)).await,
+            Kind::PartGoneDelayed(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            _ => {}
         }
-        let status = if matches!(host.kind, Kind::OneUseEach(_) | Kind::PartGone(_) | Kind::PartsExpire(_)) { "404 Not Found" } else { "403 Forbidden" };
+        let status = if matches!(
+            host.kind,
+            Kind::OneUseEach(_)
+                | Kind::PartGone(_)
+                | Kind::PartGoneDelayed(_)
+                | Kind::PartsExpire(_)
+                | Kind::PartsExpireLosesRaces(_)
+        ) {
+            "404 Not Found"
+        } else {
+            "403 Forbidden"
+        };
         sock.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await?;
         return sock.shutdown().await;
     }
@@ -446,6 +471,35 @@ async fn many_expiries_on_a_working_address_never_drop_the_split() {
         let whole = log.iter().filter(|l| l.as_str() == format!("{gen} -")).count();
         assert!(whole <= 1, "address {gen} asked for the whole file: {log:?}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_part_beside_a_working_sibling_still_falls_back_within_the_cap() {
+    let id = "sharePartGoneDly01";
+    let len = 8 * 1024 * 1024;
+    let (dir, host) = (tmpdir("part-gone-delayed"), serve_len(id, Kind::PartGoneDelayed(len / 2), len).await);
+    let d = build(&dir);
+    d.add(&link(id), r#"{"segments":2}"#).unwrap();
+    let snap = wait_until(&d, &["finished", "error"]).await;
+    assert_eq!(snap["state"], "finished", "{snap}");
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), body_of(len));
+    assert!(reads(&host) <= 1 + super::transfer::MAX_PART_READS as usize, "{} reads: {:?}", reads(&host), host.log.lock().unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_segment_losing_concurrent_expiry_races_keeps_the_split() {
+    let id = "sharePartsLoseRc01";
+    let len = 8 * 1024 * 1024;
+    let (dir, host) = (tmpdir("parts-lose-race"), serve_len(id, Kind::PartsExpireLosesRaces(len / 2), len).await);
+    let d = build(&dir);
+    d.add(&link(id), r#"{"segments":8}"#).unwrap();
+    let snap = wait_until(&d, &["finished", "error"]).await;
+    assert_eq!(snap["state"], "finished", "{snap} {:?}", host.log.lock().unwrap());
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), body_of(len));
+    assert!(reads(&host) > 1 + super::transfer::MAX_PART_READS as usize, "{} reads", reads(&host));
+    assert!(d.inner.lock().records.values().all(|r| !r.split_off), "the split was dropped: {:?}", host.log.lock().unwrap());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
