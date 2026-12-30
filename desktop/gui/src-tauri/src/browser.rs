@@ -1,21 +1,48 @@
 use tauri::Url;
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[path = "browser_input.rs"]
 pub mod input;
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[path = "browser_filters.rs"]
 pub mod filters;
+
+#[path = "browser_sites.rs"]
+pub mod sites;
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#[path = "browser_provenance.rs"]
+pub mod provenance;
 
 #[cfg(target_os = "linux")]
 #[path = "browser_linux.rs"]
 mod native;
 
+#[cfg(all(target_os = "windows", feature = "windows-browser-exp"))]
+#[path = "browser_windows.rs"]
+mod native;
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub const UNSAFE_WEBVIEW2_ENV_VARS: [&str; 4] = [
+    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+    "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+    "WEBVIEW2_USER_DATA_FOLDER",
+    "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER",
+];
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub fn check_webview2_env_vars(present: &[(&str, bool)]) -> Result<(), String> {
+    for &(var, is_set) in present {
+        if is_set && UNSAFE_WEBVIEW2_ENV_VARS.contains(&var) {
+            return Err(format!("Refusing isolated browser while {var} is set"));
+        }
+    }
+    Ok(())
+}
+
 pub fn close_if_open(app: &tauri::AppHandle) {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(target_os = "windows", feature = "windows-browser-exp")))]
     let _ = app.run_on_main_thread(native::close_if_open);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", all(target_os = "windows", feature = "windows-browser-exp"))))]
     let _ = app;
 }
 
@@ -31,6 +58,7 @@ pub fn trusted(url: &Url) -> bool {
 #[tauri::command]
 pub fn supported() -> bool {
     cfg!(target_os = "linux")
+        || cfg!(all(target_os = "windows", feature = "windows-browser-exp"))
 }
 
 #[tauri::command]
@@ -38,9 +66,9 @@ pub fn browse(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "main" {
         return Err("Trusted window required".into());
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(target_os = "windows", feature = "windows-browser-exp")))]
     return native::open(window);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", all(target_os = "windows", feature = "windows-browser-exp"))))]
     Err("Isolated browsing unavailable".into())
 }
 
@@ -175,5 +203,14 @@ mod tests {
         );
         assert!(review_banner_text("file:///etc/passwd").is_none());
         assert_eq!(sanitize_title("Hi\u{202e}there\n!"), "Hithere!");
+    }
+
+    #[test]
+    fn webview2_env_guard_rejects_unsafe_overrides() {
+        assert!(check_webview2_env_vars(&[("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", false)]).is_ok());
+        assert!(check_webview2_env_vars(&[("UNRELATED_VAR", true)]).is_ok());
+        for var in UNSAFE_WEBVIEW2_ENV_VARS {
+            assert!(check_webview2_env_vars(&[(var, true)]).is_err(), "{var}");
+        }
     }
 }

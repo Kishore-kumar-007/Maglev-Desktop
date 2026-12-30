@@ -69,7 +69,7 @@ async function probe() {
   const verdict = 'Notification' in window ? await Notification.requestPermission() : 'unsupported';
   await fetch('/probe/permission-' + verdict);
 }
-const bridge = window.__TAURI_INTERNALS__ || window.ipc || window.webkit?.messageHandlers?.ipc;
+const bridge = window.__TAURI_INTERNALS__ || window.__TAURI__ || window.ipc || window.webkit?.messageHandlers?.ipc || window.chrome?.webview;
 const result = bridge ? 'present' : 'absent';
 document.body.append(location.pathname + ' / Native bridge: ' + result);
 fetch('/probe/' + result);

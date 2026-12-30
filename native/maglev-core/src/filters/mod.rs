@@ -359,6 +359,23 @@ pub fn check_with(engine: &Engine, url: &str, source: &str, kind: &str, method: 
     }
 }
 
+/// Isolated, immutable network-only filter engine for desktop browser request interception.
+pub struct NetworkEngine {
+    engine: Arc<Engine>,
+}
+
+impl NetworkEngine {
+    pub fn compile(text: &str) -> Self {
+        Self {
+            engine: Arc::new(compile_texts(&[("maglev", text, "standard")])),
+        }
+    }
+
+    pub fn check(&self, url: &str, source: &str, kind: &str, method: &str) -> i32 {
+        check_with(&self.engine, url, source, kind, method)
+    }
+}
+
 /// One request against the engine in use.
 pub fn check(url: &str, source: &str, kind: &str, method: &str) -> i32 {
     match ACTIVE.load_full() {

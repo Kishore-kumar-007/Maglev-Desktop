@@ -44,7 +44,7 @@ struct BrowserState {
     host: WebviewWindow,
     context: WebContext,
     tabs: Notebook,
-    sites: Option<Rc<sites::Sites>>,
+    sites: Option<Rc<super::sites::Sites>>,
     filter_dir: Option<PathBuf>,
     compiled_filter: RefCell<Option<CompiledFilter>>,
     managers: RefCell<Vec<glib::WeakRef<UserContentManager>>>,
@@ -198,7 +198,7 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
         .path()
         .app_config_dir()
         .ok()
-        .and_then(|p| sites::Sites::load(p.join("sites.json")));
+        .and_then(|p| super::sites::Sites::load(p.join("sites.json")));
     let filter_dir = sites
         .as_ref()
         .and_then(|s| s.config_dir())
@@ -608,7 +608,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     let library = state
         .sites
         .as_ref()
-        .map(|s| s.attach(&bar, &state.window, &view, &status).downgrade());
+        .map(|s| sites::attach(s, &bar, &state.window, &view, &status).downgrade());
     if library.is_none() {
         status.set_text("Site library unavailable")
     }

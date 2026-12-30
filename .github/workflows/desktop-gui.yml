@@ -123,6 +123,79 @@ jobs:
           path: desktop-gui-package/
           retention-days: 7
           if-no-files-found: error
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        if: runner.os == 'Windows'
+        id: setup-python-win
+        with:
+          python-version: '3.12'
+          architecture: 'x64'
+      - name: Build experimental Windows WebView2 host and downloadable test bundle
+        if: runner.os == 'Windows'
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          PYTHON: ${{ steps.setup-python-win.outputs.python-path }}
+        run: |
+          cargo test --release --locked --manifest-path desktop/gui/src-tauri/Cargo.toml --features custom-protocol,windows-browser-exp browser::
+          cargo build --release --locked --manifest-path desktop/gui/src-tauri/Cargo.toml --features custom-protocol,windows-browser-exp
+          exp_bin="desktop/gui/src-tauri/target/release/maglev-desktop.exe"
+          test -s "$exp_bin"
+          norm_bin="desktop-gui-package/maglev-desktop-windows-x86_64.exe"
+          exp_name="maglev-desktop-windows-x86_64-webview2-exp.exe"
+          pack="windows-webview2-test"
+          rm -rf "$pack" && mkdir -p "$pack"
+          cp "$norm_bin" "$pack/maglev-desktop-windows-x86_64.exe"
+          cp "$exp_bin" "$pack/$exp_name"
+          cp scripts/desktop/browser/fixture.py "$pack/"
+          cp scripts/desktop/browser/verify-windows-webview2.py "$pack/"
+          cp scripts/desktop/browser/run-webview2-tests.ps1 "$pack/"
+          cp scripts/desktop/browser/WINDOWS-CHECKLIST.md "$pack/"
+          cp desktop-gui-package/runtime-deps.txt "$pack/"
+          {
+            echo "commit=$GITHUB_SHA"
+            echo "host=$HOST_TRIPLE"
+            echo "normal_binary=maglev-desktop-windows-x86_64.exe"
+            echo "normal_bytes=$(wc -c < "$norm_bin" | tr -d '[:space:]')"
+            echo "experimental_binary=$exp_name"
+            echo "experimental_bytes=$(wc -c < "$exp_bin" | tr -d '[:space:]')"
+            echo "experimental_features=custom-protocol,windows-browser-exp"
+            echo "default_windows_browser=disabled"
+            echo "hosted_verification_level=compile_and_policy_tests_only"
+            rustc -Vv
+            cargo -V
+          } > "$pack/build.txt"
+          {
+            echo "webview2_exp_bytes=$(wc -c < "$exp_bin" | tr -d '[:space:]')"
+            echo "windows_webview2_bundle=windows-webview2-test"
+            echo "windows_interactive_runtime=NOT_RUN_ON_HOSTED_CI"
+          } >> desktop-report.txt
+          "$PYTHON" "$pack/verify-windows-webview2.py" --downloads "$RUNNER_TEMP" --self-test | tee -a desktop-report.txt
+          pwsh -NoProfile -Command '
+            $keys = @(
+              "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+              "HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+            )
+            $ver = $null
+            foreach ($k in $keys) {
+              if (Test-Path $k) {
+                $pv = (Get-ItemProperty $k -ErrorAction SilentlyContinue).pv
+                if ($pv) { $ver = $pv; break }
+              }
+            }
+            Add-Content -Path desktop-report.txt -Value ("hosted_webview2_runtime=" + ($(if ($ver) { $ver } else { "absent" })))
+            Add-Type -AssemblyName System.Drawing
+            $ico = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path "windows-webview2-test/maglev-desktop-windows-x86_64-webview2-exp.exe").Path)
+            Add-Content -Path desktop-report.txt -Value ("pe_icon_present=" + ($null -ne $ico))
+            if ($ico) { $ico.Dispose() }
+          '
+          (cd "$pack" && sha256sum maglev-desktop-windows-x86_64.exe "$exp_name" fixture.py verify-windows-webview2.py run-webview2-tests.ps1 WINDOWS-CHECKLIST.md build.txt runtime-deps.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Upload downloadable Windows WebView2 test bundle
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-windows-webview2-test-${{ github.sha }}-${{ github.run_attempt }}
+          path: windows-webview2-test/
+          retention-days: 7
+          if-no-files-found: error
       - name: Summarize GUI checks
         if: always() && hashFiles('desktop-report.txt') != ''
         run: |

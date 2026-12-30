@@ -301,6 +301,79 @@ pub fn compile_rules(
     }
 }
 
+pub fn is_host_excepted(raw: &str, exceptions: &[String]) -> bool {
+    let Some(host) = super::web(raw).and_then(|u| u.host_str().and_then(normalize_exception_host))
+    else {
+        return false;
+    };
+    exceptions
+        .iter()
+        .any(|e| host == *e || host.ends_with(&format!(".{e}")))
+}
+
+/// Cross-platform network-only adblock-rust filter engine (used by Windows WebView2
+/// `WebResourceRequested`). Never injects cosmetic CSS or scriptlets into remote pages.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub struct NetworkRuleSet {
+    engine: Option<maglev_core::filters::NetworkEngine>,
+    pub stats: FilterStats,
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+impl NetworkRuleSet {
+    pub fn should_block(&self, url: &str, source_url: &str, resource_type: &str, method: &str) -> bool {
+        let Some(engine) = self.engine.as_ref() else {
+            return false;
+        };
+        engine.check(url, source_url, resource_type, method) == maglev_core::filters::BLOCK
+    }
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub fn compile_network_rules(include_defaults: bool, custom_rules: &[String]) -> NetworkRuleSet {
+    let mut accepted = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut skipped = 0usize;
+    let mut process = |line: &str| {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('!') || t.starts_with("[Adblock") {
+            return;
+        }
+        if t.len() > 512 || !seen.insert(t.to_string()) {
+            return;
+        }
+        // Network-only engine: honestly skip cosmetic, procedural, and scriptlet rules.
+        if t.contains("##") || t.contains("#@#") || t.contains("#?#") || t.contains("+js(") {
+            skipped += 1;
+            return;
+        }
+        let check = maglev_core::filters::inspect_texts(t, "standard", None);
+        if check.bad_lines > 0 || check.rules == 0 {
+            skipped += 1;
+            return;
+        }
+        accepted.push(t.to_string());
+    };
+    if include_defaults {
+        for line in DEFAULT_FIXES.lines() {
+            process(line);
+        }
+    }
+    for line in custom_rules.iter().take(MAX_CUSTOM_RULES) {
+        process(line);
+    }
+    let compiled = accepted.len();
+    let engine = if accepted.is_empty() {
+        None
+    } else {
+        Some(maglev_core::filters::NetworkEngine::compile(&accepted.join("\n")))
+    };
+    NetworkRuleSet {
+        engine,
+        stats: FilterStats { compiled, skipped },
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub mod native {
     use glib::translate::ToGlibPtr;
@@ -460,5 +533,24 @@ mod tests {
         assert_eq!(normalize_exception_host("127.0.0.1:8080"), Some("127.0.0.1".into()));
         assert_eq!(normalize_exception_host("bad host with spaces"), None);
         assert_eq!(normalize_exception_host(""), None);
+    }
+
+    #[test]
+    fn network_ruleset_blocks_honestly_and_respects_third_party() {
+        let custom = vec![
+            "/blocked-ad.js".into(),
+            "||tracker.example.net^$script,third-party".into(),
+            "example.org##.ad-box".into(),
+            "invalid$$$$rule[[[".into(),
+        ];
+        let set = compile_network_rules(false, &custom);
+        assert_eq!(set.stats.compiled, 2);
+        assert_eq!(set.stats.skipped, 2);
+        assert!(set.should_block("http://127.0.0.1:9000/blocked-ad.js", "http://127.0.0.1:9000/content-test", "script", "GET"));
+        assert!(!set.should_block("http://127.0.0.1:9000/allowed.js", "http://127.0.0.1:9000/content-test", "script", "GET"));
+        assert!(set.should_block("https://tracker.example.net/a.js", "https://example.org/page", "script", "GET"));
+        assert!(!set.should_block("https://tracker.example.net/a.js", "https://tracker.example.net/page", "script", "GET"));
+        assert!(is_host_excepted("http://127.0.0.1:9000/content-test", &["127.0.0.1".into()]));
+        assert!(!is_host_excepted("http://127.0.0.2:9000/content-test", &["127.0.0.1".into()]));
     }
 }
