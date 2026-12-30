@@ -1,0 +1,58 @@
+name: Linux compatibility
+description: Report Linux build, display or runtime problems.
+title: '[Desktop] '
+labels:
+- bug
+body:
+- type: markdown
+  attributes:
+    value: This report is public. No sensitive URLs, cookies, credentials, magnet links, tracker passkeys, IP addresses, personal files or private paths. Check screenshots and logs. Follow SECURITY.md for vulnerabilities.
+- type: input
+  id: revision
+  attributes:
+    label: Version or commit
+    description: Identify the desktop build or source revision.
+  validations:
+    required: true
+- type: input
+  id: system
+  attributes:
+    label: Operating system and environment
+    description: Include version, architecture and desktop environment if relevant.
+  validations:
+    required: true
+- type: textarea
+  id: context
+  attributes:
+    label: Context
+    description: Distribution, desktop, Wayland or X11, WebKitGTK version and scaling
+  validations:
+    required: true
+- type: textarea
+  id: steps
+  attributes:
+    label: Steps to reproduce
+    description: Give numbered steps with synthetic data.
+  validations:
+    required: true
+- type: textarea
+  id: expected
+  attributes:
+    label: Expected behavior
+    description: What should happen?
+  validations:
+    required: true
+- type: textarea
+  id: actual
+  attributes:
+    label: Current behavior
+    description: What happens instead? Include frequency or impact.
+  validations:
+    required: true
+- type: textarea
+  id: evidence
+  attributes:
+    label: Sanitized logs and screenshots
+    description: Optional. Remove identifying details, request headers and query strings before sharing.
+  validations:
+    required: false

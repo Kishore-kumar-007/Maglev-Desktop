@@ -1,6 +1,6 @@
 ## Maglev Desktop • shared instructions for Codex and Antigravity
 
-For desktop work start with [handoff](docs/desktop/HANDOFF.md), the active row in [tasks](docs/desktop/TASKS.md) and the applicable upstream rules below. First setup follows [Phase 0](docs/desktop/START.md). Desktop planning lives in docs/desktop. The Android branch, UI and release conventions below apply to Android. Preserve its contracts, tests, licensing and signing boundaries.
+For a public desktop overview read [project context](docs/desktop/PROJECT_CONTEXT.md). For work in the shared maintainer checkout start with [handoff](docs/desktop/HANDOFF.md), the active row in [tasks](docs/desktop/TASKS.md) and the applicable upstream rules below. First setup follows [Phase 0](docs/desktop/START.md). Desktop planning lives in docs/desktop. The Android branch, UI and release conventions below apply to Android. Preserve its contracts, tests, licensing and signing boundaries.
 
 - One local clone, one writer. Before taking over, confirm the previous agent has stopped editing. Inspect git status --short --branch, both staged and unstaged diffs, untracked files and recent commits. Reconcile stale notes against disk. Preserve unfinished and unrelated work.
 - Record the active task and intended check before editing. At each meaningful checkpoint record changed paths, results, unresolved errors and one exact next action. Keep the handoff short. Never rely on chat history or a final message at quota exhaustion.

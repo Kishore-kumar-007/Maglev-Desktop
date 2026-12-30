@@ -1,33 +1,58 @@
-name: Feature request
-description: Something Maglev should do that it doesn't.
-labels: [enhancement]
+name: Desktop feature request
+description: Explain a desktop workflow and the outcome you need.
+title: '[Desktop] '
+labels:
+- enhancement
 body:
-  - type: markdown
-    attributes:
-      value: Check [existing issues](https://github.com/Kaos599/Maglev/issues) first. It may already be planned.
-  - type: textarea
-    id: problem
-    attributes:
-      label: What you're trying to do
-      description: The task, not the solution. "I want to download a whole season at once" works better than "add a button".
-    validations:
-      required: true
-  - type: textarea
-    id: today
-    attributes:
-      label: How you do it today
-      description: With Maglev or another app, if at all.
-  - type: textarea
-    id: idea
-    attributes:
-      label: Your idea, if you have one
-  - type: textarea
-    id: states
-    attributes:
-      label: What states does it move through?
-      description: Optional. The steps the feature goes through and what moves it along, including what happens if you leave the app or Android closes it. A list is fine.
-      placeholder: |
-        Downloading → you tap Pause → Paused
-        Paused → you tap Resume → Downloading
-        Downloading → Wi-Fi drops and "Wi-Fi only" is on → Waiting for Wi-Fi
-        Android closes Maglev while Downloading → what should happen?
+- type: markdown
+  attributes:
+    value: This report is public. No sensitive URLs, cookies, credentials, magnet links, tracker passkeys, IP addresses, personal files or private paths. Check screenshots and logs. Follow SECURITY.md for vulnerabilities.
+- type: input
+  id: revision
+  attributes:
+    label: Version or commit
+    description: Identify the desktop build or source revision.
+  validations:
+    required: true
+- type: input
+  id: system
+  attributes:
+    label: Operating system and environment
+    description: Include version, architecture and desktop environment if relevant.
+  validations:
+    required: true
+- type: textarea
+  id: context
+  attributes:
+    label: Context
+    description: Use case, constraints and alternatives tried
+  validations:
+    required: true
+- type: textarea
+  id: steps
+  attributes:
+    label: Current workflow
+    description: Give numbered steps with synthetic data.
+  validations:
+    required: true
+- type: textarea
+  id: expected
+  attributes:
+    label: Expected behavior
+    description: What should happen?
+  validations:
+    required: true
+- type: textarea
+  id: actual
+  attributes:
+    label: Current behavior
+    description: What happens instead? Include frequency or impact.
+  validations:
+    required: true
+- type: textarea
+  id: evidence
+  attributes:
+    label: Sanitized logs and screenshots
+    description: Optional. Remove identifying details, request headers and query strings before sharing.
+  validations:
+    required: false

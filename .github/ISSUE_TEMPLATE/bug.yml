@@ -1,73 +1,58 @@
-name: Bug report
-description: Something in Maglev doesn't work the way it should.
-labels: [bug]
+name: Desktop bug
+description: Report a reproducible problem in the GUI or CLI.
+title: '[Desktop] '
+labels:
+- bug
 body:
-  - type: markdown
-    attributes:
-      value: |
-        Thanks for reporting. If you opened this from Maglev (About → Report a bug), the version and device fields are already filled in.
-        Please don't paste magnet links or addresses of pages you were downloading from unless they're needed to reproduce the bug.
-  - type: input
-    id: version
-    attributes:
-      label: Maglev version
-      description: Settings → About.
-      placeholder: "0.22"
-    validations:
-      required: true
-  - type: input
-    id: android
-    attributes:
-      label: Android version
-      placeholder: "15"
-    validations:
-      required: true
-  - type: input
-    id: device
-    attributes:
-      label: Phone
-      placeholder: "Pixel 8"
-    validations:
-      required: true
-  - type: dropdown
-    id: install
-    attributes:
-      label: Installed from
-      options:
-        - GitHub release
-        - Obtainium
-        - Maglev F-Droid repo
-        - Built from source
-        - Other
-    validations:
-      required: true
-  - type: textarea
-    id: steps
-    attributes:
-      label: What you did
-      description: The steps, one per line, so someone else can repeat them.
-      placeholder: |
-        1. Opened Search and typed "big buck bunny"
-        2. Tapped the first result
-        3. Tapped Add
-    validations:
-      required: true
-  - type: textarea
-    id: expected
-    attributes:
-      label: What you expected
-    validations:
-      required: true
-  - type: textarea
-    id: actual
-    attributes:
-      label: What happened instead
-      description: Screenshots help. Drag them into this box.
-    validations:
-      required: true
-  - type: textarea
-    id: crash
-    attributes:
-      label: Crash log
-      description: If Maglev crashed, open Settings → About → Copy crash report, and paste it here.
-      render: text
+- type: markdown
+  attributes:
+    value: This report is public. No sensitive URLs, cookies, credentials, magnet links, tracker passkeys, IP addresses, personal files or private paths. Check screenshots and logs. Follow SECURITY.md for vulnerabilities.
+- type: input
+  id: revision
+  attributes:
+    label: Version or commit
+    description: Identify the desktop build or source revision.
+  validations:
+    required: true
+- type: input
+  id: system
+  attributes:
+    label: Operating system and environment
+    description: Include version, architecture and desktop environment if relevant.
+  validations:
+    required: true
+- type: textarea
+  id: context
+  attributes:
+    label: Context
+    description: Workspace, action and input type
+  validations:
+    required: true
+- type: textarea
+  id: steps
+  attributes:
+    label: Steps to reproduce
+    description: Give numbered steps with synthetic data.
+  validations:
+    required: true
+- type: textarea
+  id: expected
+  attributes:
+    label: Expected behavior
+    description: What should happen?
+  validations:
+    required: true
+- type: textarea
+  id: actual
+  attributes:
+    label: Current behavior
+    description: What happens instead? Include frequency or impact.
+  validations:
+    required: true
+- type: textarea
+  id: evidence
+  attributes:
+    label: Sanitized logs and screenshots
+    description: Optional. Remove identifying details, request headers and query strings before sharing.
+  validations:
+    required: false

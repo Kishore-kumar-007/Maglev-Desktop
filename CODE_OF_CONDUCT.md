@@ -1,6 +1,6 @@
 # Code of conduct
 
-Maglev's issues, pull requests and discussions are for building a download app together. People come from many countries and many levels of experience, and English is not everyone's first language. Treat them the way you would want to be treated when you are new and asking a basic question.
+Maglev Desktop welcomes people with different backgrounds and levels of experience. Discuss the work respectfully and give newcomers room to ask basic questions.
 
 ## Expected
 
@@ -20,7 +20,7 @@ Maglev's issues, pull requests and discussions are for building a download app t
 
 ## Reporting
 
-[Open a conduct report](https://github.com/Kaos599/Maglev/issues/new?template=conduct.yml) that links to the comment, thread or pull request. Describe what happened, but don't repeat the abuse itself.
+Use GitHub’s reporting tools on the relevant content. Avoid repeating abuse, identifying a person publicly or attaching private correspondence. This fork has no verified private conduct inbox. Do not route desktop moderation to the Android maintainer.
 
 ## What happens
 

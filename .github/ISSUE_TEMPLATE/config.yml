@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Security problem
-    url: https://github.com/Kaos599/Maglev/security/advisories/new
-    about: Report a security problem privately instead of opening a public issue.
-  - name: Privacy policy
-    url: https://harshdayal.dev/maglev/privacy
-    about: What Maglev sends where.
+  - name: Security reporting guidance
+    url: https://github.com/Kishore-kumar-007/Maglev-Desktop/blob/desktop-dev/SECURITY.md
+    about: Read the policy before disclosing a vulnerability. Never post sensitive details in public.
+  - name: Original Android project
+    url: https://github.com/Kaos599/Maglev
+    about: Android-only questions belong with the original project. Check its contribution guidelines first.
