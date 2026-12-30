@@ -489,6 +489,7 @@ impl Downloads {
         fresh: bool,
         typed_host: &str,
         may_refresh: bool,
+        last_refusal: &mut Option<(u64, u32)>,
     ) -> PartsEnd {
         let Some((folder, name, total, validator, url, limit, has_direct, origin)) = self.update(id, |r, l| {
             (
@@ -697,7 +698,20 @@ impl Downloads {
                                 }
                             }
                             SegEnd::Fallback => break Outcome::Fallback,
-                            SegEnd::Expired => break Outcome::Expired,
+                            SegEnd::Expired => {
+                                // Other lanes may advance while this same byte is refused
+                                // across refreshed addresses. Bound that case independently.
+                                let pos = shared.snapshot()[idx].pos;
+                                let reads = match *last_refusal {
+                                    Some((prev, count)) if prev == pos => count,
+                                    _ => 0,
+                                };
+                                if reads >= super::transfer::MAX_PART_READS {
+                                    break Outcome::Fallback;
+                                }
+                                *last_refusal = Some((pos, reads + 1));
+                                break Outcome::Expired;
+                            }
                             SegEnd::Page => break Outcome::Page,
                             SegEnd::Fatal(ev) => break Outcome::Event(ev),
                             SegEnd::Exhausted => break Outcome::Event(Event::Transient { attempts: MAX_ATTEMPTS }),

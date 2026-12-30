@@ -286,6 +286,7 @@ impl Downloads {
         // good while the others move bytes would otherwise read the link again after every run; past the cap a
         // refused part is judged as on any link, so the download goes on over fewer connections.
         let mut part_reads = 0u32;
+        let mut last_refusal = None;
         loop {
             if share {
                 match self.direct_or_wait(&id, &client).await {
@@ -301,7 +302,7 @@ impl Downloads {
             let host = self.update(&id, |r, _| host_of(&r.url)).unwrap_or_default();
             let held_before = self.update(&id, |r, _| r.held).unwrap_or(0);
             let may_refresh = share && !read_again && part_reads < MAX_PART_READS;
-            match self.run_parts(&id, &client, segs, fresh, &host, may_refresh).await {
+            match self.run_parts(&id, &client, segs, fresh, &host, may_refresh, &mut last_refusal).await {
                 PartsEnd::Done | PartsEnd::Stop => return,
                 PartsEnd::Fallback => break,
                 // A part got a web page: the link now leads to a page. The split layout stays on disk, so a new link
