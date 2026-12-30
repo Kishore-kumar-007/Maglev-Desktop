@@ -124,7 +124,9 @@ async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
     let end = range.as_deref().and_then(|r| r.rsplit('-').next()).and_then(|n| n.parse::<usize>().ok());
     if let Kind::PartsExpireLosesRaces(target) = host.kind {
         if end.is_some() && start == target {
-            tokio::time::sleep(Duration::from_millis(30)).await;
+            // Allow the winning sibling enough time on busy CI runners to flush 1 MiB
+            // before target checks `uses` and returns 404 ahead of other losers.
+            tokio::time::sleep(Duration::from_millis(150)).await;
         }
     }
     let n = {
@@ -162,7 +164,7 @@ async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
     if refuse {
         match host.kind {
             Kind::PartsExpire(_) => tokio::time::sleep(Duration::from_millis(300)).await,
-            Kind::PartsExpireLosesRaces(target) if start != target => tokio::time::sleep(Duration::from_millis(300)).await,
+            Kind::PartsExpireLosesRaces(target) if start != target => tokio::time::sleep(Duration::from_millis(400)).await,
             Kind::PartGoneDelayed(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             _ => {}
         }
