@@ -38,6 +38,7 @@ pub struct Rule {
 #[serde(default)]
 pub struct Policy {
     pub offline: bool,
+    pub block_pex: bool,
     pub global: Rate,
     pub jobs: HashMap<String, Rule>,
 }
@@ -76,6 +77,7 @@ impl Policy {
             .get(&h.info_hash().as_string())
             .cloned()
             .unwrap_or_default();
+        h.block_peer_exchange(self.block_pex);
         h.set_ratelimits(rule.rate.limits()?);
         h.set_maglev_no_seed(rule.seed_percent == 0);
         h.set_file_priority_order(rule.first.into_iter().collect());

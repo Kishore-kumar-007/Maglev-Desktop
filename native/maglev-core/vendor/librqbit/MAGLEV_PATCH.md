@@ -506,3 +506,5 @@ Optional SessionOptions::file_gate supplies pinned handles before normal filesys
 Desktop T4 recheck_paused moves validated handles back to the existing initializing state, clears cached piece verification and never resumes peers by itself. Retry from Error requires the same file ownership proof. Reject files that grew beyond metadata length before storage initialization. The optional desktop gate remains unset in the Android constructor.
 
 MD-043 Windows boundary writes open lazy files before sparse marking in both positional write paths, matching Unix creation semantics. Drop the guard before taking the sparse write lock. Reads still never create files.
+
+MD-044 adds a default-off block_pex flag on the shared torrent. The desktop can suppress new outgoing peer lists and ignore received lists without modifying private-torrent restrictions.

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { call } from "./TorrentDialog";
 type Rate = { up: number; down: number };
 type Rule = { rate: Rate; first: number | null; seed_percent: number };
-type Policy = { offline: boolean; global: Rate; jobs: Record<string, Rule> };
+type Policy = { offline: boolean; block_pex: boolean; global: Rate; jobs: Record<string, Rule> };
 const fresh: Rule = { rate: { up: 0, down: 0 }, seed_percent: 0, first: null };
 
 function Rates({ rate, update }: { rate: Rate; update: (r: Rate) => void }) {
@@ -91,6 +91,12 @@ export function TorrentPreferences({
                 Going offline pauses all torrents and cancels metadata requests.
                 Resume manually. Active transfers may upload pieces to peers.
               </small>
+              <label>
+                Exchange peer addresses (PEX)
+                <input type="checkbox" checked={!policy.block_pex}
+                  onChange={(e) => set({ ...policy, block_pex: !e.target.checked })} />
+              </label>
+              <small>Private torrents never exchange peers. Disabling PEX keeps existing connections. Trackers remain enabled.</small>
               <Rates
                 rate={policy.global}
                 update={(global) => set({ ...policy, global })}

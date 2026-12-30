@@ -50,5 +50,5 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-041 | Done | Torrent lifecycle, metrics and policy, verify limits and removal |
 | MD-042 | Done | External checkpoint-bffebb4b5 verified. Both Linux reruns passed. Windows readiness reviewed locally, hosted execution pending. D-006 remains open. |
 | MD-043 | Done | Qualify native torrents, verify Windows boundary writes, hosted artifacts and external recovery |
-| MD-044 | Active | Codex desktop-dev · discovery controls and selection safety, loopback checks |
-| MD-045 | Pending | Native browser isolation and safe LinkGrabber handoff, fixture and GTK checks |
+| MD-044 | PEX verified locally | Codex desktop-dev · discovery controls and selection safety, loopback checks |
+| MD-045 | Active | Native browser isolation and safe LinkGrabber handoff, fixture and GTK checks |

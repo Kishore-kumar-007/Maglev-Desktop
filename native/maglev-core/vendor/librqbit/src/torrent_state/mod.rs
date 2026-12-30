@@ -210,6 +210,7 @@ pub struct ManagedTorrentShared {
     // Read on every chunk the writer sends, so it holds from the finishing piece on, whatever the embedder's
     // own planning loop is doing.
     pub(crate) maglev_no_seed: std::sync::atomic::AtomicBool,
+    pub(crate) block_pex: std::sync::atomic::AtomicBool,
     pub(crate) desktop_opened: std::sync::atomic::AtomicBool,
 
     /// The web seeds (BEP 19) of the torrent.
@@ -312,6 +313,14 @@ impl ManagedTorrent {
     }
 
     /// MAGLEV PATCH (hunk 33): the value `set_maglev_no_seed` last stored.
+    pub fn block_peer_exchange(&self, blocked: bool) {
+        self.shared.block_pex.store(blocked, Ordering::Release);
+    }
+
+    pub fn peer_exchange_blocked(&self) -> bool {
+        self.shared.block_pex.load(Ordering::Acquire)
+    }
+
     pub fn maglev_no_seed(&self) -> bool {
         self.shared.maglev_no_seed.load(Ordering::Acquire)
     }

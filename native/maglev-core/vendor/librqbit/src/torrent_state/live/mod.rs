@@ -1226,6 +1226,9 @@ impl TorrentStateLive {
             }
 
             {
+                if self.shared.block_pex.load(Ordering::Acquire) {
+                    continue;
+                }
                 let live_peers = self.peers.live_outgoing_peers.read();
                 connected.clear();
                 dropped.clear();
@@ -1410,7 +1413,9 @@ impl PeerConnectionHandler for &'_ PeerHandler {
                         self.addr
                     );
                 } else {
-                    self.on_pex_message(pex);
+                    if !self.state.shared.block_pex.load(Ordering::Acquire) {
+                        self.on_pex_message(pex);
+                    }
                 }
             }
             message => {

@@ -1369,6 +1369,7 @@ async fn torrent_selected_magnet_and_staging() {
     assert_eq!(h.stats().progress_bytes, 0);
     let mut policy = db.torrent_policy();
     policy.offline = true;
+    policy.block_pex = true;
     policy.global.down = 2048;
     policy.jobs.insert(
         hash.clone(),
@@ -1394,6 +1395,7 @@ async fn torrent_selected_magnet_and_staging() {
     let path = out.join("selected/nested/one.bin");
     assert_eq!(fs::read(&path).unwrap(), data);
     assert!(!out.join("selected/other.bin").exists());
+    assert!(h.peer_exchange_blocked());
     assert!(h.maglev_no_seed());
     let mut policy = db.torrent_policy();
     policy.jobs.get_mut(hash).unwrap().seed_percent = 100;
@@ -1449,6 +1451,7 @@ async fn torrent_selected_magnet_and_staging() {
     db.shutdown().await.unwrap();
     drop(db);
     let db = open();
+    assert!(db.torrent_policy().block_pex);
     assert_eq!(db.torrent_policy().jobs[hash].rate.up, 128);
     let s = db.torrent_session().await.unwrap();
     let h = s.get(TorrentIdOrHash::Id(id)).unwrap();
