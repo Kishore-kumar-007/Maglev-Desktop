@@ -13,7 +13,18 @@ impl Bridge {
     async fn view(&self, d: &Desktop) -> Value {
         let mut seq = self.sequence.lock().await;
         *seq += 1;
-        json!({"seq":*seq,"rows":d.torrent_rows(),"loaded":d.torrents_initialized(),"saved":d.state_dir().join("torrents/session.json").exists()})
+        let loaded = d.torrents_initialized();
+        // A removed final record leaves an empty JSON database. Keep the
+        // explicit restore action for unreadable databases to surface errors.
+        let saved = !loaded && {
+            let path = d.state_dir().join("torrents/session.json");
+            path.exists()
+                && std::fs::read(&path)
+                    .ok()
+                    .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+                    .is_none_or(|v| v["torrents"].as_object().is_none_or(|m| !m.is_empty()))
+        };
+        json!({"seq":*seq,"rows":d.torrent_rows(),"loaded":loaded,"saved":saved})
     }
     fn notify(&self, app: tauri::AppHandle, d: &Arc<Desktop>) {
         self.wake.notify_one();
@@ -147,7 +158,11 @@ pub(super) async fn torrent(
         }
         File | Resolve { .. } => {
             let preview = if let Resolve { uri } = request {
-                d.resolve_magnet(uri).await?
+                let result = d.resolve_magnet(uri).await;
+                // Resolution can restore paused jobs even if the magnet
+                // turns out to be a duplicate or resolution is cancelled.
+                b.notify(app.clone(), &d);
+                result?
             } else {
                 let Some(path) = app
                     .dialog()
@@ -184,9 +199,13 @@ pub(super) async fn torrent(
                 .ok_or("Preview expired. Inspect again.")?
                 .1
                 .clone();
-            let id = d.stage_torrent(&preview, &parent, &folder, indices).await?;
-            b.preview.lock().await.take();
+            let result = d.stage_torrent(&preview, &parent, &folder, indices).await;
             b.notify(app, &d);
+            let id = result?;
+            let mut current = b.preview.lock().await;
+            if current.as_ref().is_some_and(|(key, _)| *key == token) {
+                current.take();
+            }
             return Ok(json!(id));
         }
         Details { id } => return d.torrent_details(id),

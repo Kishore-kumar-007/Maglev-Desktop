@@ -73,8 +73,8 @@ function value(r: Row, k: Col) {
       ? (r.done / r.size) * 100
       : null
     : k === "ratio"
-      ? r.done && r.uploaded != null
-        ? r.uploaded / r.done
+      ? r.size && r.uploaded != null
+        ? r.uploaded / r.size
         : null
       : r[k];
 }
@@ -122,7 +122,7 @@ export function Torrents({
     down: number;
     up: number;
   }) => void;
-  incoming: string;
+  incoming: string | null | undefined;
   clear: () => void;
 }) {
   const [view, set] = useState<View>({
@@ -187,14 +187,14 @@ export function Torrents({
     };
   }, []);
   useEffect(() => {
-    if (active && incoming) {
+    if (active && incoming !== undefined) {
       open(incoming);
       clear();
     }
     if (!active) pop(undefined);
   }, [active, incoming]);
   const rows = view.rows
-    .filter((r) => r.name?.toLowerCase().includes(query.toLowerCase()))
+    .filter((r) => (r.name || r.hash).toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => {
       const x = value(a, sort),
         y = value(b, sort);
@@ -442,7 +442,7 @@ export function Torrents({
                     ) : k === "name" ? (
                       <div className="cell">
                         <Network />
-                        <span>{t.name}</span>
+                        <span>{t.name || t.hash}</span>
                       </div>
                     ) : (
                       display(t, k)
@@ -521,6 +521,8 @@ export function Torrents({
                       Ratio: display(r, "ratio"),
                       ETA: r.eta || "—",
                       Total: bytes(r.total),
+                      "Download/s": bytes(r.down),
+                      "Upload/s": bytes(r.up),
                     }).map(([k, v]) => (
                       <div title={String(v)} key={k}>
                         <small>{k}</small>
@@ -649,7 +651,11 @@ export function Torrents({
           folder={folder}
           initial={dialog}
           close={() => open(undefined)}
-          added={(id) => select([id])}
+          added={(id, failure) => {
+            search("");
+            select([id]);
+            error(failure);
+          }}
         />
       )}
     </article>

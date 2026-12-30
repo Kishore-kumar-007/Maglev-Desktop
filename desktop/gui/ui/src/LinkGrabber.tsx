@@ -26,10 +26,11 @@ import {
   bytes,
   grabLabels,
   pick,
+  torrentSource,
 } from "./model";
 
 export function LinkGrabber({
-  onMagnet,
+  onTorrent,
   prefs,
   groups,
   connections,
@@ -37,7 +38,7 @@ export function LinkGrabber({
   onTransferred,
   onError,
 }: {
-  onMagnet: (uri: string) => void;
+  onTorrent: (uri: string | null) => void;
   prefs: Prefs;
   groups: Groups;
   connections: number;
@@ -147,20 +148,18 @@ export function LinkGrabber({
     if (e) e.preventDefault();
     if (!text.trim()) return;
     const lines = text.split(/\r?\n/);
-    const magnet = lines.find((x) => /^magnet:/i.test(x.trim()));
-    if (magnet) {
-      setText(lines.filter((x) => x !== magnet).join("\n"));
-      onMagnet(magnet.trim());
+    const candidate = lines.findIndex((line) => {
+      const kind = torrentSource(line);
+      return kind === "magnet" || kind === "local";
+    });
+    if (candidate >= 0) {
+      const [line] = lines.splice(candidate, 1);
+      setText(lines.join("\n"));
+      // A pasted path never grants access. Require the native picker.
+      onTorrent(torrentSource(line) === "magnet" ? line.trim() : null);
       return;
     }
-    if (
-      lines.some(
-        (x) => /\.torrent$/i.test(x.trim()) && !/^https?:/i.test(x.trim()),
-      )
-    ) {
-      setNotice("Use Torrents → Add file to choose a local .torrent.");
-      return;
-    }
+    const metadata = lines.some((line) => torrentSource(line) === "metadata-url");
     setBusy(true);
     setNotice("");
     try {
@@ -182,6 +181,7 @@ export function LinkGrabber({
           `${r.rejected.length} rejected (line ${r.rejected[0].line}: ${r.rejected[0].reason})`,
         );
       }
+      if (metadata) parts.push("Save .torrent metadata over HTTP, then choose Torrents → Add file.");
       setNotice(parts.join(" · "));
       if (r.added_ids.length) setText("");
     } catch (err) {
@@ -296,7 +296,7 @@ export function LinkGrabber({
           value={text}
           spellCheck={false}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Paste direct HTTP/HTTPS or share links (one per line) — HEAD / Range checked before download."
+          placeholder="Paste direct links, share links, magnets or local .torrent paths, one per line. Magnets require explicit resolution."
         />
         <div className="grab-controls">
           <div className="grab-row">

@@ -111,7 +111,7 @@ function App() {
     [density, setDensity] = pref<Density>("density", "compact"),
     [overviewOpen, setOverviewOpen] = pref("overview", true),
     [torrentSummary,summary]=useState({count:0,active:0,down:0,up:0}),
-    [magnet,route]=useState(""),
+    [torrentInput, route] = useState<string | null>(),
     [grabCount, setGrabCount] = useState(0),
     [query, search] = useState(""),
     [filter, show] = useState("all"),
@@ -1064,7 +1064,7 @@ function App() {
       </div>
 
       <div className="body" hidden={workspace !== "linkgrabber"}>
-        <LinkGrabber onMagnet={(uri)=>{route(uri);switchTab("torrents")}}
+        <LinkGrabber onTorrent={(uri) => { route(uri); switchTab("torrents"); }}
           prefs={prefs}
           groups={groups}
           connections={prefs.limits.default_connections}
@@ -1078,8 +1078,8 @@ function App() {
         active={workspace === "torrents"}
         folder={prefs.folder}
         summary={summary}
-        incoming={magnet}
-        clear={() => route("")}
+        incoming={torrentInput}
+        clear={() => route(undefined)}
       />
       <div className="body" hidden={workspace !== "settings"}>
         <SettingsPane

@@ -376,3 +376,26 @@ export function jobEquals(a: Job, b: Job): boolean {
       a.queue_position === b.queue_position)
   );
 }
+
+// Classify on explicit submission only. Ordinary links still go through
+// LinkGrabber's Rust share-link and HTTP handling.
+export function torrentSource(line: string) {
+  const value = line.trim();
+  if (/^magnet:/i.test(value)) return "magnet";
+  if (/^https?:/i.test(value)) {
+    try {
+      if (/\.torrent$/i.test(new URL(value).pathname)) return "metadata-url";
+    } catch {
+      // Keep the normal HTTP validation error.
+    }
+  } else if (/\.torrent$/i.test(value)) return "local";
+  return null;
+}
+
+export function torrentSelection(
+  files: { index: number; length: number }[],
+  ids: number[],
+) {
+  const selected = new Set(ids);
+  return files.reduce((n, f) => n + (selected.has(f.index) ? f.length : 0), 0);
+}

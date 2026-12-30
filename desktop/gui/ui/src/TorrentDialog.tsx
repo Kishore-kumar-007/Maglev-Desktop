@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { FolderOpen, File, Folder, X } from "lucide-react";
-import { bytes, pick } from "./model";
+import { bytes, pick, torrentSelection } from "./model";
 
 export const call = <T = void,>(type: string, args: object = {}) =>
   invoke<T>("torrent", { request: { type, ...args } });
@@ -96,7 +96,7 @@ export function TorrentDialog({
   folder: string;
   initial: string | null;
   close: () => void;
-  added: (id: number) => void;
+  added: (id: number, failure: string) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [preview, set] = useState<Preview>(),
@@ -110,9 +110,7 @@ export function TorrentDialog({
     [msg, error] = useState(""),
     [available, space] = useState<number | null>(null);
   const files = preview?.meta.files || [];
-  const selected = files
-    .filter((f) => ids.includes(f.index))
-    .reduce((a, f) => a + f.length, 0);
+  const selected = torrentSelection(files, ids);
   useEffect(() => {
     ref.current?.showModal();
     if (initial === null) void inspect();
@@ -169,12 +167,11 @@ export function TorrentDialog({
         folder: name,
         indices: ids,
       });
-      added(id);
+      const failure = start
+        ? await call("start", { id }).then(() => "", (e) => "Added paused. " + String(e))
+        : "";
+      added(id, failure);
       close();
-      if (start)
-        await call("start", { id }).catch((e) =>
-          window.alert("Added paused. " + String(e)),
-        );
     } catch (e) {
       error(String(e));
     } finally {

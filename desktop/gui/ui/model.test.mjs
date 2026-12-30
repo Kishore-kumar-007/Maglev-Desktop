@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  torrentSource,
+  torrentSelection,
   progress,
   duration,
   bytes,
@@ -110,4 +112,20 @@ test("availability, column reordering, comment sort, and shallow row equality", 
     ),
     false,
   );
+});
+
+test("torrent candidates stay separate from direct and share links", () => {
+  assert.equal(torrentSource("  MAGNET:?xt=urn:btih:... "), "magnet");
+  assert.equal(torrentSource("C:\\Media\\example.TORRENT"), "local");
+  assert.equal(torrentSource("/tmp/example.torrent"), "local");
+  assert.equal(torrentSource("https://example.test/data.torrent?key=x"), "metadata-url");
+  assert.equal(torrentSource("https://example.test/file?name=x.torrent"), null);
+  assert.equal(torrentSource("https://example.test/share/1"), null);
+});
+
+test("selection uses stable file indices, including gaps left by padding", () => {
+  const files = [{index: 3, length: 100}, {index: 0, length: 20}];
+  assert.equal(torrentSelection(files, [3]), 100);
+  assert.equal(torrentSelection(files, [0, 3]), 120);
+  assert.equal(torrentSelection(files, []), 0);
 });

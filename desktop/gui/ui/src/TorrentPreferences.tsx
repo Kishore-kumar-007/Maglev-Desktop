@@ -14,10 +14,14 @@ function Rates({ rate, update }: { rate: Rate; update: (r: Rate) => void }) {
           <input
             type="number"
             min={0}
-            max={4194303}
+            max={976562}
             required
             value={rate[k]}
-            onChange={(e) => update({ ...rate, [k]: Number(e.target.value) })}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              e.target.setCustomValidity(n > 0 && n < 16 ? "Minimum limit is 16 KiB/s" : "");
+              update({ ...rate, [k]: n });
+            }}
           />
         </label>
       ))}
@@ -92,7 +96,7 @@ export function TorrentPreferences({
                 update={(global) => set({ ...policy, global })}
               />
               <small>
-                0 means unlimited. Both global and individual caps apply.
+                0 means unlimited. Minimum 16 KiB/s. Both caps apply.
               </small>
               {row && (
                 <>
