@@ -461,15 +461,23 @@ fn a_foreign_file_holds_the_torrent_until_a_folder_is_picked() {
     let h = engine.find(hash).expect("added at the picked folder");
     assert_eq!(h.output_folder(), other.as_path());
     assert_eq!(std::fs::read(&file).unwrap(), b"old", "the earlier install's file stays as it was");
-    // The record is written right after the add; give it a moment.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while engine.meta.lock().get(&id).is_some_and(|m| m.pending.is_some()) && std::time::Instant::now() < deadline {
+    // Session registration precedes persistence. The pending worker also unlinks
+    // the held copy after clearing metadata. Observe completion without taking
+    // its JoinHandle out of the registry or holding a lock across the wait.
+    let start = std::time::Instant::now();
+    let deadline = start + Duration::from_secs(5);
+    let task = engine.pending_tasks.lock().get(&id).map(|t| t.abort_handle());
+    let finished = || task.as_ref().is_none_or(|t| t.is_finished());
+    while !finished() && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
     {
         let meta = engine.meta.lock();
         let m = meta.get(&id).unwrap();
-        assert!(m.pending.is_none());
+        let code = m.pending.as_ref().and_then(|p| p.error.as_ref()).map(|e| &e.code);
+        assert!(m.pending.is_none(),
+            "pending after {:?}, worker finished={}, error={code:?}", start.elapsed(), finished());
+        assert!(finished(), "pending worker did not finish cleanup within five seconds");
         assert_eq!(m.sorted_into.as_deref(), Some("Movies"));
         assert_eq!(m.paused_by, None, "nothing left it paused");
     }

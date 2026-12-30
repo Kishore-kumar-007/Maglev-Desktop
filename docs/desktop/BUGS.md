@@ -49,3 +49,5 @@ MD-046 reran both Linux suites with D-006 passing. Retain instrumentation plan a
 ### MD-052 · D-004 remains open
 
 The checked path consumes a file identity and stamp after full SHA-256. Recovery can rehash the retained part and distinguish the same hard link from a foreign file with identical bytes. A move would consume that witness. The record has no durable pre-move ownership proof for a destination-only restart. Neither a matching hash nor a reusable file ID alone proves ownership on removable media. Keep atomic link publication until a platform-specific durable ownership and reconciliation design is tested. FAT32 cannot store a file above 4,294,967,295 bytes even with another promotion primitive.
+
+MD-052 · D-006 remains open. The fixture now observes the registered task through its abort handle without removing or aborting it. Completion follows metadata update and held-copy cleanup. The original five-second deadline and assertions remain. A pending failure now reports elapsed time, completion and error code without paths. Ten focused Linux runs passed. This closes a test observation gap, not the unexplained historical pending timeout.
