@@ -3,17 +3,11 @@ name: Pages
 # Publishes site/ to GitHub Pages. The HTML is committed output of site/build/build-site.mjs, so CI runs no build.
 # Pushes to main that touch site/, lists/ or this file deploy; ci.yml runs on these pushes too (its own paths filter).
 # The same deploy also builds the self-hosted F-Droid repo at /fdroid/repo from release APKs
-# (scripts/build-fdroid-repo.sh). Releases are created with GITHUB_TOKEN, which never fires `release` events,
-# so the repo refreshes when the release workflow or "Pull a release" completes, plus once a day as a fallback.
+# (scripts/build-fdroid-repo.sh). Desktop default branches must not automatically publish Android assets.
 on:
   push:
     branches: [main]
     paths: ['site/**', 'lists/**', 'docs-site/**', 'release-notes/**', 'utils/settingsIndex.ts', 'utils/videoSites.ts', 'utils/downloadCopy.ts', 'utils/debridCopy.ts', 'utils/addErrorNotice.ts', 'constants/copy.ts', 'constants/videoHosts.json', 'constants/tipsCopy.ts', '.github/workflows/pages.yml', 'scripts/build-fdroid-repo.sh', 'scripts/update-manifest.js', 'scripts/lib/releases.js', 'fastlane/**']
-  workflow_run:
-    workflows: ["Build and Release Android APK", "Pull a release"]
-    types: [completed]
-  schedule:
-    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:

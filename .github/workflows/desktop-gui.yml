@@ -4,6 +4,9 @@ on:
     branches: [desktop-dev]
     paths:
       - 'desktop/**'
+      - 'modules/maglev-engine/filters/maglev-fixes.txt'
+      # Revalidate both desktop builds when changing default-branch publication isolation.
+      - '.github/workflows/pages.yml'
       - 'native/maglev-core/**'
       - '.github/workflows/desktop-gui.yml'
   workflow_dispatch:
