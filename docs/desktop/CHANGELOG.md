@@ -1,10 +1,10 @@
 # Desktop changelog
 
-## desktop-v0.3.0-alpha · Unreleased
+## desktop-v0.3.0-alpha · Hosted qualification at 3085f95e2
 
 - Applied Apex 05 branding and corrected the Wayland app ID.
 - Added the Torrents workspace with local file selection, explicit tracker-assisted magnet inspection, paused staging, live statistics, recheck, bandwidth and seeding controls. Restore is opt-in and paused. Removal keeps all data.
-- Kept HTTP startup independent. Added loopback peer, storage safety, recovery and coexistence coverage. Windows qualification remains pending.
+- Kept HTTP startup independent. Added loopback peer, storage safety, recovery and coexistence coverage. Hosted MSVC passed. Windows GUI hardware testing pending.
 
 ## desktop-v0.2.2-alpha · Phase 2C workspace, LinkGrabber & release GUI CI (local tag, unpushed)
 
