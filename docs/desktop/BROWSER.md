@@ -86,3 +86,12 @@ Ctrl+, or Sites opens the native library. Up to 200 manually saved bookmarks kee
 Per-tab automatic image and JavaScript controls use WebKit settings. Reload after changing them. These switches provide no adblock-rust rule coverage. The installed webkit2gtk 3.1.0 binding omits UserContentFilterStore and add_filter. Until a tested resource-level implementation is available there are no ad-block counts or site exceptions.
 
 For a disposable Linux test, build the UI with npm run build under desktop/gui/ui, run cargo build --locked -j2 under desktop/gui/src-tauri, then run scripts/desktop/browser/smoke.sh at repository root. Requires Xvfb, xauth, D-Bus, xdotool, ffmpeg, Python, cc and X11 headers. Check the printed temporary capture directory. The script depends on standard GTK scaling and the current compact layout.
+
+## MD-047 · Windows enablement gate
+
+Keep supported() false until a native WebView2 host can meet all of these conditions. The existing Desktop GUI workflow builds the Windows executable and runs the portable origin check. It cannot validate WebView2 runtime behavior.
+
+- Create a dedicated environment with a separate user-data directory and an ephemeral browsing profile. Require the installed runtime to support that isolation. Never fall back to the Tauri profile. No Wry registration, host objects, script injection, web messaging, app schemes or trusted resource mapping.
+- Own controller lifetime on the Windows UI thread. Use a modal owned window with native navigation controls. Recalculate bounds and scaling on resize and DPI changes, restore focus, revoke event registrations and close every controller before releasing its environment.
+- Install deny handlers before navigation for permissions, file access, certificate exceptions, external protocols, auth prompts, popups, dialogs and browser downloads. Require an HTTP(S) GET with verified request provenance before offering review. A download callback containing only a URL is insufficient to distinguish POST. Fail closed when the method is unknown. Do not serialize cookies or headers.
+- Use the existing trusted candidate event and main-only target. Review must stage text without starting HTTP checks or magnet resolution. Reuse the loopback fixture. Verify app IPC is absent, blocked protocols, cancelled browser saves, permission denial, POST refusal, link review, restart isolation, shutdown and repeated opens. Check both the hosted MSVC build and real Windows WebView2 runtime before enabling.

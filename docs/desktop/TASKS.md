@@ -53,4 +53,5 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-044 | PEX verified locally | Codex desktop-dev · discovery controls and selection safety, loopback checks |
 | MD-045 | Linux fixture passed | Native browser isolation and safe LinkGrabber handoff, fixture and GTK checks |
 | MD-046 | Linux smoke passed | Local site library, privacy and regression checks |
-| MD-047 | Pending | Validate native Linux desktop interactions, permission and POST fixtures and WebView2 isolation contract before enabling Windows browsing |
+| MD-047 | Linux checks, Windows gated | Validate native Linux desktop interactions, permission and POST fixtures and WebView2 isolation contract before enabling Windows browsing |
+| MD-048 | Pending | Verify real Wayland interaction and native Windows prerequisites, profile simultaneous browser and loopback torrent activity |

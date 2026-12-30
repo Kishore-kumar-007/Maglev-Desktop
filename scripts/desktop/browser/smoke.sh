@@ -33,6 +33,14 @@ xdotool windowfocus "$browser"
 visit(){ click 490 90; xdotool key ctrl+a; xdotool type --delay 12 "http://127.0.0.1:$(cat "$D/port")/$1"; xdotool key Return; sleep 1; }
 visit ''
 shot page
+click 108 225
+sleep .5
+click 272 225
+sleep 1
+shot unsupported
+grep -q 'POST /post ' "$D/requests"
+grep -q 'GET /probe/permission-denied ' "$D/requests"
+test -z "$(find "$HOME/Downloads" -type f -print -quit)"
 xdotool key ctrl+comma
 sleep 1
 settings=$(xdotool search --onlyvisible --name "Browser preferences and sites" |head -1)

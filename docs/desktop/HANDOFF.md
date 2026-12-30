@@ -1,7 +1,7 @@
 # desktop-dev · desktop-v0.4.0-alpha development
-MD-043 qualified 3085f95e2 on hosted Linux and Windows. Local annotated desktop-v0.3.0-alpha and version backup verified. No further pushes or tags. D-004/005/006 open.
 
-MD-044 and MD-045 external checkpoints fbb6414a2 and 26e01abee verified. PEX block, Linux-only modal GTK browser, URL review and LinkGrabber. No automated swarm activity. Selection changes remain unsafe with pinned file handles.
+Qualified desktop-v0.3.0-alpha at 3085f95e2 on Linux and Windows. Local annotated tag and version backup verified. No further remote writes or tags. D-004/005/006 open.
 
-MD-046 local site library and privacy controls in desktop/gui/src-tauri/src, loopback regression under scripts/desktop/browser. Linux Rust, CLI, UI and backup fixture results in QA.md. Use git log -1 and git status -sb to identify the exact checkout. Rebuild with npm run build in desktop/gui/ui then cargo build --locked -j2 in desktop/gui/src-tauri. From root run scripts/desktop/browser/smoke.sh on Linux. GTK requires closing the modal browser before its parent.
-Next MD-047 rerun the smoke fixture then add explicit permission denial and unsupported POST tests. Verify KDE Wayland focus and window close with disposable state. Windows remains gated until an isolated WebView2 host is tested. No remote writes.
+Local checkpoints fbb6414a2 (PEX), 26e01abee (native Linux browser) and e49eaef19 (site library and HTTP handoff) independently verified. MD-047 adds notification and POST denial fixtures and Windows gates. Read QA.md and BROWSER.md. Browser uses a temporary WebKit context and a modal GTK child. Close the browser first. Windows browsing stays disabled. Post-add selection still needs transactional storage remapping.
+
+MD-048 next. Check git status -sb and git log -1. Build with npm run build in desktop/gui/ui and cargo build --locked -j2 in desktop/gui/src-tauri. From root run scripts/desktop/browser/smoke.sh and inspect captures. Verify native KDE Wayland focus, modal close and resizing in disposable state, then measure browser with isolated loopback torrent activity. Never resolve a public magnet for QA. Follow the WebView2 gates before enabling Windows. No browser pushes.
