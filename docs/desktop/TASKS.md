@@ -45,7 +45,7 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-036 | Done | `v0.4.0-alpha`/`v0.4.1-alpha` core priority: browser architecture audit written in `docs/desktop/BROWSER.md` (implementation follows torrents) |
 | MD-037 | Done | Qualified in `desktop-v0.2.2-alpha` (`a3143eec2`): empty WebKitGTK 4.1 floor (`224.9 MiB` PSS), `0/100/500/1000` profiling, table windowing + lazy `LinkGrabber` client (`-90.9 MiB` at `1000` jobs, `WebKitWebProcess` flat `164.4–166.6 MiB`), 10-cycle leak probe noted; `D-005` stays open |
 | MD-038 | Done | Codex Apex assets and T1 lazy session, verify build, loopback and restart |
-| MD-039 | Done | T2 offline magnet and metainfo inspection. Verify no peer initialization, file enumeration, selection and duplicates |
+| MD-039 | Done | T2 local preview, cancellable resolution, selected paused staging, collision and duplicate checks, paused restart |
 | MD-040 | Done | Torrent workspace and native dialog, verify real local transfer |
 | MD-041 | Done | Torrent lifecycle, metrics and policy, verify limits and removal |
-| MD-042 | Active | Local regression, visual QA, CI and recovery |
+| MD-042 | Blocked | Local regression and visual QA passed on rerun. External T5 checkpoint pending HDD reconnection. See QA.md and D-006 |

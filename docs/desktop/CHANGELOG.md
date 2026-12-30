@@ -1,5 +1,11 @@
 # Desktop changelog
 
+## desktop-v0.3.0-alpha · Unreleased
+
+- Applied Apex 05 branding and corrected the Wayland app ID.
+- Added the Torrents workspace with local file selection, explicit tracker-assisted magnet inspection, paused staging, live statistics, recheck, bandwidth and seeding controls. Restore is opt-in and paused. Removal keeps all data.
+- Kept HTTP startup independent. Added loopback peer, storage safety, recovery and coexistence coverage. Windows qualification remains pending.
+
 ## desktop-v0.2.2-alpha · Phase 2C workspace, LinkGrabber & release GUI CI (local tag, unpushed)
 
 - Qualified on hosted Ubuntu 24.04 & Windows Server 2025 at exact commit `a3143eec2`: `Desktop Rust` [52555172455](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52555172455) (core `1272/1272` & `1257/1257`, `desktop-cli` `1288/1288` & `1273/1273`, all `16/16` `desktop::` tests explicit on both) and `Desktop GUI` [52555172400](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52555172400) (`model.test.mjs` `5/5`, release GUI binaries + `runtime-deps.txt` + `SHA256SUMS`). Note: Windows GUI runtime is NOT executed on CI.

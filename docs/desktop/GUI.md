@@ -50,3 +50,11 @@ The main window registers its listener before invoking snapshot. The first invoc
 Ctrl+N adds direct links, Ctrl+F searches, Ctrl+, opens Preferences. Space pauses or resumes a selection. Delete confirms completed history removal. Cancel keeps partial files. Right-click a package to manage membership and transfers. Queue assigns lowest priority and may start immediately if capacity permits. Duplicate detection covers repeated lines within a submission.
 
 Settings and package membership use desktop.json under the ownership lock. Layout preferences use WebView local storage. The speed graph retains up to 60 one-second samples while the inspector is mounted. Activity shows up to 100 observed state changes. Before redistribution review linked native dependencies including mp3lame-sys.
+
+## Torrent workspace · MD-040–042
+
+Ctrl+1 through Ctrl+4 open Downloads, LinkGrabber, Torrents and Settings. Ctrl+N in Torrents invokes the local picker. LinkGrabber routes explicit magnet submissions to a resolution dialog. Local paths still require a picker grant. HTTP .torrent URLs download as ordinary metadata files.
+
+Choose Add file or Magnet, inspect the tree, select files and choose an existing parent and unused child name. A paused add writes local records without requesting payload. Start can upload pieces. Default behavior stops at completion. On restart choose Load saved torrents paused and Start explicitly. The inspector offers General, Files, anonymized Peers, tracker hosts, piece bins and up to 100 recent transitions. Select one row before opening torrent preferences for its limits, first file and optional seeding target. Selection changes are pre-add only. Remove keeps data.
+
+To reproduce offline QA run `python3 scripts/desktop/torrent-fixture.py` and leave it running. It prints the generated folder, loopback magnet and HTTP URL. Launch the built GUI with disposable MAGLEV_STATE_DIR and use an empty temporary parent. Use separate states for file and magnet transfers as both identify the same content.

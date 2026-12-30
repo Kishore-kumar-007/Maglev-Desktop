@@ -1,6 +1,6 @@
 # Desktop Torrent Integration Architecture Audit (Core Priority)
 
-Status: T1 peer adapter implemented. GUI and CLI remain HTTP-only. See MD-038 below.
+The GUI uses the lazy desktop adapter. CLI remains HTTP-only. Sections 1–7 preserve the initial audit and proposals. The implementation record below supersedes those proposals, including the suggested MaglevEngine constructor and startup behavior.
 Target milestone: `v0.3.0-alpha` (directly after `v0.2.2-alpha` LinkGrabber; promoted ahead of cosmetic polish, archive extraction, and media extraction).
 
 ## 1. Existing reusable components (`native/maglev-core`)
@@ -98,17 +98,13 @@ Inspected at `ddbc928f1` (`native/maglev-core/Cargo.toml`, `src/engine.rs`, `src
 
 ## MD-038 implementation · T1
 
-Use Desktop::initialize_torrents on the caller's Tokio runtime. The HTTP adapter attaches a weak writer callback at open. No session, tasks or torrent directory are needed until explicit initialization. The async shutdown lock covers construction and admission. OnceCell retains only success. No MaglevEngine construction means no second Downloads, Android runtime, stream listener, debrid or sign-in tasks. The GUI and CLI do not call it yet.
+Use Desktop::initialize_torrents on the caller's Tokio runtime. The HTTP adapter attaches a weak writer callback at open. No session, tasks or torrent directory are needed until explicit initialization. The async shutdown lock covers construction and admission. OnceCell retains only success. No MaglevEngine construction means no second Downloads, Android runtime, stream listener, debrid or sign-in tasks. The GUI calls it on explicit restore, add or metadata resolution.
 
 Session JSON is under state_dir/torrents. Restore applies the vendored hold to all records. Explicit start_torrent checks blocking tags and volume space including HTTP writers. HTTP admission also counts active torrents. This is admission accounting, not an atomic filesystem reservation. Shutdown awaits Session::stop (upstream pause, cancellation and one-second grace period), then completes HTTP shutdown. Drop cancellation is a fallback. No proof of forced-exit durability.
 
-T1 accepts directed peers only. No DHT, listener, tracker, web seed or local discovery in the adapter. The test seeder alone listens on IPv4 loopback. T2 must define metadata network policy, recheck selection and destination safety, and preserve pause across restarts before exposing controls.
+## MD-039 · T2 staging and resolution
 
-## MD-039 partial T2
-
-Desktop::magnet_hash normalizes supported magnet hashes via source.rs. inspect_metainfo accepts local bytes up to 16 MiB and uses the vendored parser and validator. It omits padding while preserving indices. selected_bytes rejects empty, repeated or unknown indices. These operations do not initialize peers. has_torrent explicitly opens the isolated session for restored duplicates. It is advisory, so staging must still handle AlreadyManaged. Destination and selection must be validated against original bytes before adding. The fixture currently uses the vendor API to stage paused jobs. No remote metadata resolution or UI yet.
-
-## T2 staging and resolution
+Local file selection reads at most 16 MiB plus one sentinel byte. Offline parsing and file enumeration use the vendored parser, retain original indices across padding and reject empty or duplicate selections. No session is needed to display this preview. Magnet resolution accepts a v1 hash, requires explicit consent and a reachable tracker in the GUI, and allows cancellation or retry after a 90-second deadline. Only the directed test harness supplies initial peers. Concurrent confirmation checks normalized info hashes under the same lock as admission.
 
 Preview owns immutable bytes. Explicit magnet resolution uses list-only tracker discovery with a cancellable timeout. No DHT, incoming port, router mapping, web seeds or LAN discovery. Private payload discovery follows librqbit restrictions. Activation contacts supplied trackers and peers, and can upload pieces. Restores remain held. Desktop storage requires a fresh child directory, at most 512 non-padding files and stable file identity including creation time. Linux walks /proc/self/fd with no-follow directory handles. Windows pins ancestors against rename and rejects reparse points. Replaced files fail closed. Hidden .maglev-parts holds skipped file boundaries. Staging failures may leave newly created data. Remove preserves all files.
 
@@ -117,3 +113,7 @@ Preview owns immutable bytes. Explicit magnet resolution uses list-only tracker 
 The main host stores one immutable preview token and serializes sequenced torrent views separately from HTTP events. A notification wakes the bridge for changes. Live jobs sample every 300 ms, selected inspector details at one second. No tracker URL query or peer address is sent. Metadata source URLs may be sensitive and stay in engine state.
 
 torrent-policy.json contains offline mode, global and per-hash KiB/s limits, preferred first file and seed target. Default completion disables peer uploads in the engine and the host pauses the job. Higher targets compare bytes uploaded this live run to selected length and can wait indefinitely without demand. Stop by pausing or closing. No deletion or automatic resumption.
+
+Rates are KiB/s, 0 unlimited, 16–976562 otherwise. Removal forgets the per-hash rule to avoid carrying seeding consent into a new add. Ratio targets use the full selected length as denominator. The persisted selection fixes the layout of the pinned handles and cannot currently be edited after addition. Recheck invalidates the bitfield and retains the validated handles.
+
+Only outbound tracker and peer networking is configured. librqbit restricts private payloads to the first tracker and disables peer exchange for private torrents. For magnets the private flag is unknown until metadata arrives. Never paste sensitive tracker URLs into reports. No DHT bootstrap, incoming port, port mapping, firewall changes or public swarm tests. The clipboard magnet contains just the info hash, so a tracker must be supplied for resolution here.
