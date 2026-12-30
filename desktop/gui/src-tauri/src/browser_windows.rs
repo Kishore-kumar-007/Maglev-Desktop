@@ -23,6 +23,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, WebviewWindow};
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
+use std::result::Result;
 use windows::{
     core::{w, BOOL, HSTRING, Interface, PCWSTR, PWSTR},
     Win32::{
@@ -1985,13 +1986,22 @@ unsafe extern "system" fn browser_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
     }
 }
 
+unsafe extern "system" fn tab_host_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
 fn ensure_window_classes(hinst: HINSTANCE) {
     REGISTER_CLASSES.call_once(|| unsafe {
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
         let bg = HBRUSH((COLOR_BTNFACE.0 + 1) as *mut core::ffi::c_void);
         for (class, proc_fn) in [
             (CLASS_BROWSER, Some(browser_wndproc as unsafe extern "system" fn(_, _, _, _) -> _)),
-            (CLASS_TAB_HOST, Some(DefWindowProcW as unsafe extern "system" fn(_, _, _, _) -> _)),
+            (CLASS_TAB_HOST, Some(tab_host_wndproc as unsafe extern "system" fn(_, _, _, _) -> _)),
             (CLASS_SITES, Some(sites_wndproc as unsafe extern "system" fn(_, _, _, _) -> _)),
         ] {
             let wc = WNDCLASSEXW {
