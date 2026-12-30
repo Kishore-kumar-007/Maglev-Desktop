@@ -28,7 +28,7 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-022 | Done | Read-only gh helpers and shared skill, exercise errors and SHA checks |
 | MD-023 | Done | Linux and fixture checks passed, HDD checkpoint-db0e8f511 recovered. Local push review only |
 | MD-024 | Done | Sanitized publication, hosted checks and checkpoint-49ffb3d79 verified |
-| MD-025 | Pending | D-004 investigated. Model crash-safe no-replace publication and test exFAT and FAT32 before implementation |
+| MD-025 | Open | D-004 fault coverage added. Retain hard links until durable destination ownership and restart reconciliation are proven. |
 | MD-008a | Done | HTTP adapter and foreground CLI. Build and exercise locked state |
 | MD-008b | Done | Linux process suite and release packaging passed. Workflow lint passed |
 | MD-008c | Done | Push 4d5c843b8 to desktop-dev, run 52335739921 green on Ubuntu 24.04 & Windows 2025, artifacts/checksums/live HTTPS/external backup verified, local tag desktop-v0.1.0-alpha created (unpushed), see QA.md |
@@ -58,4 +58,5 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-049 | Linux passed, Windows gated | Fixed torrent restart history (`history.json` + legacy fallback, `22/22` `desktop::`), unified address/search bar, tab controls & reopen, non-modal browser lifecycle, native WebKitGTK content blocking (`--blocking` ok), user-local install/uninstall scripts (disposable test ok; live `~/.local/` untouched), bounded `smoke.sh` waits, 5-cycle Wayland soak flat (`308.2 MiB` closed), WebView2 blueprint in `BROWSER.md`; `D-004`/`D-005`/`D-006` open |
 | MD-050 | Linux release passed, CI ready | Fixed `browser::web` Windows `cfg` bug, extracted shared policy helpers (`10/10` release `browser::`), excepted-site status label, `verify-windows-webview2.py`, `desktop-ci.yml` torrent history check; full `check.sh` (`1272/1272`, `1294/1294`) + default JNI check ok; release GUI (`42.3 MB`) passed all 3 `smoke.sh` modes & 5-cycle Wayland soak (`306.9 MiB` closed); `D-004`/`D-005`/`D-006` open |
 | MD-051 | Published | desktop-dev default at 209c976ca. Both hosted runs passed, artifacts verified, KDE launcher installed and external checkpoint restored. Social preview and visual icon check remain manual. |
-| MD-052 | Active | Codex on desktop-dev. MD-025 publication fault tests, D-006 investigation, failure guidance. Verify targeted and parallel suites, CLI, JNI and backup. |
+| MD-052 | Local pass complete | Publication faults, D-006 diagnostics and desktop error guidance. See QA for the initial core failure. |
+| MD-053 | Pending | D-007 reproduce intermittent share-link fallback with controlled lane ordering. |

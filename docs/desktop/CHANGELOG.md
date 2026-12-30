@@ -2,6 +2,8 @@
 
 ## Unreleased · local only
 
+- MD-052 adds desktop storage and checksum recovery guidance, tests competing checked-file publishers and observes pending torrent worker completion. Checked downloads still require hard links.
+
 - Added a persistent torrent peer exchange block and Linux temporary browser with explicit URL review.
 - Added local bookmarks, optional origin history and per-tab image and script switches on Linux.
 
