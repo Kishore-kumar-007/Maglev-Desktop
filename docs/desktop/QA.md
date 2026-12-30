@@ -417,3 +417,19 @@ MD-048 · Linux Xvfb scripts/desktop/browser/smoke.sh --torrent passed. The loop
 - **5-cycle sustained memory soak (physical Wayland, real GPU, debug binary, open → `/content-test` → close):**
   - Baseline `3 / 297.4 MiB`; `close_0` `6 / 310.8`; `open_1..5` **`351.0 / 351.4 / 351.4 / 349.3 / 348.8 MiB`**; `close_1..5` **`310.6 / 311.0 / 308.5 / 308.2 / 308.2 MiB`** (`3` procs from cycle 2 onward). Flat memory, zero runaway leak; `D-005` stays open (above `150 MiB` target). Parent close exited `rc=0, alive=False`.
 - **Windows WebView2:** Blueprint added to `docs/desktop/BROWSER.md`; `browser_input.rs` and `browser_filters.rs` are cross-platform. `browser::supported()` remains Linux-only pending real Windows WebView2 runtime verification. `D-004`, `D-005`, `D-006` stay open.
+
+## MD-050 · Full core checks, Windows cfg fix, release GUI & 5-cycle release soak (local, unpushed)
+
+- **Windows CI bug caught & fixed (`browser.rs`):** Removed `#[cfg(any(target_os = "linux", test))]` from `browser::web` (called unconditionally by `browser_input.rs`, would have failed Windows release build with `E0425`). Extracted shared cross-platform `classify_response`, `sanitize_title`, and `review_banner_text` into `browser.rs` with unit tests (`response_policy_gates_post_and_subframes`). Added `sites.rs::is_excepted` so excepted hosts show `"Blocking off for this site"`. Added `torrent_saved_history_visible_before_session_init` to `desktop-ci.yml` required checks, `MAGLEV_GUI_BIN` override to `smoke.sh`, and `scripts/desktop/browser/verify-windows-webview2.py` (syntax checked).
+- **Full Rust checks (`-j 2`, `--offline --locked`, `203` pinned filter resources):**
+  - `scripts/desktop/check.sh` standalone core (`--no-default-features`): **`1272 passed; 0 failed; 0 ignored`** (`46.63s`, 0 doctests).
+  - `scripts/desktop/check.sh` `desktop-cli` (`--no-default-features --features desktop-cli`): **`1294 passed; 0 failed; 0 ignored`** (`51.24s`, incl. `torrent_saved_history_visible_before_session_init`; `D-006` passed).
+  - Default Android/JNI `cargo check --offline --locked -j 2`: exit `0` (5 pre-existing warnings, zero new warnings).
+- **Release GUI (`desktop/gui/src-tauri/target/release/maglev-desktop`, `42,252,112` B, ELF pie not stripped):**
+  - `cargo test --release --offline --locked -j 2 browser::`: **`10/10` passed** (`0` warnings in `maglev-desktop`).
+  - `smoke.sh --blocking`: **`BLOCKING_SMOKE_OK`** (`blocking_exception.png` confirmed `"Blocking off for this site"`).
+  - `smoke.sh` (HTTP): **`HTTP_SMOKE_OK`** (`main 3 / 253.4 / 0.0`, `first 3 / 248.8 / 0.5`, `tabs 18 / 344.3 / 0.0`, `forward 18 / 343.9 / 0.0`, `handoff 18 / 347.1 / 0.0`).
+  - `smoke.sh --torrent`: **`TORRENT_SMOKE_OK`** (`alongside 12 / 337.1 / 15.79`).
+- **Release 5-cycle physical KDE Wayland soak (`wayland-1`, KWin `6.8.4`, Radeon 610M, no `WEBKIT_DISABLE_DMABUF_RENDERER=1`):**
+  - `soak_base`: `3 / 296.2 MiB` (`0.49%`); `close_0`: `6 / 308.7 MiB`; `open_1..5`: `358.0 / 348.7 / 360.3 / 361.4 / 361.9 MiB`; `close_1..5`: **`308.9 / 310.0 / 307.9 / 307.6 / 306.9 MiB`** (`3` procs from cycle 2 onward). Flat memory, zero runaway leak; `PARENT_CLOSE_EXIT rc=0 alive=False`. `D-005` stays open (above `150 MiB` target).
+- **Workflow & privacy audit:** Both `desktop-ci.yml` and `desktop-gui.yml` parsed via PyYAML (`contents: read`) and passed `bash -n` on every `run:` block (`actionlint` not installed). All unpublished commits use noreply identity; zero personal paths/emails in `docs/desktop/`. Temporary filter/capture files removed; `D-004`/`D-005`/`D-006` stay open.
