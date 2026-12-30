@@ -1,5 +1,6 @@
 # desktop-dev · desktop-v0.3.0-alpha unqualified
 
+MD-043 correction 4 · Windows quiet-speed test uses disk offsets for a network metric. Verify both modes and exact payload with the original quiet deadline.
 MD-043 correction 3 · Linux 52695753088 observed six reads on a permanently refused part. Bound consecutive identical refused offsets and test share expiry and fallback.
 MD-043 correction 2. Windows desktop 1278 passed at 653d0934f. Isolate the HTTP retry admission assertion and run it locally before CI.
 MD-043 · Codex on desktop-dev. Published 27205b5cf. Windows reverse transfer timed out in run 52692336888. Check lazy boundary writes with desktop:: and native CI.

@@ -2188,7 +2188,14 @@ mod tests {
                 }
                 assert!(cur["state"] != "error", "download failed: {cur}");
                 assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
-                let got = cur["downloaded"].as_u64().unwrap_or(0);
+                // Split speed is sampled from the wire. A buffered segment can
+                // receive bytes without advancing the published disk offset.
+                let got = if parts == 1 {
+                    cur["downloaded"].as_u64().unwrap_or(0)
+                } else {
+                    d.inner.lock().live.values().find_map(|l| l.parts.as_ref())
+                        .map(|p| p.bytes.load(Ordering::Relaxed)).unwrap_or(0)
+                };
                 if got != last_bytes {
                     last_bytes = got;
                     last_change = Instant::now();
