@@ -1,5 +1,5 @@
 {
- "productName":"Maglev Desktop","version":"0.3.0-alpha","identifier":"org.maglev.desktop",
+ "productName":"Maglev Desktop","version":"0.4.0-dev.1","identifier":"org.maglev.desktop",
  "build":{"frontendDist":"../ui/dist"},
  "app":{"enableGTKAppId":true,"windows":[{"title":"Maglev Desktop","width":1200,"height":690,"minWidth":960,"minHeight":600}],
  "security":{"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:"}},

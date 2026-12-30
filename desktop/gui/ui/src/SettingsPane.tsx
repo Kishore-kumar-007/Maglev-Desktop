@@ -195,7 +195,7 @@ export function SettingsPane({
           <legend>About</legend>
           <img src="/apex.svg" width="32" height="32" alt="" style={{ float: "left", marginRight: 10 }} />
           <small>
-            Maglev Desktop 0.3.0-alpha · GPL-3.0
+            Maglev Desktop 0.4.0-dev.1 · GPL-3.0
             <br />
             Unofficial desktop fork of Kaos599/Maglev. Native BitTorrent powered by librqbit.
           </small>

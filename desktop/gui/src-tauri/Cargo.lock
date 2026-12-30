@@ -3197,7 +3197,7 @@ dependencies = [
 
 [[package]]
 name = "maglev-desktop"
-version = "0.3.0-alpha"
+version = "0.4.0-dev.1"
 dependencies = [
  "directories",
  "glib",
