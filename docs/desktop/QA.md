@@ -469,3 +469,32 @@ Confirmed public default ref, rendered README, 141 relative targets, images, pas
   - Full parallel suites (pre-warning-cleanup, identical logic except moving `let held = held_of(&snap);` inside `#[cfg(test)]`): `--no-default-features --lib` **`1,275 passed; 0 failed; 0 ignored`** (`47.90s`), `--no-default-features --features desktop-cli --lib` **`1,298 passed; 0 failed; 0 ignored`** (`52.29s`).
   - After moving `let held` inside `#[cfg(test)]`: non-test `--no-default-features` `cargo check` exit `0` (**5** baseline warnings), default Android/JNI `cargo check` exit `0` (**5** baseline warnings), `share_tests::` **`14/14` passed** (`6.62s`), `git diff --check` exit `0`.
 - Remaining open: `D-004` (exFAT/FAT32), `D-005` (GUI memory), `D-006` (foreign-file pending timeout), Windows CI rerun of MD-052/MD-053. No push, tag, or WebView2 changes.
+
+## MD-054 / MD-055 / MD-056 · Hosted CI qualification & experimental WebView2 host (`44c67511a`)
+
+- **Published range on `origin/desktop-dev`:** `209c976ca..44c67511a86cfc0d3f79b0d8b283f1846610fa68` (normal fast-forward pushes; all noreply identity; privacy checks clean; `3` of `5` corrective CI pushes used):
+  - `a22daa140`: `D-007` lead probe (`segments.rs`). `checkpoint-a22daa140` independently verified (`a22daa14058fe00f0e62a281fe10fc6a50dddfac`).
+  - `98249297a` *(corrective 1/5)*: widened `Kind::PartsExpireLosesRaces` yield (`30→150 ms`, losers `300→400 ms`) after Phase A Linux `Desktop Rust` `52819661654` (`163501863756`) failed solely in the new test (`1,274/1,275`, `share_tests.rs:501`; `desktop-cli` `1,298/1,298`; Phase A `Desktop GUI` `52819661548` passed both hosts).
+  - `b0d8eba7a`: shared `browser_sites.rs`, `browser_provenance.rs`, `maglev_core::filters::NetworkEngine`, `browser_filters.rs` `NetworkRuleSet`/`compile_network_rules`, `browser.rs` `UNSAFE_WEBVIEW2_ENV_VARS`, experimental `browser_windows.rs` (`2,186` lines, `windows-browser-exp` non-default, `Cargo.lock` `+3` edges only, zero new crates), `run-webview2-tests.ps1`, `WINDOWS-CHECKLIST.md`, upgraded `verify-windows-webview2.py` (`--self-test`), `fixture.py` bridge check, and `desktop-gui.yml` bundle job. `checkpoint-b0d8eba7a` independently verified (`b0d8eba7a3df36eb5a80458643085f0f2871c5a5`, `53,739/53,739` objects).
+  - `7eb000f56` *(corrective 2/5)*: restored `use std::result::Result;` and wrapped `DefWindowProcW` in `tab_host_wndproc`, clearing `80` of `81` MSVC errors from `52821858550` (`Desktop Rust` `52821858660` and `52824157801` both passed).
+  - `44c67511a` *(corrective 3/5)*: added `.to_string()` for the remaining `E0308` error in `52824157618`.
+- **Final hosted CI on exact SHA `44c67511a86cfc0d3f79b0d8b283f1846610fa68`:**
+  - `Desktop Rust` [52826033139](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52826033139) — **success** (Ubuntu `163523528287` `10m26s`, Windows `163523528766` `17m19s`):
+    - Linux `x86_64-unknown-linux-gnu`: `cargo check exit 0`, core `1,275/1,275` (`70.94s`), `desktop-cli` `1,298/1,298` (`79.94s`), CLI units `5/5`, all 6 required torrent tests + all 3 `D-007` `share_tests`, `test-cli.py` (incl. `6,553,600` B split pause, batch `4`). Hosted Linux CLI binary also passed local `test-cli.py` (`4`).
+    - Windows `x86_64-pc-windows-msvc`: `cargo check exit 0`, core `1,260/1,260` (`96.31s`), `desktop-cli` `1,283/1,283` (`121.80s`), CLI units `5/5`, all 6 required torrent tests + all 3 `D-007` `share_tests`, `test-cli.py` (incl. `6,553,600` B split pause, batch `3`).
+  - `Desktop GUI` [52826033207](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52826033207) — **success** (Ubuntu `163523528458` `8m19s`, Windows `163523527958` `11m4s`):
+    - Linux: `model.test.mjs` `7/7`, `browser::` `15/15` (`0.01s`).
+    - Windows: `model.test.mjs` `7/7`, `browser::` `15/15` normal (`0.04s`) and `15/15` `windows-browser-exp` (`0.04s`), `SELF_TEST_OK`, `hosted_webview2_runtime=158.0.4370.61`, `pe_icon_present=True`, `windows_interactive_runtime=NOT_RUN_ON_HOSTED_CI`, `default_windows_browser=disabled`.
+- **Verified downloaded artifacts (gitignored `desktop-package/hosted-44c67511a/`, all `SHA256SUMS` OK):**
+  - `cli/.../maglev-linux-x86_64`: `5,187,624` B (ELF64 stripped), `11594a2c090b68094eb1f227c7cff913bdcf8fd76997ab5551e073e68cf84780`.
+  - `cli/.../maglev-windows-x86_64.exe`: `5,399,040` B (PE32+ console), `958e7c7c617d25de3a5cfbabd4465d050c3a5e18c8be9da2b6214602d6edc6e8`.
+  - `gui/.../maglev-desktop-linux-x86_64`: `42,150,328` B (ELF64 not stripped), `2277265def454a5ed180246325574f6974705375affbd7da644d8076c7dbb204`.
+  - `gui/.../maglev-desktop-windows-x86_64.exe`: `25,361,408` B (PE32+ GUI), `c253ef481271f561368c30e1f942c6550bc6ff0441ab860e54f943ab886db940`.
+  - `gui/.../maglev-desktop-windows-x86_64-webview2-exp.exe`: `27,039,744` B (PE32+ GUI, `custom-protocol,windows-browser-exp`), `10c04fa9c7a87ebd06a2254fc0705c541519d686f93f609e2a34901f8bb2bad3`.
+  - `gui/desktop-windows-webview2-test-44c67511a86cfc0d3f79b0d8b283f1846610fa68-1/`: 8 files (`SHA256SUMS` OK).
+- **Local Linux Phase J regressions (at `b0d8eba7a`; `7eb000f56`/`44c67511a` changed Windows-only `windows-browser-exp` code):**
+  - `test-backup.py` OK (`0.647s`); `test-cli.py` debug OK (`6,553,600` B, batch `4`); `check.sh` `1,275/1,275` (`49.42s`) & `1,298/1,298` (`55.72s`); default JNI `cargo check` exit `0` (5 baseline warnings); `filters::` `47/47`, `share_tests::` `14/14`, `desktop::` `23/23` (`9.17s`); `model.test.mjs` `7/7`, `tsc && vite build` (`2.07s`); release `maglev-desktop` `browser::` `15/15` (0 warnings).
+  - Release `smoke.sh`: `BLOCKING_SMOKE_OK`, `HTTP_SMOKE_OK` (`main 3 / 239.5 MiB`, `first 3 / 239.5`, `tabs 18 / 306.8`, `forward 18 / 308.1`, `handoff 18 / 309.3`), `TORRENT_SMOKE_OK` (`alongside 12 / 292.8 MiB / 19.21%`).
+  - Release 3-tab + 10-cycle Xvfb soak (`startup_ms=766`): `baseline 3 / 240.3`, `empty_browser 3 / 238.1`, `tab1 12 / 271.8`, `tab3 24 / 315.0`, `after_tab3_close 6 / 251.9`, `open_6..10` `274.1 / 273.9 / 274.1 / 274.1 / 274.2 MiB`, `close_6..10` `249.2 / 248.9 / 249.1 / 249.1 / 249.4 MiB` (`3` procs from cycle 4 onward), `main_exit_ok`.
+  - Static checks: `py_compile`, `SELF_TEST_OK`, `pwsh` parse OK, `desktop-gui.yml` PyYAML + `bash -n`, `git diff --check`, privacy greps clean.
+- **Unverified / open:** Physical Windows 10/11 interactive WebView2 runtime testing (`MD-047`/`MD-055`/`MD-056`) remains unrun; `browser::supported()` stays disabled by default on Windows. `D-004`, `D-005`, `D-006` stay open. `desktop-v0.4.0-alpha` NOT yet qualified.

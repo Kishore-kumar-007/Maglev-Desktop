@@ -1,7 +1,10 @@
 # Desktop changelog
 
-## Unreleased · local only
+## Unreleased · desktop-dev (`44c67511a`)
 
+- MD-053 (D-007): fixed intermittent split fallback after share-link expiry with a one-shot lead probe in `segments.rs` (hosted verified on Linux and Windows MSVC).
+- MD-054: extracted shared cross-platform `browser_sites.rs`, `browser_provenance.rs`, `maglev_core::filters::NetworkEngine`, and shared `browser_filters.rs` network-rule compilation + WebView2 env guards.
+- MD-055 / MD-056: added opt-in experimental native Windows WebView2 host (`browser_windows.rs`, feature `windows-browser-exp`, disabled by default) and downloadable hosted `desktop-windows-webview2-test` bundle (`run-webview2-tests.ps1`, `WINDOWS-CHECKLIST.md`, `verify-windows-webview2.py --self-test`). Hosted MSVC compile and policy tests passed; physical Windows 10/11 runtime testing pending.
 - MD-052 adds desktop storage and checksum recovery guidance, tests competing checked-file publishers and observes pending torrent worker completion. Checked downloads still require hard links.
 
 - Added a persistent torrent peer exchange block and Linux temporary browser with explicit URL review.
