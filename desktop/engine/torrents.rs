@@ -1,4 +1,5 @@
 //! A peer session only. No Android engine, secondary runtime or HTTP state.
+mod history;
 mod policy;
 mod storage;
 use super::*;
@@ -10,6 +11,7 @@ pub(super) struct TorrentAdapter(
     Arc<tokio::sync::OnceCell<Arc<Session>>>,
     Cancellations,
     Mutex<Policy>,
+    PathBuf,
 );
 
 impl TorrentAdapter {
@@ -18,6 +20,7 @@ impl TorrentAdapter {
             Arc::new(tokio::sync::OnceCell::new()),
             Default::default(),
             Mutex::new(Policy::load(state)),
+            state.to_owned(),
         );
         let weak = Arc::downgrade(&adapter.0);
         jobs.set_torrent_writers(Box::new(move || {
@@ -45,6 +48,7 @@ impl TorrentAdapter {
     pub(super) async fn stop(&self) {
         self.1.lock().clear();
         if let Some(s) = self.0.get() {
+            history::save_session(&self.3, s, &self.2.lock());
             s.stop().await
         }
     }
@@ -144,7 +148,9 @@ impl Desktop {
         session
             .unpause(&h)
             .await
-            .map_err(|_| "Unable to start torrent".into())
+            .map_err(|_| "Unable to start torrent".to_string())?;
+        self.save_torrent_history();
+        Ok(())
     }
 }
 
@@ -395,6 +401,7 @@ impl Desktop {
                 "Unsafe or unavailable destination. Check permissions and existing files.".into(),
             );
         }
+        self.save_torrent_history();
         Ok(h.id())
     }
     pub async fn pause_torrent(&self, id: usize) -> Result<()> {
@@ -406,7 +413,9 @@ impl Desktop {
         let h = s.get(TorrentIdOrHash::Id(id)).ok_or("Unknown torrent")?;
         s.pause(&h)
             .await
-            .map_err(|_| "Could not pause torrent".into())
+            .map_err(|_| "Could not pause torrent".to_string())?;
+        self.save_torrent_history();
+        Ok(())
     }
     pub async fn remove_torrent(&self, id: usize) -> Result<()> {
         let s = self.torrent_session().await?;
@@ -422,7 +431,14 @@ impl Desktop {
         }
         s.delete(TorrentIdOrHash::Id(id), false)
             .await
-            .map_err(|_| "Could not remove torrent".into())
+            .map_err(|_| "Could not remove torrent".to_string())?;
+        history::remove_hash(&self.state, &hash);
+        Ok(())
+    }
+    pub fn save_torrent_history(&self) {
+        if let Some(s) = self.torrents.0.get() {
+            history::save_session(&self.state, s, &self.torrents.2.lock());
+        }
     }
 }
 
@@ -430,7 +446,7 @@ use serde_json::{json, Value};
 impl Desktop {
     pub fn torrent_rows(&self) -> Vec<Value> {
         let Some(s) = self.torrents.0.get() else {
-            return vec![];
+            return history::read_saved_rows(&self.state, &self.torrents.2.lock());
         };
         let handles = s.with_torrents(|all| all.map(|(_, h)| h.clone()).collect::<Vec<_>>());
         handles.into_iter().map(|h|{
@@ -460,12 +476,13 @@ impl Desktop {
                 _ if h.is_paused()=>"Paused",
                 _=>"Downloading",
             };
+            let error = st.error.as_deref().map(history::sanitize_error).filter(|e| !e.is_empty());
             json!({"id":h.id(),"hash":h.info_hash().as_string(),"name":h.name(),"folder":h.output_folder(),
                 "total":total,"size":size,"done":done,"state":status,"uploaded":live.map(|_|st.uploaded_bytes),"seed":target,
                 "down":live.map(|l|l.download_speed.as_bytes()),"up":live.map(|l|l.upload_speed.as_bytes()),
                 "eta":live.and_then(|l|l.time_remaining.as_ref().map(|t|t.to_string())),
                 "seeds":peers.map(|p|p.live_seeders),"peers":peers.map(|p|p.live),"known":peers.map(|p|p.seen),
-                "live":live.is_some()})
+                "live":live.is_some(),"saved":false,"was_active":false,"paused_reason":Value::Null,"error":error})
         }).collect()
     }
     fn managed(&self, id: usize) -> Result<Arc<librqbit::ManagedTorrent>> {
@@ -476,19 +493,31 @@ impl Desktop {
             .ok_or("Unknown torrent".into())
     }
     pub fn torrent_folder(&self, id: usize) -> Result<PathBuf> {
-        Ok(self.managed(id)?.output_folder().to_owned())
+        if let Some(h) = self
+            .torrents
+            .0
+            .get()
+            .and_then(|s| s.get(TorrentIdOrHash::Id(id)))
+        {
+            return Ok(h.output_folder().to_owned());
+        }
+        history::read_saved_rows(&self.state, &self.torrents.2.lock())
+            .into_iter()
+            .find(|r| r["id"] == id)
+            .and_then(|r| r["folder"].as_str().map(PathBuf::from))
+            .ok_or("Unknown torrent".into())
     }
     pub fn torrent_details(&self, id: usize) -> Result<Value> {
-        let h = self.managed(id)?;
-        let session = self.torrents.0.get().unwrap();
+        let Some(session) = self.torrents.0.get() else {
+            return history::read_saved_details(&self.state, id);
+        };
+        let h = session
+            .get(TorrentIdOrHash::Id(id))
+            .ok_or("Unknown torrent")?;
         let meta = h
             .with_metadata(|m| Self::inspect_metainfo(&m.torrent_bytes))
             .map_err(|_| "Metadata unavailable")??;
-        let trackers = h
-            .trackers()
-            .into_iter()
-            .filter_map(|t| reqwest::Url::parse(&t).ok()?.host_str().map(str::to_owned))
-            .collect::<Vec<_>>();
+        let trackers = history::tracker_hosts(&h.trackers());
         let peers = h
             .live()
             .map(|l| {

@@ -39,6 +39,10 @@ type Row = {
   peers: number | null;
   known: number | null;
   live: boolean;
+  saved?: boolean;
+  was_active?: boolean;
+  paused_reason?: string | null;
+  error?: string | null;
 };
 type View = { seq: number; rows: Row[]; loaded: boolean; saved: boolean };
 type Detail = {
@@ -453,19 +457,20 @@ export function Torrents({
             ))}
           </tbody>
         </table>
-        {!view.loaded && view.saved ? (
+        {!view.loaded && view.saved && (
           <button
             className="bt-load"
             onClick={() => call("restore").catch((e) => error(String(e)))}
           >
-            Load saved torrents paused
+            {rows.length
+              ? "Saved history (offline) · Load session paused"
+              : "Load saved torrents paused"}
           </button>
-        ) : (
-          !rows.length && (
-            <div className="empty">
-              {query ? "No matching torrents" : "No torrents"}
-            </div>
-          )
+        )}
+        {!(!view.loaded && view.saved) && !rows.length && (
+          <div className="empty">
+            {query ? "No matching torrents" : "No torrents"}
+          </div>
         )}
       </div>
       {visible && (
@@ -523,6 +528,8 @@ export function Torrents({
                       Total: bytes(r.total),
                       "Download/s": bytes(r.down),
                       "Upload/s": bytes(r.up),
+                      ...(r.paused_reason ? { "Pause note": r.paused_reason } : {}),
+                      ...(r.error ? { Error: r.error } : {}),
                     }).map(([k, v]) => (
                       <div title={String(v)} key={k}>
                         <small>{k}</small>

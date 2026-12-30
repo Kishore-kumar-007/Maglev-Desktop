@@ -143,13 +143,17 @@ impl Desktop {
         Ok(())
     }
     pub async fn recheck_torrent(&self, id: usize) -> Result<()> {
+        self.initialize_torrents().await?;
         let _gate = self.shutdown_lock.lock().await;
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err("Closing".into());
         }
-        self.managed(id)?
+        let h = self.managed(id)?;
+        let res = h
             .recheck_paused()
-            .map_err(|_| "Pause the torrent before rechecking".into())
+            .map_err(|_| "Pause the torrent before rechecking".to_string());
+        self.save_torrent_history();
+        res
     }
 }
 

@@ -1489,3 +1489,251 @@ async fn torrent_selected_magnet_and_staging() {
     drop(seeder);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn torrent_saved_history_visible_before_session_init() {
+    use librqbit::{
+        spawn_utils::BlockingSpawner, AddTorrent, AddTorrentOptions, CreateTorrentOptions,
+        ListenerMode, ListenerOptions, Session, SessionOptions,
+    };
+    let (root, state, out) = temp_pair("history");
+    let open =
+        || Desktop::open_with_config(Handle::current(), cfg(&state, Default::default())).unwrap();
+
+    // 1. Empty HTTP-only session keeps torrent session lazy and history empty.
+    let db = open();
+    assert!(!db.torrents_initialized());
+    assert!(db.torrent_rows().is_empty());
+    assert!(!state.join("torrents").exists());
+    db.shutdown().await.unwrap();
+    drop(db);
+
+    // Build two local metainfo fixtures (one two-file for selective state, one single-file for completed).
+    let seed = root.join("seed");
+    fs::create_dir(&seed).unwrap();
+    let multi = seed.join("multi");
+    fs::create_dir(&multi).unwrap();
+    let a_data = fixture_bytes(256 * 1024, 17);
+    let b_data = fixture_bytes(128 * 1024, 29);
+    fs::write(multi.join("alpha.bin"), &a_data).unwrap();
+    fs::write(multi.join("beta.bin"), &b_data).unwrap();
+    let meta_multi = librqbit::create_torrent(
+        &multi,
+        CreateTorrentOptions {
+            name: Some("MultiPack"),
+            trackers: vec!["http://127.0.0.1:9999/announce?secret=hidden".into()],
+            piece_length: Some(32768),
+        },
+        &BlockingSpawner::new(2),
+    )
+    .await
+    .unwrap()
+    .as_bytes()
+    .unwrap();
+    let done_file = seed.join("done.bin");
+    let done_data = fixture_bytes(128 * 1024, 41);
+    fs::write(&done_file, &done_data).unwrap();
+    let meta_done = librqbit::create_torrent(
+        &done_file,
+        CreateTorrentOptions {
+            name: None,
+            trackers: vec![],
+            piece_length: Some(32768),
+        },
+        &BlockingSpawner::new(2),
+    )
+    .await
+    .unwrap()
+    .as_bytes()
+    .unwrap();
+
+    let seeder = Session::new_with_opts(
+        seed.clone(),
+        SessionOptions {
+            dht: None,
+            disable_trackers: true,
+            disable_web_seeds: true,
+            disable_local_service_discovery: true,
+            ipv4_only: true,
+            listen: Some(ListenerOptions {
+                mode: ListenerMode::TcpOnly,
+                listen_addr: "127.0.0.1:0".parse().unwrap(),
+                enable_upnp_port_forwarding: false,
+                ipv4_only: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let src_done = seeder
+        .add_torrent(
+            AddTorrent::TorrentFileBytes(meta_done.clone()),
+            Some(AddTorrentOptions {
+                overwrite: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    src_done.wait_until_initialized().await.unwrap();
+
+    let preview_multi = torrents::Preview::parse(meta_multi.to_vec()).unwrap();
+    let alpha_idx = preview_multi
+        .metadata()
+        .files
+        .iter()
+        .find(|f| f.path.ends_with("alpha.bin"))
+        .unwrap()
+        .index;
+    let preview_done = torrents::Preview::parse(meta_done.to_vec()).unwrap();
+
+    let db = open();
+    // 2. Stage multi-file torrent with only alpha.bin selected and leave it manually paused.
+    let multi_id = db
+        .stage_torrent(&preview_multi, &out, "multi-out", vec![alpha_idx])
+        .await
+        .unwrap();
+    // 3. Stage & complete done.bin from local loopback seeder.
+    let done_dir = out.join("done-out");
+    fs::create_dir(&done_dir).unwrap();
+    let s = db.torrent_session().await.unwrap();
+    let done_h = s
+        .add_torrent(
+            AddTorrent::TorrentFileBytes(meta_done.clone()),
+            Some(AddTorrentOptions {
+                output_folder: Some(done_dir.display().to_string()),
+                initial_peers: Some(vec![seeder.listen_addr().unwrap()]),
+                paused: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    let done_id = done_h.id();
+    done_h.wait_until_initialized().await.unwrap();
+    db.start_torrent(done_id).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(20), done_h.wait_until_completed())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut active_id_opt = None;
+    let active_data = fixture_bytes(256 * 1024, 53);
+    let active_file = seed.join("active.bin");
+    fs::write(&active_file, &active_data).unwrap();
+    let meta_active = librqbit::create_torrent(
+        &active_file,
+        CreateTorrentOptions {
+            name: None,
+            trackers: vec![],
+            piece_length: Some(32768),
+        },
+        &BlockingSpawner::new(2),
+    )
+    .await
+    .unwrap()
+    .as_bytes()
+    .unwrap();
+    let active_dir = out.join("active-out");
+    fs::create_dir(&active_dir).unwrap();
+    let active_h = s
+        .add_torrent(
+            AddTorrent::TorrentFileBytes(meta_active.clone()),
+            Some(AddTorrentOptions {
+                output_folder: Some(active_dir.display().to_string()),
+                paused: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    active_h.wait_until_initialized().await.unwrap();
+    let active_id = active_h.id();
+    active_id_opt.replace(active_id);
+    db.start_torrent(active_id).await.unwrap();
+    // Shut down while active_h is still live (no peers, so unfinished).
+    drop(done_h);
+    drop(active_h);
+    db.shutdown().await.unwrap();
+    drop(db);
+
+    // 4. Restart WITHOUT calling torrent_session(): all 3 saved torrents must be visible.
+    let db = open();
+    assert!(!db.torrents_initialized());
+    let rows = db.torrent_rows();
+    assert_eq!(rows.len(), 3, "expected 3 saved rows, got {rows:?}");
+    let row_multi = rows.iter().find(|r| r["id"] == multi_id).unwrap();
+    assert_eq!(row_multi["state"], "Paused");
+    assert_eq!(row_multi["was_active"], false);
+    assert_eq!(row_multi["saved"], true);
+    assert_eq!(row_multi["live"], false);
+    assert_eq!(row_multi["size"], a_data.len() as u64);
+    assert_eq!(row_multi["total"], (a_data.len() + b_data.len()) as u64);
+    let row_done = rows.iter().find(|r| r["id"] == done_id).unwrap();
+    assert_eq!(row_done["state"], "Completed");
+    assert_eq!(row_done["done"], done_data.len() as u64);
+    let row_active = rows.iter().find(|r| r["id"] == active_id_opt.unwrap()).unwrap();
+    assert_eq!(row_active["state"], "Paused");
+    assert_eq!(row_active["was_active"], true);
+    assert_eq!(row_active["paused_reason"], "Stopped on exit");
+
+    // 5. Inspect details & folder BEFORE initializing the session (selected files + sanitized tracker host).
+    let details = db.torrent_details(multi_id).unwrap();
+    assert_eq!(details["selected"], serde_json::json!([alpha_idx]));
+    assert_eq!(details["trackers"], serde_json::json!(["127.0.0.1"]));
+    assert!(details["saved"] == true);
+    assert_eq!(db.torrent_folder(multi_id).unwrap(), out.join("multi-out"));
+    assert!(!db.torrents_initialized());
+
+    // 6. Failed torrent restart stays visible as Error with message.
+    let hist_path = state.join("torrents/history.json");
+    let mut hist: serde_json::Value = serde_json::from_slice(&fs::read(&hist_path).unwrap()).unwrap();
+    let active_hash = row_active["hash"].as_str().unwrap();
+    hist[active_hash]["state"] = serde_json::json!("Error");
+    hist[active_hash]["error"] = serde_json::json!("Disk full");
+    fs::write(&hist_path, serde_json::to_vec(&hist).unwrap()).unwrap();
+    let rows_err = db.torrent_rows();
+    let err_row = rows_err.iter().find(|r| r["id"] == active_id).unwrap();
+    assert_eq!(err_row["state"], "Error");
+    assert_eq!(err_row["error"], "Disk full");
+    assert!(!db.torrents_initialized());
+
+    // 7. Legacy v0.3.0-alpha upgrade: delete history.json; metadata/selection/bitv still render!
+    fs::remove_file(&hist_path).unwrap();
+    // Write a deterministic 4-piece MSB bitfield (128 KiB / 32 KiB = 4 pieces) so the fallback
+    // parser is exercised regardless of librqbit's async 16 MiB / 10 s .bitv flush interval.
+    let done_hash = row_done["hash"].as_str().unwrap();
+    fs::write(state.join(format!("torrents/{done_hash}.bitv")), [0xF0u8]).unwrap();
+    let legacy_rows = db.torrent_rows();
+    assert_eq!(legacy_rows.len(), 3);
+    let legacy_multi = legacy_rows.iter().find(|r| r["id"] == multi_id).unwrap();
+    assert_eq!(legacy_multi["name"], "MultiPack");
+    assert_eq!(legacy_multi["size"], a_data.len() as u64);
+    let legacy_done = legacy_rows.iter().find(|r| r["id"] == done_id).unwrap();
+    assert_eq!(legacy_done["state"], "Completed");
+    assert_eq!(legacy_done["done"], done_data.len() as u64);
+    assert!(!db.torrents_initialized());
+
+    // 8. Duplicate detection initializes session and refuses re-add while keeping payload intact.
+    assert!(db.has_torrent(&preview_done.metadata().info_hash).await.unwrap());
+    assert!(db.torrents_initialized());
+    assert!(db
+        .stage_torrent(&preview_done, &out, "dup-done", vec![0])
+        .await
+        .is_err());
+    assert_eq!(fs::read(out.join("done-out/done.bin")).unwrap(), done_data);
+
+    db.shutdown().await.unwrap();
+    drop(db);
+    seeder.stop().await;
+    drop(src_done);
+    drop(seeder);
+    fs::remove_dir_all(root).unwrap();
+}

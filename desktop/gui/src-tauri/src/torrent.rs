@@ -35,6 +35,8 @@ impl Bridge {
         tauri::async_runtime::spawn(async move {
             let host = app.state::<Host>();
             let bridge = &host.torrent;
+            let mut last_saved = std::time::Instant::now() - std::time::Duration::from_secs(10);
+            let mut last_sig = String::new();
             loop {
                 let Some(d) = engine.upgrade() else { break };
                 if host.closing.load(Ordering::Acquire) {
@@ -48,6 +50,24 @@ impl Bridge {
                 for row in rows {
                     if row["state"] == "Completed" && row["live"] == true {
                         let _ = d.pause_torrent(row["id"].as_u64().unwrap() as usize).await;
+                    }
+                }
+                if view["loaded"] == true {
+                    let sig = rows
+                        .iter()
+                        .map(|r| {
+                            format!(
+                                "{}:{}:{};",
+                                r["hash"].as_str().unwrap_or(""),
+                                r["state"].as_str().unwrap_or(""),
+                                r["done"].as_u64().unwrap_or(0)
+                            )
+                        })
+                        .collect::<String>();
+                    if sig != last_sig && (!active || last_saved.elapsed() >= std::time::Duration::from_secs(2)) {
+                        d.save_torrent_history();
+                        last_saved = std::time::Instant::now();
+                        last_sig = sig;
                     }
                 }
                 let _ = app.emit_to("main", "torrent-update", view);
