@@ -466,7 +466,11 @@ fn a_foreign_file_holds_the_torrent_until_a_folder_is_picked() {
     // its JoinHandle out of the registry or holding a lock across the wait.
     let start = std::time::Instant::now();
     let deadline = start + Duration::from_secs(5);
-    let task = engine.pending_tasks.lock().get(&id).map(|t| t.abort_handle());
+    let task = engine
+        .pending_tasks
+        .lock()
+        .get(&id)
+        .map(|t| t.abort_handle());
     let finished = || task.as_ref().is_none_or(|t| t.is_finished());
     while !finished() && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
@@ -474,10 +478,21 @@ fn a_foreign_file_holds_the_torrent_until_a_folder_is_picked() {
     {
         let meta = engine.meta.lock();
         let m = meta.get(&id).unwrap();
-        let code = m.pending.as_ref().and_then(|p| p.error.as_ref()).map(|e| &e.code);
-        assert!(m.pending.is_none(),
-            "pending after {:?}, worker finished={}, error={code:?}", start.elapsed(), finished());
-        assert!(finished(), "pending worker did not finish cleanup within five seconds");
+        let code = m
+            .pending
+            .as_ref()
+            .and_then(|p| p.error.as_ref())
+            .map(|e| &e.code);
+        assert!(
+            m.pending.is_none(),
+            "pending after {:?}, worker finished={}, error={code:?}",
+            start.elapsed(),
+            finished()
+        );
+        assert!(
+            finished(),
+            "pending worker did not finish cleanup within five seconds"
+        );
         assert_eq!(m.sorted_into.as_deref(), Some("Movies"));
         assert_eq!(m.paused_by, None, "nothing left it paused");
     }
