@@ -433,3 +433,16 @@ MD-048 · Linux Xvfb scripts/desktop/browser/smoke.sh --torrent passed. The loop
 - **Release 5-cycle physical KDE Wayland soak (`wayland-1`, KWin `6.8.4`, Radeon 610M, no `WEBKIT_DISABLE_DMABUF_RENDERER=1`):**
   - `soak_base`: `3 / 296.2 MiB` (`0.49%`); `close_0`: `6 / 308.7 MiB`; `open_1..5`: `358.0 / 348.7 / 360.3 / 361.4 / 361.9 MiB`; `close_1..5`: **`308.9 / 310.0 / 307.9 / 307.6 / 306.9 MiB`** (`3` procs from cycle 2 onward). Flat memory, zero runaway leak; `PARENT_CLOSE_EXIT rc=0 alive=False`. `D-005` stays open (above `150 MiB` target).
 - **Workflow & privacy audit:** Both `desktop-ci.yml` and `desktop-gui.yml` parsed via PyYAML (`contents: read`) and passed `bash -n` on every `run:` block (`actionlint` not installed). All unpublished commits use noreply identity; zero personal paths/emails in `docs/desktop/`. Temporary filter/capture files removed; `D-004`/`D-005`/`D-006` stay open.
+
+## MD-051 · public development build 0.4.0-dev.1
+
+Initial source and presentation 32fa04971 passed both workflows. Follow-up 209c976ca97a8abc5cbf4cdf8807caba1aeae745 isolated Pages triggers and included embedded filter updates in GUI CI. [Desktop Rust](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52809590900) and [Desktop GUI](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52809590913) both passed for this exact final SHA.
+
+| Native host | Core | Desktop library | CLI | UI models | Browser tests |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux x64 | 1272 | 1294 | 5 | 7 | 10 |
+| Windows MSVC x64 | 1257 | 1279 | 5 | 7 | 8 |
+
+Library counts overlap. Both passed CLI process acceptance and saved torrent history before session initialization. Windows tested shared policy only. Verified SHA256SUMS, target, executable format and source metadata for all four packages. The final Linux GUI matched the initial hosted build byte for byte. Its disposable browser smoke returned HTTP_SMOKE_OK. User-local installation matched the release artifact, desktop-file-validate passed, 13 Apex icons matched and KDE KService resolved org.maglev.desktop. Post-install Plasma appearance remains unobserved.
+
+Confirmed public default ref, rendered README, 141 relative targets, images, passing badges, six forms, PR template, Issues and private vulnerability reporting. Backup fixture and independent checkpoint-209c976ca restore passed, including Git fsck, source archive comparison and approved package inventory. No new milestone qualification.
