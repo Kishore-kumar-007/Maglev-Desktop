@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 
 pub mod events;
+pub(crate) mod failures;
 pub mod format;
 pub mod linkgrabber;
 pub mod torrents;
@@ -469,13 +470,13 @@ impl Desktop {
                 checked: r.checksum_required,
                 verified: r.state == State::Finished && r.checksum_required,
                 verification_state: vstate,
-                error: r.error.clone(),
+                error: failures::error(r),
                 paused_by: if matches!(r.state, State::Paused(_)) {
                     r.paused_tag.clone()
                 } else {
                     None
                 },
-                notice: r.notice.clone(),
+                notice: failures::notice(r),
                 added_at: r.added_at,
                 finished_at,
                 active_secs: r.timing.active_secs().max(0) as u64,

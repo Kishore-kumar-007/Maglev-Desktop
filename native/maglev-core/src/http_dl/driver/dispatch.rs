@@ -361,8 +361,21 @@ impl Downloads {
                 Effect::Notice(Notice::DiskFull) => rec.notice = None,
                 Effect::RenamePart => {
                     let result = if rec.checksum_required {
-                        live.verified.take().ok_or_else(|| "Missing verification".to_owned())
-                            .and_then(|proof| proof.publish(rec).map_err(|e| e.to_string()))
+                        live.verified
+                            .take()
+                            .ok_or_else(|| "Missing verification".to_owned())
+                            .and_then(|proof| {
+                                proof.publish(rec).map_err(|e| {
+                                    #[cfg(feature = "desktop-cli")]
+                                    {
+                                        desktop::failures::publication_error(e)
+                                    }
+                                    #[cfg(not(feature = "desktop-cli"))]
+                                    {
+                                        e.to_string()
+                                    }
+                                })
+                            })
                     } else {
                         finish_files(rec)
                     };
@@ -371,7 +384,11 @@ impl Downloads {
                         rec.state = State::Error(DlError::Permission);
                         rec.error = Some(DlErrInfo {
                             code: DlError::Permission.as_str().to_string(),
-                            message: error_message(DlError::Permission, None),
+                            message: if cfg!(feature = "desktop-cli") && rec.checksum_required {
+                                msg
+                            } else {
+                                error_message(DlError::Permission, None)
+                            },
                             http_status: None,
                         });
                     }

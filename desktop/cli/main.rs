@@ -369,7 +369,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
 
 fn describe_error(job: &JobSnapshot) -> Option<String> {
     let err = job.error.as_ref()?;
-    let mut text = match err.code.as_str() {
+    let text = match err.code.as_str() {
         "NOT_A_FILE" => format!(
             "{}: This link opened a web page or streaming playlist rather than a direct file. Maglev Desktop currently supports direct HTTP(S) file downloads only (media-page extraction such as yt-dlp is not included in this phase). Copy the direct file URL and try again.",
             err.code
@@ -380,9 +380,6 @@ fn describe_error(job: &JobSnapshot) -> Option<String> {
         ),
         _ => format!("{}: {}", err.code, err.message),
     };
-    if job.checked && err.code == "PERMISSION" {
-        text += " Check permissions, destination collisions, and hard-link support (exFAT/FAT32 unsupported).";
-    }
     Some(text)
 }
 
@@ -421,6 +418,11 @@ fn format_job_line(j: &JobSnapshot) -> String {
     if j.state == "paused" {
         if let Some(reason) = j.paused_by.as_deref().filter(|r| !r.is_empty()) {
             s += &format!("  ({reason})");
+            if matches!(reason, "storage_full" | "storage_unavailable") {
+                if let Some(notice) = &j.notice {
+                    s += &format!("  {notice}");
+                }
+            }
         }
     }
     if j.state == "finished" {

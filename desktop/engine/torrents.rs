@@ -340,9 +340,12 @@ impl Desktop {
     ) -> Result<usize> {
         let metadata = Self::inspect_metainfo(&preview.bytes)?;
         let bytes = Self::selected_bytes(&metadata, &indices)?;
-        let base = parent
-            .canonicalize()
-            .map_err(|_| "Choose an existing folder")?;
+        let base = parent.canonicalize().map_err(|e| {
+            format!(
+                "Cannot access torrent folder. {}",
+                failures::storage_hint(e.kind())
+            )
+        })?;
         if base.starts_with(&self.state) || !parent.is_absolute() {
             return Err("Invalid destination".into());
         }
@@ -362,17 +365,19 @@ impl Desktop {
             Some(bytes),
             0,
             self.jobs.others_need(parent, None),
-            Some(
-                self.jobs
-                    .admission_space(parent)
-                    .ok_or("Unknown free space")?,
-            ),
+            Some(self.jobs.admission_space(parent).ok_or(
+                "Cannot check free space. Confirm the drive is connected and accessible.",
+            )?),
             false,
         ) {
-            return Err("Insufficient free space".into());
+            return Err("Insufficient free space. Free space or select fewer files.".into());
         }
-        let path = storage::reserve(parent, folder)
-            .map_err(|e| format!("Cannot create a new torrent folder: {e}"))?;
+        let path = storage::reserve(parent, folder).map_err(|e| {
+            format!(
+                "Cannot create a new torrent folder: {e}. {}",
+                failures::storage_hint(e.kind())
+            )
+        })?;
         let response = session
             .add_torrent(
                 AddTorrent::from_bytes(preview.bytes.clone()),
