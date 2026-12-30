@@ -48,4 +48,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-039 | Done | T2 local preview, cancellable resolution, selected paused staging, collision and duplicate checks, paused restart |
 | MD-040 | Done | Torrent workspace and native dialog, verify real local transfer |
 | MD-041 | Done | Torrent lifecycle, metrics and policy, verify limits and removal |
-| MD-042 | Blocked | Local regression and visual QA passed on rerun. External T5 checkpoint pending HDD reconnection. See QA.md and D-006 |
+| MD-042 | Done | External checkpoint-bffebb4b5 verified. Both Linux reruns passed. Windows readiness reviewed locally, hosted execution pending. D-006 remains open. |
