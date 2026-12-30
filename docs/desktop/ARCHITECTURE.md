@@ -1,10 +1,21 @@
-# Desktop architecture under evaluation
+# Desktop architecture
 
-Trace native/maglev-core from src/lib.rs through http_dl, the driver, resume sidecar and storage checks. Inspect default features and dependencies even when jni-bridge is disabled. Confirm Android-only paths and Windows fallbacks on this checkout.
+## Published 0.3 execution path
 
-Proposed flow is a CLI calling a thin Rust adapter over the existing core. Later, a Tauri and React shell can call that adapter. Keep blocking work off the UI thread. Use existing persisted download state where feasible. Decide on any extra database only after checking restart semantics.
+The [CLI](../../desktop/cli/main.rs) and [Tauri host](../../desktop/gui/src-tauri/src/main.rs) use the same [Rust adapter](../../desktop/engine/mod.rs), compiled through the desktop-cli feature of maglev-core. The state-directory lock permits one writer. The frontend consumes snapshots and sends explicit commands. It does not manage its own transfer database.
 
-Check Windows free-space reporting, different volumes, reserved filenames, random writes, file locks and interrupted final renames. Treat remote filenames as untrusted. Confine writes to the chosen directory, prevent traversal, avoid silent overwrite and redact sensitive URL parameters.
+1. **Direct transfers.** Downloads::http_only() keeps torrent networking out of HTTP startup. The core owns requests, segmented I/O, recovery and optional verification. Preserve staging and collision checks across cancellation.
+2. **Link collection.** [LinkGrabber](../../desktop/engine/linkgrabber.rs) stores staged candidates and bounded inspection results. Inspection and adding a transfer are distinct user decisions. The catalog groups jobs without moving files.
+3. **Torrents.** [The adapter](../../desktop/engine/torrents.rs) lazily initializes vendored librqbit on the existing runtime with independent persistence and shared storage admission. Never construct a second HTTP manager. Local metadata inspection can run offline. Magnet resolution requires network consent. Restore paused and [check ownership](../../desktop/engine/torrents/storage.rs) before creating files.
+4. **GUI.** The [React entry](../../desktop/gui/ui/src/main.tsx) renders the trusted interface. Keep throttled snapshots authoritative and drain transfers on shutdown. Android continues to use the original JNI initialization path.
+
+## Browser boundary under development
+
+Remote pages must never run in the privileged application WebView. The experimental Linux browser uses an ephemeral native WebKitGTK context without Tauri registration. A confirmed URL goes to review without cookies or arbitrary headers. Privileged events stay with the trusted UI. Windows requires a separate verified WebView2 environment. See the [design audit](BROWSER.md) and [public support matrix](DEVELOPMENT_STATUS.md).
+
+## Historical implementation notes
+
+The following audits describe earlier revisions. The initial Windows blockers and constructor constraints predate the qualified builds.
 
 ## Source audit at 7148be44b
 

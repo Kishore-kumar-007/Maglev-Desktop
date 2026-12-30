@@ -1,283 +1,71 @@
-<div align="center">
+# ![Maglev Desktop](docs/desktop/images/header.svg)
 
-<img src="assets/brand/readme-header.svg" alt="Maglev, an open-source Android app that downloads videos, files and torrents" width="100%">
+Maglev Desktop is an unofficial open-source desktop port of [Maglev](https://github.com/Kaos599/Maglev) for Linux and Windows. Manage HTTP and HTTPS transfers, BitTorrent and LinkGrabber in one application. Linux builds also include experimental browsing.
 
-<p>
-  <a href="#download"><strong>Download</strong></a> &middot;
-  <a href="#screenshots"><strong>Screenshots</strong></a> &middot;
-  <a href="#features"><strong>Features</strong></a> &middot;
-  <a href="#comparison"><strong>Compare</strong></a> &middot;
-  <a href="#sponsor"><strong>Sponsor</strong></a> &middot;
-  <a href="#faq"><strong>FAQ</strong></a> &middot;
-  <a href="#building-from-source"><strong>Build</strong></a>
-</p>
+[![Desktop Rust](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/workflows/desktop-ci.yml/badge.svg?branch=desktop-dev)](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/workflows/desktop-ci.yml?query=branch%3Adesktop-dev)
+[![Desktop GUI](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/workflows/desktop-gui.yml/badge.svg?branch=desktop-dev)](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/workflows/desktop-gui.yml?query=branch%3Adesktop-dev)
+[![GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-393D42)](LICENSE)
+[![Linux and Windows](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-393D42)](docs/desktop/DEVELOPMENT_STATUS.md)
+![Alpha](https://img.shields.io/badge/status-alpha-88672f)
 
-<h3>Download YouTube, Instagram, and X videos, web files, magnets, and torrents on Android. Free, open source, no ads.</h3>
+**Source alpha · [Build from source](docs/desktop/GETTING_STARTED.md) · [Platform support](docs/desktop/DEVELOPMENT_STATUS.md) · [Known issues](docs/desktop/KNOWN_ISSUES.md) · [Contribute](CONTRIBUTING.md)**
 
-<p>
-  <a href="https://github.com/Kaos599/Maglev/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Kaos599/Maglev/ci.yml?style=flat-square&label=CI&labelColor=05070A"></a>
-  <a href="https://github.com/Kaos599/Maglev/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Kaos599/Maglev?include_prereleases&style=flat-square&label=release&labelColor=05070A&color=CCFF00"></a>
-  <a href="https://github.com/Kaos599/Maglev/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Kaos599/Maglev/total?style=flat-square&label=downloads&labelColor=05070A&color=CCFF00"></a>
-  <img alt="Android 7+" src="https://img.shields.io/badge/Android-7%2B-00E5FF?style=flat-square&labelColor=05070A">
-  <img alt="Engine: Rust + librqbit" src="https://img.shields.io/badge/engine-Rust%20%C2%B7%20librqbit-E8ECEF?style=flat-square&labelColor=05070A">
-  <a href="LICENSE"><img alt="Licence: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-E8ECEF?style=flat-square&labelColor=05070A"></a>
-  <a href="https://github.com/sponsors/Kaos599"><img alt="Sponsor on GitHub" src="https://img.shields.io/badge/Sponsor-GitHub-CCFF00?style=flat-square&logo=githubsponsors&logoColor=CCFF00&labelColor=05070A"></a>
-</p>
+![A torrent downloading two files in the Graphite desktop interface](docs/desktop/images/torrents.png)
 
-<p>
-  <a href="https://github.com/Kaos599/Maglev/releases"><img src="https://raw.githubusercontent.com/machiav3lli/oandbackupx/034b226cea5c1b30eb4f6a6f313e4dadcbb0ece4/badge_github.png" alt="Download the Maglev APK from GitHub" height="68"></a>
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Add Maglev to Obtainium for automatic updates" height="68"></a>
-  <a href="https://rookieenough.github.io/Orion-Data/redirect.html?id=maglev"><img src="assets/readme/orion-badge.png" alt="Get Maglev on Orion Store" height="68"></a>
-</p>
+## What works today
 
-</div>
+- **Downloads** — Use segmented downloads, pause a transfer, close Maglev and resume it later. Set connection budgets, reorder the queue, group downloads into packages and check a direct download against an expected SHA-256.
+- **LinkGrabber** — Paste links, inspect availability and select which files to send to Downloads. Choose a destination and package before starting.
+- **Torrents** — Inspect a local torrent or explicitly resolve a magnet. Select files, add paused, limit transfer rates and choose when to stop seeding. History returns on restart. Active transfers can upload data to peers.
+- **Command line** — Run direct downloads and batches from a terminal using the same Rust engine as the GUI.
+- **Linux browser (experimental)** — Search or enter a URL, manage tabs and send downloads to LinkGrabber for review. Native content filtering handles a limited set of rules. Windows browsing stays disabled pending WebView2 isolation tests.
+- **Appearance** — Choose System, Graphite, Paper, Slate or Maglev.
 
-## Screenshots
+| Downloads | Experimental Linux browser |
+| --- | --- |
+| [![Direct download](docs/desktop/images/downloads.png)](docs/desktop/images/downloads.png) | [![Tabs with local test pages](docs/desktop/images/browser.png)](docs/desktop/images/browser.png) |
 
-<div align="center">
-  <img src="store/images/canon/any-link.png" alt="The downloads list with a video, a torrent, a post photo, an APK and a PDF together" width="31%">
-  <img src="store/images/canon/quality.png" alt="Picking a video quality or audio only, with each file size" width="31%">
-  <img src="store/images/canon/search.png" alt="One torrent search across many sites" width="31%">
-</div>
-<div align="center">
-  <img src="store/images/canon/browser.png" alt="The built-in browser saving a video from a page" width="31%">
-  <img src="store/images/canon/subtitles.png" alt="Subtitles for a video, best match first" width="31%">
-  <img src="store/images/canon/ad-blocker.png" alt="The browser blocking ads, with a switch for one site" width="31%">
-</div>
-<div align="center">
-  <img src="store/images/canon/boost.png" alt="Boost mode using Wi-Fi and mobile data together" width="31%">
-  <img src="store/images/canon/customize.png" alt="Make it yours: light or dark, accent colours, font styles, and settings like Wi-Fi only, schedules and auto-download" width="31%">
-  <img src="store/images/canon/stats.png" alt="Stats: what you downloaded this week, drawn as a pixel city and a train" width="31%">
-</div>
+Linux screenshots use generated files and local test servers. Click a thumbnail for the full window.
 
-<p align="center"><sub>Film still: <em>Big Buck Bunny</em> © Blender Foundation, CC BY 3.0.</sub></p>
+## Status and limitations
 
-## Download
+The latest qualified desktop source is [`3085f95e2`](https://github.com/Kishore-kumar-007/Maglev-Desktop/commit/3085f95e2c8a174fba2ced6951bcbaa8c85432ef) on **desktop-dev**, identified locally as `desktop-v0.3.0-alpha`. There is no published desktop release or installer for this milestone. Current development builds go beyond that milestone. Automatic archive and media extraction are planned.
 
-Needs Android 7.0 or later. Not sure which one? Take the first. You can also see [all releases](https://github.com/Kaos599/Maglev/releases) or let [harshdayal.dev/maglev](https://harshdayal.dev/maglev) pick for your phone.
+| Platform | Evidence |
+| --- | --- |
+| Linux x86-64 | Engine and CLI tests, native GUI build and interactive Linux checks |
+| Windows x86-64 MSVC | Engine and CLI tests on Windows Server 2025, native GUI build. Physical Windows GUI testing is pending. |
 
-| APK | For | Link |
-| --- | --- | --- |
-| `Maglev-v1.7-arm64-v8a.apk` | Most phones (recommended) | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-arm64-v8a.apk) |
-| `Maglev-v1.7-armeabi-v7a.apk` | Older 32-bit phones | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-armeabi-v7a.apk) |
-| `Maglev-v1.7-x86_64.apk` | Emulators and Chromebooks | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-x86_64.apk) |
-| `Maglev-v1.7-universal.apk` | Any device | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk) |
+Torrent verification used isolated peers. Public swarm behavior is unverified. Checked HTTP downloads need hard-link support. D-004, D-005 and D-006 remain open. Read the [limitations and workarounds](docs/desktop/KNOWN_ISSUES.md) before using removable storage.
 
-<details>
-<summary>Verify APK signature and SHA-256 checksums</summary>
+## Build and test
 
-Every release APK is built by GitHub Actions and signed with the same key. Its SHA-256 certificate fingerprint is:
+Start with the [prerequisites and platform-specific commands](docs/desktop/GETTING_STARTED.md). From the repository root on `desktop-dev`, build the UI before the native host.
 
-```
-c8e15bd47fb39fb2248d8b501a677e61be564d52ba535e31a1608564e35df3c4
+```sh
+npm --prefix desktop/gui/ui ci
+npm --prefix desktop/gui/ui run build
+cargo build --locked -j 2 --manifest-path desktop/gui/src-tauri/Cargo.toml
 ```
 
-Run `apksigner verify --print-certs <file.apk>` and match the `SHA-256 digest` line against that fingerprint. Each release also includes a [`SHA256SUMS`](https://github.com/Kaos599/Maglev/releases/download/v1.7/SHA256SUMS) file:
+Run `desktop/gui/src-tauri/target/debug/maglev-desktop` on Linux or `desktop/gui/src-tauri/target/debug/maglev-desktop.exe` on Windows. The CLI in this milestone identifies itself as 0.1.1-alpha. The [CLI guide](docs/desktop/CLI.md) covers terminal use. Close one application before opening the other against the same state directory.
 
-```bash
-sha256sum -c --ignore-missing SHA256SUMS
-```
+[Run the tests](docs/desktop/TESTING.md) or inspect the qualifying [Rust run](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52699473836) and [GUI run](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52699473838). CI artifacts are temporary and may require sign-in.
 
-On Windows, compare `Get-FileHash <file> -Algorithm SHA256` against `SHA256SUMS`.
+## How it fits together
 
-</details>
+The Tauri 2 host connects React and TypeScript to a Rust desktop adapter. The CLI uses that same adapter. It reuses Maglev’s HTTP engine and initializes the vendored librqbit torrent session only when needed.
 
-The full user guide, every setting and every error message are in [Maglev Docs](https://harshdayal.dev/maglev/docs).
+[Architecture](docs/desktop/ARCHITECTURE.md) · [Roadmap](docs/desktop/ROADMAP.md) · [Engineering context](docs/desktop/PROJECT_CONTEXT.md)
 
-## Features
+## Contributing and security
 
-**Videos and photos**
-- Share or paste a link from YouTube, Instagram, X, TikTok and many more sites.
-- Pick a quality, or save the sound only as MP3, M4A or Opus.
-- Save the photos of a post from Instagram, X, Bluesky, Pinterest, Tumblr or Flickr.
-- Maglev shows up under **Open with** for any web link.
+Target this fork’s **desktop-dev** branch. Include a minimal reproduction and the platforms you actually tested. See [contributing](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
-**Torrents**
-- Open magnet links and torrent files, and pick only the files you want.
-- Watch a video while it is still downloading.
-- Search many public torrent sites from one box.
-- Follow RSS feeds and get new episodes on their own.
+For possible vulnerabilities, follow [SECURITY.md](SECURITY.md). Keep credentials, signed links, tracker passkeys and personal files out of public reports.
 
-**Files and streams**
-- Download any file link in parts at the same time, and pause or resume whenever you like.
-- When a link runs out, swap in a new one and carry on.
-- Save a video stream from a web page as one file, usually MP4.
+## Upstream and license
 
-**Browser**
-- A built-in browser that blocks ads, trackers and pop-ups. Turn blocking off for one site if it breaks.
-- Play a video on any page, then save it.
+Maglev Desktop builds on the Android application and Rust engine created by [Kaos599 and the Maglev contributors](https://github.com/Kaos599/Maglev). This fork is maintained independently. It is unofficial and does not imply upstream endorsement. See the [original Android documentation](https://github.com/Kaos599/Maglev#readme) for that project.
 
-**Everything else**
-- Find subtitles for your videos in one tap, from many free sources.
-- Boost mode uses Wi-Fi and mobile data together, with a mobile data limit. Off until you turn it on.
-- Download only on Wi-Fi or while charging, set speed limits and schedules.
-- Keeps downloading with the screen off.
-- Back up your settings and downloads to one file.
-- Optional: send torrents to your own debrid account (experimental), or ask the assistant with your own AI key.
-- Dark, dim and light themes, with three font styles.
-
-Want the details? Read [How Maglev works](handbook/README.md).
-
-## Comparison
-
-All 10 apps, with sources, are on the [comparison page](https://harshdayal.dev/maglev/compare).
-
-| | Maglev | Seal / YTDLnis | 1DM+ / ADM | LibreTorrent / Flud |
-| --- | --- | --- | --- | --- |
-| Torrents and magnets | Yes | No | Yes | Yes |
-| File links | Yes | No | Yes | No |
-| Video sites | Yes | Yes | No | No |
-| Ad-blocking browser that saves streams | Yes | No | Partly (1DM+) | No |
-| Torrent search across many sites | Yes | No | No | No |
-| Subtitle search for saved videos | Yes | Site subtitles only | No | No |
-| Open source | Yes | Yes | No | LibreTorrent only |
-| No ads | Yes | Yes | 1DM+ only | LibreTorrent only |
-
-Pick **Seal or YTDLnis** if you only want video sites and their editing tools. Pick **LibreTorrent** if you only want torrents. Pick **Maglev** if you want videos, files and torrents in one app. Side by side: [Seal](https://harshdayal.dev/maglev/seal-alternative) · [YTDLnis](https://harshdayal.dev/maglev/ytdlnis-alternative) · [1DM+](https://harshdayal.dev/maglev/1dm-alternative) · [ADM](https://harshdayal.dev/maglev/adm-alternative) · [LibreTorrent](https://harshdayal.dev/maglev/libretorrent-alternative) · [Flud](https://harshdayal.dev/maglev/flud-alternative).
-
-## Sponsor
-
-Hi, I'm Harsh. I try to make apps my 12-year-old self would use and love. Maglev is free, open source and has no ads. If it has earned a spot on your phone, you can chip in here:
-
-<p align="center">
-  <a href="https://github.com/sponsors/Kaos599"><img src="assets/readme/support-btn-github.svg" alt="Sponsor on GitHub: monthly or one-time" width="312"></a><br>
-  <a href="https://ko-fi.com/kaos599"><img src="assets/readme/support-kofi.svg" alt="Scan to tip on Ko-fi, or open ko-fi.com/kaos599" width="312"></a><img src="assets/readme/support-upi.svg" alt="Pay with any UPI app: scan the code or use dayal.28@superyes" width="312">
-</p>
-<p align="center">Ko-fi: <a href="https://ko-fi.com/kaos599">ko-fi.com/kaos599</a><br>UPI ID: <code>dayal.28@superyes</code></p>
-
-## FAQ
-
-<details>
-<summary><strong>Can Maglev download YouTube, Instagram and X videos?</strong></summary>
-
-Yes. Share or paste the link and pick a quality. Maglev keeps its video site support up to date on its own. Videos behind a sign-in may ask you to sign in, and live streams or copy-protected videos can't be saved.
-
-</details>
-
-<details>
-<summary><strong>Can Maglev save photos?</strong></summary>
-
-Yes, from Instagram, X, Bluesky, Pinterest, Tumblr and Flickr posts. Share the post and pick **Photo**. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again.
-
-</details>
-
-<details>
-<summary><strong>Can Maglev download torrents and magnet links?</strong></summary>
-
-Yes. Open a magnet link or a torrent file, pick the files, and it downloads in the background.
-
-</details>
-
-<details>
-<summary><strong>Can Maglev find subtitles?</strong></summary>
-
-Yes. Tap **Find subtitles** on a finished video. Maglev saves the subtitle file next to the video.
-
-</details>
-
-<details>
-<summary><strong>How is Maglev different from Seal, YTDLnis or 1DM?</strong></summary>
-
-Seal and YTDLnis are for video sites only. 1DM+ is closed source. Maglev does videos, files and torrents in one free, open-source app. See the [comparison](#comparison).
-
-</details>
-
-<details>
-<summary><strong>Does Maglev have ads or tracking?</strong></summary>
-
-No. No ads, no analytics, no account.
-
-</details>
-
-<details>
-<summary><strong>Can I move to a new phone?</strong></summary>
-
-Yes. Make a backup in **Settings → Backup and restore**, then restore it on the new phone. API keys are never put in the backup.
-
-</details>
-
-<details>
-<summary><strong>Which Android versions work?</strong></summary>
-
-Android 7.0 and later.
-
-</details>
-
-## Building from source
-
-You need Node 22, the Android SDK and a phone or emulator. Rust is not needed: CI builds the engine on every push.
-
-```bash
-git clone https://github.com/Kaos599/Maglev.git && cd Maglev
-npm install --legacy-peer-deps
-npx expo run:android
-```
-
-<details>
-<summary>Real engine and tests</summary>
-
-Debug builds use a stand-in engine until the native library is there. For the real one, unpack a `jniLibs-<abi>` artifact from CI into `modules/maglev-engine/android/src/main/jniLibs/`. Maglev has its own native module, so it needs a development build (`expo run:android`), not Expo Go.
-
-```bash
-npm run check            # every check, one line each
-```
-
-</details>
-
-## Community
-
-Questions, tips and show-and-tell live on Reddit at [r/MaglevDownloader](https://www.reddit.com/r/MaglevDownloader/), also in **Settings → About → Reddit community**.
-
-## Contributing
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md), the [handbook](handbook/README.md) and [DESIGN.md](DESIGN.md) before opening a pull request. Report bugs from **About → Report a bug** or the [bug form](https://github.com/Kaos599/Maglev/issues/new?template=bug.yml), and security issues through [Security Advisories](https://github.com/Kaos599/Maglev/security/advisories/new) ([SECURITY.md](SECURITY.md)). Everyone follows the [Code of Conduct](CODE_OF_CONDUCT.md).
-
-## Disclaimer
-
-Maglev does not host, store or share any content. Search asks public torrent sites. The browser talks only to the sites you open and to the sites its filter lists come from (for example easylist.to, ublockorigin.github.io, filters.adtidy.org, malware-filter.gitlab.io, GitHub and cdn.jsdelivr.net), and it sends the Global Privacy Control signal. The assistant sends your messages only to the AI provider you pick, and only when you use it. A custom search engine gets your search words when you use it. If you set up OpenSubtitles.com, it gets the file names and a 64 KB fingerprint of finished videos, your API key, and your username only if you sign in (the password is never saved).
-
-## Contributors
-
-Maglev is made with help from these people:
-
-<table>
-  <tr>
-    <td align="center"><a href="https://github.com/confusedjpeg"><img src="https://github.com/confusedjpeg.png?size=96" width="64" height="64" alt="confusedjpeg" /><br /><sub>confusedjpeg</sub></a></td>
-    <td align="center"><a href="https://github.com/jawz26"><img src="https://github.com/jawz26.png?size=96" width="64" height="64" alt="jawz26" /><br /><sub>jawz26</sub></a></td>
-    <td align="center"><a href="https://github.com/Avithegod2010"><img src="https://github.com/Avithegod2010.png?size=96" width="64" height="64" alt="Avithegod2010" /><br /><sub>Avithegod2010</sub></a></td>
-    <td align="center"><a href="https://github.com/Rahul482694"><img src="https://github.com/Rahul482694.png?size=96" width="64" height="64" alt="Rahul482694" /><br /><sub>Rahul482694</sub></a></td>
-    <td align="center"><a href="https://github.com/gietabhi10"><img src="https://github.com/gietabhi10.png?size=96" width="64" height="64" alt="gietabhi10" /><br /><sub>gietabhi10</sub></a></td>
-    <td align="center"><a href="https://github.com/shamilhabeebnelli"><img src="https://github.com/shamilhabeebnelli.png?size=96" width="64" height="64" alt="shamilhabeebnelli" /><br /><sub>shamilhabeebnelli</sub></a></td>
-  </tr>
-</table>
-
-Thanks also to everyone who reports bugs, tests new builds and suggests ideas in [Issues](https://github.com/Kaos599/Maglev/issues) and on [Reddit](https://www.reddit.com/r/MaglevDownloader/).
-
-## Credits
-
-- [librqbit](https://github.com/ikatson/rqbit) (Apache-2.0) for the Rust torrent engine ([`MAGLEV_PATCH.md`](native/maglev-core/vendor/librqbit/MAGLEV_PATCH.md))
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp) for video site extraction
-- [Bazarr+](https://github.com/LavX/bazarr-provider-catalog) (MIT) for subtitle provider ports
-- [Pixelarticons](https://github.com/halfmage/pixelarticons) (MIT) for icons
-- [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0) for the browser's filter engine
-- [EasyList and EasyPrivacy](https://easylist.to/) (GPL-3.0) and [uBlock Origin's lists](https://github.com/uBlockOrigin/uAssets) (GPL-3.0), bundled by `node scripts/build-filter-lists.js`
-- [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0), the Multi Pro list, bundled by the same script
-- [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT), an optional filter list, off by default
-
-## Licence
-
-GPL-3.0 ([LICENSE](LICENSE)).
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=kaos599%2Fmaglev&type=date&legend=bottom-right">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=kaos599/maglev&type=date&theme=dark&legend=bottom-right" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=kaos599/maglev&type=date&legend=bottom-right" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=kaos599/maglev&type=date&legend=bottom-right" />
- </picture>
-</a>
-
-<div align="right">
-  <a href="#top">Back to top &uarr;</a>
-</div>
+[GNU GPL version 3](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md). Original copyrights and component licenses remain in effect.

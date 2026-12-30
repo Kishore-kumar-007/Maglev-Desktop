@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="184" viewBox="0 0 1280 184">
+<title>Maglev Desktop</title>
+<rect width="1280" height="184" fill="#17191c"/>
+<g fill="#f5f2e9" font-family="DejaVu Sans, sans-serif"><g transform="translate(56 39) scale(.39)"><path fill="#F5F2E9" d="M0 0H103L199 93 290 0H396V270H281L199 170 110 270H0Z"/></g><path stroke="#505256" stroke-width="2" d="M260 40V144"/><text x="304" y="119" font-size="76" font-weight="bold" letter-spacing="-3">Maglev Desktop</text></g>
+<rect y="180" width="1280" height="4" fill="#393d42"/>
+</svg>

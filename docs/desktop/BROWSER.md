@@ -2,7 +2,7 @@
 
 ## MD-045 · implemented Linux boundary (supersedes the options below)
 
-Browser opens a transient modal GTK window on demand, with up to three live native WebKitGTK views sharing one ephemeral sandboxed context. Returning or handing off closes all tabs. The browser has no Tauri registration, injected Wry scripts, app scheme handler or IPC broker. The privileged window stays on the packaged origin. Application snapshots target main. Windows browsing remains disabled pending an independently sandboxed WebView2 profile, permissions, download interception and runtime tests.
+Browser opens a separate non-modal GTK window on demand, with up to three live native WebKitGTK views sharing one ephemeral sandboxed context. See MD-049 and MD-050 below for current lifecycle and filtering behavior. The browser has no Tauri registration, injected Wry scripts, app scheme handler or IPC broker. The privileged window stays on the packaged origin. Application snapshots target main. Windows browsing remains disabled pending an independently sandboxed WebView2 profile, permissions, download interception and runtime tests.
 
 Only web addresses without embedded credentials can navigate. Popups, automatic file writes, permission grants, file choosers, script dialogs, fullscreen and HTTP authentication prompts are denied. TLS defaults remain in force. WebKit handles ordinary page requests, including subresources. This is not a network firewall. Never expose a privileged localhost server. Do not rely on browser filtering or automatic cookie transfer.
 
@@ -113,7 +113,7 @@ For browser and torrent coexistence run scripts/desktop/browser/smoke.sh --torre
 
 ### Windows WebView2 implementation blueprint (disabled until verified on real WebView2)
 
-Keep `browser::supported()` returning `cfg!(target_os = "linux")` until a real Windows 10/11 WebView2 runtime test passes all items below. Cross-platform modules `browser_input.rs` and `browser_filters.rs` already compile and unit-test on Windows CI.
+Keep `browser::supported()` returning `cfg!(target_os = "linux")` until a real Windows 10/11 WebView2 runtime test passes all items below. Cross-platform modules `browser_input.rs` and `browser_filters.rs` require Windows CI verification.
 
 1. **Environment & profile isolation:** Call `CreateCoreWebView2EnvironmentWithOptions` with a dedicated UDF outside `main`'s Tauri directory (`<state_dir>/webview2-browser-udf`, deleted on close) and `ICoreWebView2Environment::CreateCoreWebView2ControllerOptions` with `put_IsInPrivateModeEnabled(TRUE)`. Refuse startup if `IsInPrivateModeEnabled` fails.
 2. **Disable all bridges:** On `ICoreWebView2Settings`: `put_AreHostObjectsAllowed(FALSE)`, `put_IsWebMessageEnabled(FALSE)`, `put_IsScriptEnabled` per tab toggle, `put_AreDevToolsEnabled(FALSE)`, `put_IsBuiltInErrorPageEnabled(TRUE)`, `put_IsStatusBarEnabled(FALSE)`. Never register Wry, custom schemes, virtual host mappings, or `AddScriptToExecuteOnDocumentCreated`.
