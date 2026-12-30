@@ -1247,7 +1247,10 @@ fn a_lift_into_the_queue_past_the_slots_is_checked_but_not_counted() {
 
 #[test]
 fn a_retry_is_admitted_like_a_resume() {
-    let (rt, dir) = (rt(), tmp("retry_room"));
+    // Inspect synchronous admission before any spawned probe can reach x.test.
+    // A current-thread runtime polls spawned work only when driven by block_on.
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let dir = tmp("retry_room");
     let d = manager(&rt, &dir, &[]);
     // 64 GiB volume: reserve 1 GiB. 3 GiB free and 1.5 GiB being written: 0.5 GiB of room is left.
     *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
@@ -1260,9 +1263,9 @@ fn a_retry_is_admitted_like_a_resume() {
     assert!(d.inner.lock().live.get("dl_e").map(|l| l.task.is_none()).unwrap_or(true), "nothing started");
     // With room it goes, as before.
     put(&d, "dl_f", State::Error(DlError::Network), |r| r.size = Some(GIB / 4));
-    rt.spawn(async { std::thread::sleep(Duration::from_millis(400)) });
     d.retry("dl_f").unwrap();
     assert_eq!(d.state_of("dl_f"), Some(State::Resolving));
+    assert!(d.inner.lock().live["dl_f"].task.is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
