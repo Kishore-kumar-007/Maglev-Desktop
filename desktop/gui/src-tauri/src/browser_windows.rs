@@ -361,7 +361,7 @@ fn create_inprivate_controller(
     }
     webview2_com::wait_with_pump(rx)
         .map_err(|_| "InPrivate controller wait failed")?
-        .map_err(|_| "InPrivate controller creation failed")
+        .map_err(|_| "InPrivate controller creation failed".to_string())
 }
 
 fn get_window_text(hwnd: HWND) -> String {
