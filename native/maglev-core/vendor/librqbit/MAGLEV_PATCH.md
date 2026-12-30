@@ -504,3 +504,5 @@ SessionOptions::restore_paused defaults to false. Desktop opts in so every resto
 Optional SessionOptions::file_gate supplies pinned handles before normal filesystem initialization. The desktop gate validates ownership on restore and redirects unselected piece boundaries to side storage. Empty reopen paths prevent fallback to a name after close. Missing persisted metainfo cannot silently turn into network magnet resolution. Default Android sessions keep normal storage.
 
 Desktop T4 recheck_paused moves validated handles back to the existing initializing state, clears cached piece verification and never resumes peers by itself. Retry from Error requires the same file ownership proof. Reject files that grew beyond metadata length before storage initialization. The optional desktop gate remains unset in the Android constructor.
+
+MD-043 Windows boundary writes open lazy files before sparse marking in both positional write paths, matching Unix creation semantics. Drop the guard before taking the sparse write lock. Reads still never create files.

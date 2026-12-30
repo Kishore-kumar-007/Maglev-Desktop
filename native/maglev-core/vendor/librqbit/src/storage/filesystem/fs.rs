@@ -69,7 +69,12 @@ impl TorrentStorage for FilesystemStorage {
     fn pwrite_all(&self, file_id: usize, offset: u64, buf: &[u8]) -> anyhow::Result<()> {
         let of = self.opened_files.get(file_id).context("no such file")?;
         #[cfg(windows)]
-        return of.try_mark_sparse()?.pwrite_all(offset, buf);
+        {
+            // Boundary pieces may span an unopened, unselected file. Release
+            // the read guard before sparse marking takes its write lock.
+            drop(of.lock_or_open(true)?);
+            return of.try_mark_sparse()?.pwrite_all(offset, buf);
+        }
         // MAGLEV PATCH (hunk 25): a skipped or closed file is created/opened by its path on first write.
         #[cfg(not(windows))]
         return of.lock_or_open(true)?.pwrite_all(offset, buf);
@@ -83,7 +88,12 @@ impl TorrentStorage for FilesystemStorage {
     ) -> anyhow::Result<usize> {
         let of = self.opened_files.get(file_id).context("no such file")?;
         #[cfg(windows)]
-        return of.try_mark_sparse()?.pwrite_all_vectored(offset, bufs);
+        {
+            // Boundary pieces may span an unopened, unselected file. Release
+            // the read guard before sparse marking takes its write lock.
+            drop(of.lock_or_open(true)?);
+            return of.try_mark_sparse()?.pwrite_all_vectored(offset, bufs);
+        }
         #[cfg(not(windows))]
         return of.lock_or_open(true)?.pwrite_all_vectored(offset, bufs); // MAGLEV PATCH (hunk 25)
     }

@@ -49,3 +49,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-040 | Done | Torrent workspace and native dialog, verify real local transfer |
 | MD-041 | Done | Torrent lifecycle, metrics and policy, verify limits and removal |
 | MD-042 | Done | External checkpoint-bffebb4b5 verified. Both Linux reruns passed. Windows readiness reviewed locally, hosted execution pending. D-006 remains open. |
+| MD-043 | Active | Qualify native torrents, verify Windows boundary writes, hosted artifacts and external recovery |
