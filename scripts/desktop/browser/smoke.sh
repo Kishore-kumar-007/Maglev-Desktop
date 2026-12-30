@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run from repository root. Only send input to a fresh isolated X server.
 set -eu
-exec xvfb-run -a -s "-screen 0 1366x768x24 -nolisten tcp" dbus-run-session -- bash -seu -- "$(dirname "$0")" <<'ISOLATED'
+exec xvfb-run -a -s "-screen 0 1366x768x24 -nolisten tcp" dbus-run-session -- bash -seu -- "$(dirname "$0")" "${1:-http}" <<'ISOLATED'
 D=$(mktemp -d)
 echo "Fixture captures and diagnostics in $D"
 tools=$1
@@ -22,6 +22,62 @@ xdotool windowmove "$main" 0 0 windowsize "$main" 1366 768 windowfocus "$main"
 measure(){ python3 "$tools/measure.py" "$pid" "$1" >>"$D/metrics"; }
 : >"$D/metrics"
 shot main
+if [[ $2 == --torrent ]]; then
+python3 scripts/desktop/torrent-fixture.py >"$D/torrent" 2>"$D/torrentlog" &
+peer=$!
+trap 'kill "$pid" "$server" "$peer" 2>/dev/null || true' EXIT
+click 313 49
+click 550 18
+shot preferences
+click 806 529
+click 121 18
+click 681 360
+xdotool type --delay 9 "$(sed -n '2p' "$D/torrent")"
+click 918 440
+sleep 2
+shot preview
+click 547 586
+click 933 628
+sleep 2
+shot active
+click 424 48
+sleep 1
+browser=$(xdotool search --onlyvisible --name 'Maglev Desktop .* Browser'|head -1)
+xdotool windowfocus "$browser"
+xdotool type --delay 12 "http://127.0.0.1:$(cat "$D/port")/"
+xdotool key Return
+xdotool windowsize "$browser" 960 600 windowmove "$browser" 0 0
+sleep 1
+grep -q 'GET /probe/absent ' "$D/requests"
+shot together
+measure alongside
+"$D/close" "$browser"
+sleep 1
+shot after
+for attempt in {1..70}; do
+    if python3 - "$HOME/Downloads/Field survey" <<'CHECK'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+for path, size in [('Maps/Elevation.dat', 12), ('Index.bin', 4)]:
+    file = root / path
+    if not file.is_file() or file.read_bytes() != bytes(range(256)) * (4096 * size):
+        sys.exit(1)
+CHECK
+    then
+        shot complete
+        cat "$D/metrics"
+        "$D/close" "$main"
+        wait "$pid"
+        trap - EXIT
+        kill "$server" "$peer"
+        exit 0
+    fi
+    sleep 1
+done
+echo "Loopback torrent did not complete with the expected bytes" >&2
+exit 1
+fi
 measure main
 click 433 48
 sleep 1
