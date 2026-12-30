@@ -54,4 +54,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-045 | Linux fixture passed | Native browser isolation and safe LinkGrabber handoff, fixture and GTK checks |
 | MD-046 | Linux smoke passed | Local site library, privacy and regression checks |
 | MD-047 | Linux checks, Windows gated | Validate native Linux desktop interactions, permission and POST fixtures and WebView2 isolation contract before enabling Windows browsing |
-| MD-048 | Coexistence passed, physical KDE pending | Verify real Wayland interaction and native Windows prerequisites, profile simultaneous browser and loopback torrent activity |
+| MD-048 | Linux passed, Windows gated | Xvfb `smoke.sh` (HTTP & `--torrent`) and physical KDE Wayland (`wayland-1`, KWin `6.8.4`, Radeon 610M, `1.0→1.25→1.0` scale, focus/shortcuts/`Sites`, handoff, close, restart) passed at `5153cee22`; `checkpoint-5153cee22` verified; Windows WebView2 remains disabled pending `MD-047` gates; `D-004`/`D-005`/`D-006` open, see QA.md |
