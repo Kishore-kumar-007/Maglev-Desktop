@@ -494,7 +494,10 @@ async fn grab_transfer(
 
 fn main() {
     #[cfg(target_os = "linux")]
-    glib::set_prgname(Some("org.maglev.desktop"));
+    {
+        glib::set_prgname(Some("org.maglev.desktop"));
+        glib::set_application_name("Maglev Desktop");
+    }
     tauri::Builder::default()
         .plugin(tauri::plugin::Builder::<tauri::Wry>::new("trusted-navigation")
             .on_navigation(|view, url| view.label() == "main" && browser::trusted(url))
@@ -507,6 +510,11 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                browser::close_if_open(window.app_handle());
+            }
+        })
         .manage(Host::default())
         .invoke_handler(tauri::generate_handler![
             browser::supported, browser::browse,
@@ -531,6 +539,7 @@ fn main() {
                 let h = app.state::<Host>();
                 if !h.closing.swap(true, Ordering::AcqRel) {
                     h.torrent.wake.notify_one();
+                    browser::close_if_open(app);
                     api.prevent_exit();
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {

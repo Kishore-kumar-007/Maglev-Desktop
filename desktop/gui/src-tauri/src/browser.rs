@@ -1,8 +1,21 @@
 use tauri::Url;
 
+#[path = "browser_input.rs"]
+pub mod input;
+
+#[path = "browser_filters.rs"]
+pub mod filters;
+
 #[cfg(target_os = "linux")]
 #[path = "browser_linux.rs"]
 mod native;
+
+pub fn close_if_open(app: &tauri::AppHandle) {
+    #[cfg(target_os = "linux")]
+    let _ = app.run_on_main_thread(native::close_if_open);
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+}
 
 pub fn trusted(url: &Url) -> bool {
     let (scheme, host) = if cfg!(windows) {

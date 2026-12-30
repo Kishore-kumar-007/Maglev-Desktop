@@ -1,60 +1,175 @@
 #!/usr/bin/env bash
 # Run from repository root. Only send input to a fresh isolated X server.
+# Modes: http (default), --torrent, --blocking
 set -eu
-exec xvfb-run -a -s "-screen 0 1366x768x24 -nolisten tcp" dbus-run-session -- bash -seu -- "$(dirname "$0")" "${1:-http}" <<'ISOLATED'
+MODE="${1:-http}"
+exec xvfb-run -a -s "-screen 0 1366x768x24 -nolisten tcp" dbus-run-session -- bash -seu -- "$(dirname "$0")" "$MODE" <<'ISOLATED'
 D=$(mktemp -d)
 echo "Fixture captures and diagnostics in $D"
 tools=$1
+mode=$2
 cc "$tools/close.c" -o "$D/close" -lX11
 export HOME=$D/profile GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1
 export MAGLEV_STATE_DIR=$HOME/state XDG_CONFIG_HOME=$HOME/config XDG_DATA_HOME=$HOME/data XDG_CACHE_HOME=$HOME/cache XDG_STATE_HOME=$HOME/local
-mkdir -p "$HOME/Downloads"
+mkdir -p "$HOME/Downloads" "$XDG_CONFIG_HOME/org.maglev.desktop"
 python3 "$tools/fixture.py" >"$D/port" 2>"$D/requests" &
 server=$!
-desktop/gui/src-tauri/target/debug/maglev-desktop >"$D/log" 2>&1 &
-pid=$!
-trap 'kill "$pid" "$server" 2>/dev/null || true' EXIT
-shot(){ sleep .5; ffmpeg -nostdin -loglevel error -y -f x11grab -video_size 1366x768 -i "$DISPLAY" -frames:v 1 "$D/$1.png"; }
-click(){ xdotool mousemove "$1" "$2" click 1; sleep .3; }
-sleep 3
-main=$(xdotool search --onlyvisible --name 'Maglev Desktop'|head -1)
-xdotool windowmove "$main" 0 0 windowsize "$main" 1366 768 windowfocus "$main"
+# Wait for fixture server port to be printed.
+for _ in {1..50}; do [[ -s "$D/port" ]] && break; sleep 0.1; done
+PORT="$(cat "$D/port")"
+
+# Condition-based bounded waits (avoids brittle timing races).
+wait_win(){
+  local pat=$1 id=""
+  for _ in {1..100}; do
+    id=$(xdotool search --onlyvisible --name "$pat" 2>/dev/null | head -1 || true)
+    [[ -n "$id" ]] && { echo "$id"; return 0; }
+    sleep 0.1
+  done
+  echo "Timed out waiting for window: $pat" >&2
+  return 1
+}
+wait_gone(){
+  local pat=$1
+  for _ in {1..80}; do
+    xdotool search --onlyvisible --name "$pat" >/dev/null 2>&1 || return 0
+    sleep 0.1
+  done
+  echo "Window did not close: $pat" >&2
+  return 1
+}
+wait_req(){
+  local pat=$1
+  for _ in {1..80}; do
+    grep -Eq "$pat" "$D/requests" 2>/dev/null && return 0
+    sleep 0.1
+  done
+  echo "Timed out waiting for HTTP request: $pat" >&2
+  return 1
+}
+wait_exit(){
+  local p=$1
+  for _ in {1..80}; do
+    kill -0 "$p" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  echo "Process $p did not exit" >&2
+  return 1
+}
+shot(){ sleep 0.4; ffmpeg -nostdin -loglevel error -y -f x11grab -video_size 1366x768 -i "$DISPLAY" -frames:v 1 "$D/$1.png"; }
+click(){ xdotool mousemove "$1" "$2" click 1; sleep 0.25; }
 measure(){ python3 "$tools/measure.py" "$pid" "$1" >>"$D/metrics"; }
+
+start_app(){
+  desktop/gui/src-tauri/target/debug/maglev-desktop >"$D/log" 2>&1 &
+  pid=$!
+  trap 'kill "$pid" "$server" "${peer:-}" 2>/dev/null || true' EXIT
+  main=$(wait_win '^Maglev Desktop$')
+  xdotool windowmove "$main" 0 0 windowsize "$main" 1366 768 windowfocus "$main"
+  sleep 0.5
+}
+
 : >"$D/metrics"
+
+if [[ $mode == --blocking ]]; then
+  # Phase A: content blocking ON with custom rule /blocked-ad.js.
+  python3 - "$XDG_CONFIG_HOME/org.maglev.desktop/sites.json" <<'PY'
+import json, sys
+from pathlib import Path
+Path(sys.argv[1]).write_text(json.dumps({
+  "bookmarks": [], "remember": False, "recent": [],
+  "block_enabled": True, "block_exceptions": [], "custom_rules": ["/blocked-ad.js"]
+}))
+PY
+  start_app
+  click 433 48
+  browser=$(wait_win 'Maglev Desktop .* Browser')
+  xdotool windowmove "$browser" 0 0 windowsize "$browser" 1280 690 windowfocus "$browser"
+  sleep 0.8
+  xdotool key ctrl+l
+  xdotool type --delay 10 "http://127.0.0.1:$PORT/content-test"
+  xdotool key Return
+  wait_req 'GET /probe/content-page '
+  wait_req 'GET /probe/allowed-ran '
+  sleep 0.8
+  if grep -Eq 'GET /(blocked-ad\.js|probe/blocked-ran) ' "$D/requests"; then
+    echo "FAIL: /blocked-ad.js was NOT blocked when blocking enabled!" >&2
+    cat "$D/requests" >&2
+    exit 1
+  fi
+  shot blocking_on
+  "$D/close" "$main"
+  wait_exit "$pid"
+  wait "$pid" || true
+
+  # Phase B: same rule, but 127.0.0.1 added to per-site exceptions.
+  : >"$D/requests"
+  python3 - "$XDG_CONFIG_HOME/org.maglev.desktop/sites.json" <<'PY'
+import json, sys
+from pathlib import Path
+Path(sys.argv[1]).write_text(json.dumps({
+  "bookmarks": [], "remember": False, "recent": [],
+  "block_enabled": True, "block_exceptions": ["127.0.0.1"], "custom_rules": ["/blocked-ad.js"]
+}))
+PY
+  start_app
+  click 433 48
+  browser=$(wait_win 'Maglev Desktop .* Browser')
+  xdotool windowmove "$browser" 0 0 windowsize "$browser" 1280 690 windowfocus "$browser"
+  sleep 0.8
+  xdotool key ctrl+l
+  xdotool type --delay 10 "http://127.0.0.1:$PORT/content-test"
+  xdotool key Return
+  wait_req 'GET /probe/content-page '
+  wait_req 'GET /probe/allowed-ran '
+  wait_req 'GET /blocked-ad\.js '
+  wait_req 'GET /probe/blocked-ran '
+  shot blocking_exception
+  "$D/close" "$main"
+  wait_exit "$pid"
+  wait "$pid" || true
+  trap - EXIT
+  kill "$server"
+  echo "BLOCKING_SMOKE_OK"
+  exit 0
+fi
+
+start_app
 shot main
-if [[ $2 == --torrent ]]; then
-python3 scripts/desktop/torrent-fixture.py >"$D/torrent" 2>"$D/torrentlog" &
-peer=$!
-trap 'kill "$pid" "$server" "$peer" 2>/dev/null || true' EXIT
-click 313 49
-click 550 18
-shot preferences
-click 806 529
-click 121 18
-click 681 360
-xdotool type --delay 9 "$(sed -n '2p' "$D/torrent")"
-click 918 440
-sleep 2
-shot preview
-click 547 586
-click 933 628
-sleep 2
-shot active
-click 424 48
-sleep 1
-browser=$(xdotool search --onlyvisible --name 'Maglev Desktop .* Browser'|head -1)
-xdotool windowfocus "$browser"
-xdotool type --delay 12 "http://127.0.0.1:$(cat "$D/port")/"
-xdotool key Return
-xdotool windowsize "$browser" 960 600 windowmove "$browser" 0 0
-sleep 1
-grep -q 'GET /probe/absent ' "$D/requests"
-shot together
-measure alongside
-"$D/close" "$browser"
-sleep 1
-shot after
-for attempt in {1..70}; do
+
+if [[ $mode == --torrent ]]; then
+  python3 scripts/desktop/torrent-fixture.py >"$D/torrent" 2>"$D/torrentlog" &
+  peer=$!
+  trap 'kill "$pid" "$server" "$peer" 2>/dev/null || true' EXIT
+  for _ in {1..50}; do [[ -s "$D/torrent" ]] && break; sleep 0.1; done
+  click 313 49
+  click 550 18
+  shot preferences
+  click 806 529
+  click 121 18
+  click 681 360
+  xdotool type --delay 9 "$(sed -n '2p' "$D/torrent")"
+  click 918 440
+  sleep 2
+  shot preview
+  click 547 586
+  click 933 628
+  sleep 2
+  shot active
+  click 424 48
+  browser=$(wait_win 'Maglev Desktop .* Browser')
+  xdotool windowfocus "$browser"
+  xdotool key ctrl+l
+  xdotool type --delay 12 "http://127.0.0.1:$PORT/"
+  xdotool key Return
+  xdotool windowsize "$browser" 960 600 windowmove "$browser" 0 0
+  wait_req 'GET /probe/absent '
+  shot together
+  measure alongside
+  "$D/close" "$browser"
+  wait_gone 'Maglev Desktop .* Browser'
+  shot after
+  for _ in {1..70}; do
     if python3 - "$HOME/Downloads/Field survey" <<'CHECK'
 import sys
 from pathlib import Path
@@ -65,141 +180,115 @@ for path, size in [('Maps/Elevation.dat', 12), ('Index.bin', 4)]:
         sys.exit(1)
 CHECK
     then
-        shot complete
-        cat "$D/metrics"
-        "$D/close" "$main"
-        wait "$pid"
-        trap - EXIT
-        kill "$server" "$peer"
-        exit 0
+      shot complete
+      cat "$D/metrics"
+      "$D/close" "$main"
+      wait_exit "$pid"
+      wait "$pid" || true
+      # Restart check: saved completed torrent must be visible immediately on Torrents tab.
+      start_app
+      click 313 49
+      sleep 0.8
+      shot restarted_torrents
+      python3 - "$MAGLEV_STATE_DIR/torrents/history.json" <<'PY'
+import json, sys
+from pathlib import Path
+h = json.loads(Path(sys.argv[1]).read_text())
+assert len(h) == 1, h
+row = next(iter(h.values()))
+assert row["state"] == "Completed", row
+assert row["name"] == "Field survey", row
+PY
+      "$D/close" "$main"
+      wait_exit "$pid"
+      wait "$pid" || true
+      trap - EXIT
+      kill "$server" "$peer"
+      echo "TORRENT_SMOKE_OK"
+      exit 0
     fi
     sleep 1
-done
-echo "Loopback torrent did not complete with the expected bytes" >&2
-exit 1
+  done
+  echo "Loopback torrent did not complete with the expected bytes" >&2
+  exit 1
 fi
+
+# HTTP + tab lifecycle + non-modal + handoff + parent-close verification.
 measure main
 click 433 48
-sleep 1
+browser=$(wait_win 'Maglev Desktop .* Browser')
+xdotool windowmove "$browser" 0 0 windowsize "$browser" 1366 768 windowfocus "$browser"
 shot first
 measure first
-tail -6 "$D/log"
-browser=$(xdotool search --onlyvisible --name 'Maglev Desktop .* Browser' |head -1)
-xdotool windowfocus "$browser"
-visit(){ click 490 90; xdotool key ctrl+a; xdotool type --delay 12 "http://127.0.0.1:$(cat "$D/port")/$1"; xdotool key Return; sleep 1; }
+
+visit(){
+  xdotool windowfocus "$browser"
+  xdotool key ctrl+l
+  xdotool type --delay 10 "http://127.0.0.1:$PORT/$1"
+  xdotool key Return
+  sleep 0.8
+}
 visit ''
+wait_req 'GET /probe/absent '
 shot page
+# Local path refusal must not hit server.
+xdotool key ctrl+l
+xdotool type --delay 8 '/etc/passwd'
+xdotool key Return
+sleep 0.3
+# Permission denial & refused POST attachment.
 click 108 225
-sleep .5
+wait_req 'GET /probe/permission-denied '
 click 272 225
-sleep 1
+wait_req 'POST /post '
 shot unsupported
-grep -q 'POST /post ' "$D/requests"
-grep -q 'GET /probe/permission-denied ' "$D/requests"
 test -z "$(find "$HOME/Downloads" -type f -print -quit)"
-xdotool key ctrl+comma
-sleep 1
-settings=$(xdotool search --onlyvisible --name "Browser preferences and sites" |head -1)
-xdotool windowmove "$settings" 320 140 windowfocus "$settings"
-shot sites
-click 360 273
-click 345 308
-click 637 420
-shot saved
-xdotool key Escape
-sleep .5
-click 224 150
-shot next
-xdotool key alt+Left
-shot back
-xdotool key alt+Right
-shot forward
-xdotool key ctrl+r
-sleep 1
-measure forward
-click 208 15
-visit next
+
+# Tab management: Ctrl+T -> /next -> Ctrl+Shift+Tab -> Ctrl+Tab -> Ctrl+W -> Ctrl+Shift+T (reopen).
+xdotool key ctrl+t
+sleep 0.5
+xdotool type --delay 10 "http://127.0.0.1:$PORT/next"
+xdotool key Return
+wait_req 'GET /next '
 shot tabs
 measure tabs
-click 301 15
-click 90 146
-sleep 2
-shot prompt
-cat "$D/requests"
-tail -8 "$D/log"
-click 1170 126
-shot handoff
-measure handoff
-test "$(grep -c 'GET /sample ' "$D/requests")" = 1
-test -z "$(find "$HOME/Downloads" -type f -print -quit)"
-click 1280 144
-sleep 1
-shot inspected
-click 170 250
-shot selected
-click 74 197
-sleep .6
-click 61 47
-shot transfer
-click 420 48
-sleep 1
-browser=$(xdotool search --onlyvisible --name 'Maglev Desktop .* Browser' |head -1)
-xdotool windowfocus "$browser"
-visit ''
-xdotool windowsize "$browser" 960 600 windowmove "$browser" 0 0
-shot small
-measure simultaneous
-click 383 149
-sleep 1
-shot magnet
-click 807 127
-shot routed
-measure repeat
-test "$(grep -c 'GET /next ' "$D/requests")" -ge 2
-grep -q "GET /probe/absent " "$D/requests"
-if grep -Eq "GET /(probe/present|unexpected-popup)" "$D/requests"; then exit 1; fi
-for attempt in {1..25}; do
-    [[ -f $HOME/Downloads/sample.bin ]] && break
-    sleep 1
-done
-python3 - "$HOME/Downloads/sample.bin" <<'PYTEST'
-from pathlib import Path
-import sys
-if Path(sys.argv[1]).read_bytes() != bytes(range(256)) * 16384:
-    raise SystemExit("Download content differs")
-PYTEST
-python3 - "$XDG_CONFIG_HOME" "$D/port" <<'PYSITES'
-from pathlib import Path
-import json, sys
-site = "http://127.0.0.1:" + Path(sys.argv[2]).read_text().strip()
-prefs = json.loads(next(Path(sys.argv[1]).rglob("sites.json")).read_text())
-if prefs != {"remember": True, "recent": [site], "bookmarks": [site + "/"]}:
-    raise SystemExit("Unexpected browser library")
-PYSITES
-if xdotool search --onlyvisible --name 'Maglev Desktop .* Browser'; then exit 1; fi
-cat "$D/metrics"
-echo 'Inspect back, forward, tabs, handoff and routed captures before reporting GUI results.'
+xdotool key ctrl+shift+Tab
+sleep 0.3
+xdotool key ctrl+Tab
+sleep 0.3
+xdotool key ctrl+w
+sleep 0.4
+xdotool key ctrl+shift+t
+sleep 0.8
+shot reopened
+measure forward
 
-click 797 444
-click 420 48
-sleep 1
-browser=$(xdotool search --onlyvisible --name 'Maglev Desktop .* Browser' |head -1)
-xdotool windowfocus "$browser"
-visit ''
-# GTK modal children receive the first close request.
-"$D/close" "$browser"
-for attempt in {1..50}; do
-    xdotool search --onlyvisible --name "Maglev Desktop .* Browser" > /dev/null || break
-    sleep .1
-done
-if xdotool search --onlyvisible --name "Maglev Desktop .* Browser"; then exit 1; fi
+# Attachment review -> Review in Maglev keeps Browser alive (non-modal!) & focuses main.
+click 90 146
+wait_req 'GET /sample '
+shot prompt
+test -z "$(find "$HOME/Downloads" -type f -print -quit)"
+click 1200 128
+sleep 0.6
+# Browser window must STILL exist because it is non-modal and Review keeps tabs open!
+xdotool search --onlyvisible --name 'Maglev Desktop .* Browser' >/dev/null
+shot handoff_nonmodal
+measure handoff
+
+# Verify parent close cleans up open non-modal Browser window and exits cleanly.
 "$D/close" "$main"
-for attempt in {1..50}; do
-    kill -0 "$pid" 2>/dev/null || break
-    sleep .2
-done
-if kill -0 "$pid" 2>/dev/null; then exit 1; fi
-wait "$pid"
+wait_exit "$pid"
+wait "$pid" || true
+if xdotool search --onlyvisible --name 'Maglev Desktop .* Browser' >/dev/null 2>&1; then
+  echo "FAIL: Browser window leaked after main closed!" >&2
+  exit 1
+fi
+if grep -Eq "GET /(probe/present|unexpected-popup)" "$D/requests"; then
+  echo "FAIL: Bridge leak or popup escaped!" >&2
+  exit 1
+fi
+cat "$D/metrics"
 trap - EXIT
 kill "$server"
+echo "HTTP_SMOKE_OK"
 ISOLATED

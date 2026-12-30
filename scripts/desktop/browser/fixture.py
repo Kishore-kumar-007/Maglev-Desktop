@@ -32,6 +32,27 @@ class Site(BaseHTTPRequestHandler):
         if self.path.startswith('/probe/'):
             self.end_headers()
             return
+        if self.path == '/allowed.js':
+            self.send_header('Content-Type', 'application/javascript')
+            self.end_headers()
+            self.wfile.write(b"fetch('/probe/allowed-ran');")
+            return
+        if self.path == '/blocked-ad.js':
+            self.send_header('Content-Type', 'application/javascript')
+            self.end_headers()
+            self.wfile.write(b"fetch('/probe/blocked-ran');")
+            return
+        if self.path == '/content-test':
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(b"""
+<title>Content filter test</title>
+<div class="smartbanner" id="banner">BANNER</div>
+<p>Content filter fixture</p>
+<script src="/allowed.js"></script>
+<script src="/blocked-ad.js"></script>
+<script>fetch('/probe/content-page');</script>""")
+            return
         self.send_header('Content-Type', 'text/html')
         self.end_headers()
         self.wfile.write(b"""
@@ -56,6 +77,10 @@ window.open('/unexpected-popup');
 </script>""")
 
 
-server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+class Server(ThreadingHTTPServer):
+    request_queue_size = 64
+
+
+server = Server(('127.0.0.1', 0), Site)
 print(server.server_port, flush=True)
 server.serve_forever()

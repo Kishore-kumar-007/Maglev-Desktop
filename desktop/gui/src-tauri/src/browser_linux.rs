@@ -2,12 +2,34 @@
 mod sites;
 use tauri::Manager;
 // Remote pages are raw GTK widgets. Never attach Wry, Tauri scripts or a message handler.
+use super::filters::{
+    compile_rules,
+    native::{compile_async, remove_from, CompiledFilter},
+};
+use super::input::{classify_input, url_has_sensitive_query, InputAction, SearchEngine};
 use super::web;
-use gtk::{prelude::*, Button, Label, Notebook, Orientation::*, Window};
-use std::{cell::RefCell, rc::Rc};
+use gtk::{prelude::*, Button, EventBox, Image, Label, Notebook, Orientation::*, Spinner, Window};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+};
 use tauri::{Emitter, WebviewWindow};
 use webkit2gtk::SettingsExt;
 use webkit2gtk::*;
+
+const MAX_TABS: u32 = 3;
+const MAX_CLOSED_HISTORY: usize = 10;
+
+thread_local! {
+    static ACTIVE: RefCell<glib::WeakRef<Window>> = RefCell::new(glib::WeakRef::new());
+}
+
+pub(super) fn close_if_open() {
+    if let Some(win) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        win.close();
+    }
+}
 
 fn button(row: &gtk::Box, name: &str, click: impl Fn() + 'static) -> Button {
     let b = Button::with_label(name);
@@ -16,8 +38,131 @@ fn button(row: &gtk::Box, name: &str, click: impl Fn() + 'static) -> Button {
     b
 }
 
+struct BrowserState {
+    window: Window,
+    parent: gtk::ApplicationWindow,
+    host: WebviewWindow,
+    context: WebContext,
+    tabs: Notebook,
+    sites: Option<Rc<sites::Sites>>,
+    filter_dir: Option<PathBuf>,
+    compiled_filter: RefCell<Option<CompiledFilter>>,
+    managers: RefCell<Vec<glib::WeakRef<UserContentManager>>>,
+    filter_status: RefCell<String>,
+    closed_urls: RefCell<Vec<String>>,
+    reopen_btn: RefCell<Option<glib::WeakRef<Button>>>,
+    closing_win: Cell<bool>,
+    parent_destroyed: Cell<bool>,
+    parent_destroy_id: RefCell<Option<glib::SignalHandlerId>>,
+}
+
+impl BrowserState {
+    fn apply_filter_to_all(&self, filter: Option<&CompiledFilter>) {
+        self.managers.borrow_mut().retain(|w| {
+            let Some(m) = w.upgrade() else {
+                return false;
+            };
+            if let Some(f) = filter {
+                f.apply_to(&m);
+            } else {
+                remove_from(&m);
+            }
+            true
+        });
+    }
+
+    fn reload_filters(self: &Rc<Self>, enabled: bool, exceptions: Vec<String>, custom: Vec<String>) {
+        if !enabled {
+            self.compiled_filter.replace(None);
+            self.apply_filter_to_all(None);
+            self.filter_status.replace("Content blocking off".into());
+            return;
+        }
+        let Some(dir) = self.filter_dir.clone() else {
+            self.filter_status.replace("Content filter store unavailable".into());
+            return;
+        };
+        let bundle = compile_rules(true, &custom, &exceptions);
+        if bundle.stats.compiled == 0 {
+            self.compiled_filter.replace(None);
+            self.apply_filter_to_all(None);
+            self.filter_status
+                .replace(format!("No active rules ({} skipped)", bundle.stats.skipped));
+            return;
+        }
+        let stats = bundle.stats;
+        let state = Rc::downgrade(self);
+        compile_async(&dir, &bundle.json, move |res| {
+            let Some(st) = state.upgrade() else { return };
+            match res {
+                Ok(filter) => {
+                    st.apply_filter_to_all(Some(&filter));
+                    st.compiled_filter.replace(Some(filter));
+                    st.filter_status.replace(format!(
+                        "Blocking: {} rules ({} skipped)",
+                        stats.compiled, stats.skipped
+                    ));
+                }
+                Err(_) => {
+                    st.compiled_filter.replace(None);
+                    st.apply_filter_to_all(None);
+                    st.filter_status.replace("Content filter failed to load".into());
+                }
+            }
+        });
+    }
+
+    fn close_page(&self, page: &gtk::Box) {
+        let Some(idx) = self.tabs.page_num(page) else {
+            return;
+        };
+        let count = self.tabs.n_pages();
+        if count <= 1 {
+            self.window.close();
+            return;
+        }
+        // Capture current tab URL before removal so Reopen updates immediately.
+        if let Some(view) = page.children().into_iter().find_map(|w| w.downcast::<WebView>().ok()) {
+            if let Some(u) = view.uri() {
+                self.push_closed(&u);
+            }
+        }
+        let current = self.tabs.current_page();
+        let was_current = current == Some(idx);
+        self.tabs.remove_page(Some(idx));
+        let new_count = self.tabs.n_pages();
+        if was_current && new_count > 0 {
+            self.tabs.set_current_page(Some(idx.min(new_count - 1)));
+        }
+        if let Some(rb) = self.reopen_btn.borrow().as_ref().and_then(|w| w.upgrade()) {
+            rb.set_sensitive(!self.closed_urls.borrow().is_empty() && new_count < MAX_TABS);
+        }
+    }
+
+    fn push_closed(&self, url: &str) {
+        if self.closing_win.get() || url.len() > 2048 || web(url).is_none() || url_has_sensitive_query(url) {
+            return;
+        }
+        let mut stack = self.closed_urls.borrow_mut();
+        stack.push(url.to_string());
+        if stack.len() > MAX_CLOSED_HISTORY {
+            let drop_n = stack.len() - MAX_CLOSED_HISTORY;
+            stack.drain(0..drop_n);
+        }
+    }
+
+    fn reopen_closed(self: &Rc<Self>) {
+        if self.tabs.n_pages() >= MAX_TABS {
+            return;
+        }
+        let Some(url) = self.closed_urls.borrow_mut().pop() else {
+            return;
+        };
+        tab(self, Some(&url));
+    }
+}
+
 pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
-    thread_local! {static ACTIVE: RefCell<glib::WeakRef<Window>> = RefCell::new(glib::WeakRef::new());}
     if let Some(win) = ACTIVE.with(|a| a.borrow().upgrade()) {
         win.present();
         return Ok(());
@@ -32,14 +177,15 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
         return Err("Isolated browsing unavailable".into());
     }
     context.connect_download_started(|_, d| d.cancel());
+
+    // Non-modal independent top-level window so users can manage downloads while browsing.
     let win = Window::new(gtk::WindowType::Toplevel);
     ACTIVE.with(|a| a.borrow_mut().set(Some(&win)));
-    win.set_transient_for(Some(&parent));
-    win.set_destroy_with_parent(true);
-    win.set_modal(true);
     win.set_title("Maglev Desktop · Browser");
+    win.set_icon_name(Some("org.maglev.desktop"));
     let (w, h) = parent.size();
     win.set_default_size(w, h);
+
     let root = gtk::Box::new(Vertical, 2);
     let top = gtk::Box::new(Horizontal, 4);
     let tabs = Notebook::new();
@@ -47,70 +193,195 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
     root.pack_start(&top, false, false, 0);
     root.pack_start(&tabs, true, true, 0);
     win.add(&root);
-    let weak = win.downgrade();
-    button(&top, "Return to Maglev", move || {
-        if let Some(w) = weak.upgrade() {
-            w.close();
-        }
-    });
-    let weak = win.downgrade();
-    let pages = tabs.clone();
+
     let sites = host
         .path()
         .app_config_dir()
         .ok()
         .and_then(|p| sites::Sites::load(p.join("sites.json")));
-    let add = button(&top, "+ New tab", move || {
-        if pages.n_pages() < 3 {
-            if let Some(w) = weak.upgrade() {
-                tab(&pages, &context, &w, host.clone(), sites.as_ref());
-            }
-        }
-    });
-    let pages = tabs.clone();
-    let weak = win.downgrade();
-    let close = button(&top, "Close tab", move || {
-        if pages.n_pages() > 1 {
-            pages.remove_page(None);
-        } else if let Some(w) = weak.upgrade() {
+    let filter_dir = sites
+        .as_ref()
+        .and_then(|s| s.config_dir())
+        .or_else(|| host.path().app_config_dir().ok())
+        .map(|d| d.join("content-filters"));
+
+    let weak_win = win.downgrade();
+    let parent_destroyed = Rc::new(Cell::new(false));
+    let pd_flag = parent_destroyed.clone();
+    let parent_destroy_id = parent.connect_destroy(move |_| {
+        pd_flag.set(true);
+        if let Some(w) = weak_win.upgrade() {
             w.close();
         }
     });
+
+    let state = Rc::new(BrowserState {
+        window: win.clone(),
+        parent: parent.clone(),
+        host,
+        context,
+        tabs: tabs.clone(),
+        sites: sites.clone(),
+        filter_dir,
+        compiled_filter: RefCell::new(None),
+        managers: RefCell::new(Vec::new()),
+        filter_status: RefCell::new(String::new()),
+        closed_urls: RefCell::new(Vec::new()),
+        reopen_btn: RefCell::new(None),
+        closing_win: Cell::new(false),
+        parent_destroyed: Cell::new(false),
+        parent_destroy_id: RefCell::new(Some(parent_destroy_id)),
+    });
+    // Mirror parent destruction flag into BrowserState so destroy cleanup avoids disconnected signals.
+    let st_pd = Rc::downgrade(&state);
+    let _ = parent_destroyed;
+    let pd_id = parent.connect_destroy(move |_| {
+        if let Some(st) = st_pd.upgrade() {
+            st.parent_destroyed.set(true);
+            st.parent_destroy_id.take();
+        }
+    });
+
+    if let Some(s) = sites.as_ref() {
+        let st_cb = Rc::downgrade(&state);
+        s.set_on_filter_change(Box::new(move |enabled, exc, rules| {
+            if let Some(st) = st_cb.upgrade() {
+                st.reload_filters(enabled, exc, rules);
+            }
+        }));
+        let (enabled, exc, rules) = s.filter_config();
+        state.reload_filters(enabled, exc, rules);
+    } else {
+        state.reload_filters(true, vec![], vec![]);
+    }
+
+    let st_focus = state.parent.downgrade();
+    button(&top, "Return to Maglev", move || {
+        if let Some(p) = st_focus.upgrade() {
+            p.deiconify();
+            p.present();
+        }
+    });
+    let st_new = state.clone();
+    let add = button(&top, "+ New tab", move || {
+        if st_new.tabs.n_pages() < MAX_TABS {
+            tab(&st_new, None);
+        }
+    });
+    let st_close = state.clone();
+    let close_cur = button(&top, "Close tab", move || {
+        if let Some(idx) = st_close.tabs.current_page() {
+            if let Some(w) = st_close.tabs.nth_page(Some(idx)) {
+                if let Ok(page) = w.downcast::<gtk::Box>() {
+                    st_close.close_page(&page);
+                    return;
+                }
+            }
+        }
+        st_close.window.close();
+    });
+    let st_reopen = state.clone();
+    let reopen = button(&top, "Reopen", move || {
+        st_reopen.reopen_closed();
+    });
+    reopen.set_tooltip_text(Some("Reopen last closed tab (Ctrl+Shift+T)"));
+    reopen.set_sensitive(false);
+    state.reopen_btn.replace(Some(reopen.downgrade()));
+
     let b = add.downgrade();
     tabs.connect_page_added(move |t, _, _| {
         if let Some(b) = b.upgrade() {
-            b.set_sensitive(t.n_pages() < 3)
+            b.set_sensitive(t.n_pages() < MAX_TABS);
         }
     });
     let b = add.downgrade();
-    tabs.connect_page_removed(move |_, _, _| {
+    let r_btn = reopen.downgrade();
+    let st_rem = Rc::downgrade(&state);
+    tabs.connect_page_removed(move |t, _, _| {
         if let Some(b) = b.upgrade() {
-            b.set_sensitive(true)
+            b.set_sensitive(t.n_pages() < MAX_TABS);
+        }
+        if let (Some(rb), Some(st)) = (r_btn.upgrade(), st_rem.upgrade()) {
+            rb.set_sensitive(!st.closed_urls.borrow().is_empty() && t.n_pages() < MAX_TABS);
         }
     });
-    top.add(&Label::new(Some(
-        "Temporary session · Returning closes all tabs",
-    )));
-    let pages = tabs.downgrade();
-    let new = add.downgrade();
-    let remove = close.downgrade();
+    let hint = Label::new(Some("Temporary session · Closing Browser clears session"));
+    hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    top.pack_start(&hint, true, true, 4);
+
+    // Also update reopen button sensitivity when a tab is added (may hit MAX_TABS).
+    let r_add = reopen.downgrade();
+    let st_add = Rc::downgrade(&state);
+    tabs.connect_page_added(move |t, _, _| {
+        if let (Some(rb), Some(st)) = (r_add.upgrade(), st_add.upgrade()) {
+            rb.set_sensitive(!st.closed_urls.borrow().is_empty() && t.n_pages() < MAX_TABS);
+        }
+    });
+    let st_del = Rc::downgrade(&state);
+    win.connect_delete_event(move |_, _| {
+        if let Some(st) = st_del.upgrade() {
+            st.closing_win.set(true);
+        }
+        glib::Propagation::Proceed
+    });
+    let st_destroy = Rc::downgrade(&state);
+    let pd_id_cell = RefCell::new(Some(pd_id));
+    win.connect_destroy(move |_| {
+        if let Some(st) = st_destroy.upgrade() {
+            st.closing_win.set(true);
+            st.closed_urls.borrow_mut().clear();
+            st.managers.borrow_mut().clear();
+            st.compiled_filter.replace(None);
+            if !st.parent_destroyed.get() {
+                if let Some(id) = st.parent_destroy_id.take() {
+                    st.parent.disconnect(id);
+                }
+                if let Some(id) = pd_id_cell.take() {
+                    st.parent.disconnect(id);
+                }
+                st.parent.deiconify();
+                st.parent.present();
+            }
+        }
+    });
+
+    let st_keys = state.clone();
+    let new_btn = add.downgrade();
+    let close_btn = close_cur.downgrade();
+    let reopen_btn = reopen.downgrade();
     win.connect_key_press_event(move |_, e| {
-        if e.state().contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+        let mods = e.state();
+        if mods.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
             use gtk::gdk::keys::constants as keys;
+            let shift = mods.contains(gtk::gdk::ModifierType::SHIFT_MASK);
             match e.keyval() {
+                keys::t | keys::T if shift => {
+                    if let Some(b) = reopen_btn.upgrade() {
+                        b.emit_clicked();
+                    }
+                }
                 keys::t => {
-                    if let Some(b) = new.upgrade() {
-                        b.emit_clicked()
+                    if let Some(b) = new_btn.upgrade() {
+                        b.emit_clicked();
                     }
                 }
                 keys::w => {
-                    if let Some(b) = remove.upgrade() {
-                        b.emit_clicked()
+                    if let Some(b) = close_btn.upgrade() {
+                        b.emit_clicked();
+                    }
+                }
+                keys::ISO_Left_Tab => {
+                    let n = st_keys.tabs.n_pages();
+                    if n > 1 {
+                        let cur = st_keys.tabs.current_page().unwrap_or(0);
+                        st_keys.tabs.set_current_page(Some((cur + n - 1) % n));
                     }
                 }
                 keys::Tab => {
-                    if let Some(p) = pages.upgrade() {
-                        p.set_current_page(Some((p.current_page().unwrap_or(0) + 1) % p.n_pages()))
+                    let n = st_keys.tabs.n_pages();
+                    if n > 1 {
+                        let cur = st_keys.tabs.current_page().unwrap_or(0);
+                        st_keys.tabs.set_current_page(Some((cur + 1) % n));
                     }
                 }
                 _ => return glib::Propagation::Proceed,
@@ -119,25 +390,39 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
         }
         glib::Propagation::Proceed
     });
+
     win.show_all();
     add.emit_clicked();
     win.present();
     Ok(())
 }
 
-fn tab(
-    tabs: &Notebook,
-    context: &WebContext,
-    window: &Window,
-    host: WebviewWindow,
-    sites: Option<&Rc<sites::Sites>>,
-) {
+fn sanitize_title(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .take(120)
+        .collect()
+}
+
+fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     let page = gtk::Box::new(Vertical, 2);
     let bar = gtk::Box::new(Horizontal, 3);
     let addr = gtk::Entry::new();
-    addr.set_placeholder_text(Some("Enter an HTTP or HTTPS address"));
+    addr.set_placeholder_text(Some("Search or enter web address"));
     addr.set_max_length(8192);
-    let view = WebView::with_context(context);
+
+    let manager = UserContentManager::new();
+    if let Some(f) = state.compiled_filter.borrow().as_ref() {
+        f.apply_to(&manager);
+    }
+    state.managers.borrow_mut().push(manager.downgrade());
+
+    let view = WebView::builder()
+        .web_context(&state.context)
+        .user_content_manager(&manager)
+        .build();
     let settings = WebViewExt::settings(&view).unwrap();
     settings.set_javascript_can_access_clipboard(false);
     settings.set_javascript_can_open_windows_automatically(false);
@@ -167,9 +452,52 @@ fn tab(
     let status = Label::new(None);
     let origin = Label::new(None);
     origin.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+    // Tab header: spinner + optional sandboxed favicon + ellipsized title w/ tooltip + visible close button + middle-click close.
+    let header_box = gtk::Box::new(Horizontal, 4);
+    let spinner = Spinner::new();
+    spinner.set_no_show_all(true);
+    let favicon = Image::new();
+    favicon.set_no_show_all(true);
     let title = Label::new(Some("New tab"));
-    title.set_width_chars(21);
+    title.set_width_chars(18);
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.set_tooltip_text(Some("New tab"));
+    let close_tab_btn = Button::with_label("×");
+    close_tab_btn.set_relief(gtk::ReliefStyle::None);
+    close_tab_btn.set_tooltip_text(Some("Close tab (Ctrl+W)"));
+    close_tab_btn.set_can_focus(false);
+    header_box.pack_start(&spinner, false, false, 0);
+    header_box.pack_start(&favicon, false, false, 0);
+    header_box.pack_start(&title, true, true, 0);
+    header_box.pack_start(&close_tab_btn, false, false, 0);
+
+    let header_ev = EventBox::new();
+    header_ev.set_visible_window(false);
+    header_ev.add(&header_box);
+    header_ev.show_all();
+    spinner.hide();
+    favicon.hide();
+
+    let st_btn = state.clone();
+    let page_weak = page.downgrade();
+    close_tab_btn.connect_clicked(move |_| {
+        if let Some(p) = page_weak.upgrade() {
+            st_btn.close_page(&p);
+        }
+    });
+    let st_mid = state.clone();
+    let page_weak = page.downgrade();
+    header_ev.connect_button_release_event(move |_, e| {
+        if e.button() == 2 {
+            if let Some(p) = page_weak.upgrade() {
+                st_mid.close_page(&p);
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+
     let v = view.clone();
     let back = button(&bar, "Back", move || v.go_back());
     let v = view.clone();
@@ -181,58 +509,33 @@ fn tab(
     let v = view.clone();
     button(&bar, "Stop", move || v.stop_loading());
     bar.pack_start(&addr, true, true, 0);
-    let v = view.downgrade();
-    let s = status.clone();
-    addr.connect_activate(move |entry| {
-        let raw = entry.text();
-        let raw = raw.trim();
-        let text = if raw.contains("://") {
-            raw.to_string()
-        } else {
-            format!("https://{raw}")
-        };
-        if let (Some(v), Some(u)) = (v.upgrade(), web(&text)) {
-            s.set_text("");
-            v.load_uri(u.as_str());
-            v.grab_focus();
-        } else {
-            s.set_text("Enter a valid web address without credentials")
-        }
-    });
-    let a = addr.clone();
-    button(&bar, "Go", move || a.emit_activate());
-    let w = window.downgrade();
-    let v = view.clone();
-    let s = status.clone();
-    button(&bar, "External", move || {
-        if let Some(url) = v.uri().and_then(|x| web(&x)) {
-            if gtk::show_uri_on_window(w.upgrade().as_ref(), url.as_str(), 0).is_err() {
-                s.set_text("Could not open external browser")
-            }
-        }
-    });
 
-    let library = sites.map(|s| s.attach(&bar, window, &view, &status).downgrade());
-    if library.is_none() {
-        status.set_text("Site library unavailable")
-    }
     let review = gtk::Box::new(Horizontal, 4);
     let pending = Rc::new(RefCell::new(None::<String>));
     let candidate = Label::new(None);
     candidate.set_ellipsize(gtk::pango::EllipsizeMode::End);
     review.pack_start(&candidate, true, true, 4);
-    let w = window.downgrade();
     let p = pending.clone();
+    let r_hide = review.downgrade();
     let s = status.clone();
+    let host_emit = state.host.clone();
+    let parent_focus = state.parent.downgrade();
     button(&review, "Review in Maglev", move || {
-        if let Some(url) = p.borrow().as_ref() {
-            if host.emit_to("main", "browser-candidate", url).is_ok() {
-                if let Some(window) = w.upgrade() {
-                    window.close();
-                }
-            } else {
-                s.set_text("Handoff failed")
+        let Some(url) = p.borrow().clone() else {
+            return;
+        };
+        if host_emit.emit_to("main", "browser-candidate", &url).is_ok() {
+            p.take();
+            if let Some(row) = r_hide.upgrade() {
+                row.hide();
             }
+            s.set_text("Sent to Maglev");
+            if let Some(parent) = parent_focus.upgrade() {
+                parent.deiconify();
+                parent.present();
+            }
+        } else {
+            s.set_text("Handoff failed")
         }
     });
     let r = review.downgrade();
@@ -261,11 +564,72 @@ fn tab(
             return;
         };
         candidate.set_text(&format!(
-            "{target} · URL only, no cookies · Review closes all tabs"
+            "{target} · URL only, no cookies · Keeps browser open"
         ));
         pending.replace(Some(url));
         review.show_all();
     });
+
+    // Unified address & search activation.
+    let v = view.downgrade();
+    let s = status.clone();
+    let sites_search = state.sites.clone();
+    let offer_addr = offer.clone();
+    addr.connect_activate(move |entry| {
+        let raw = entry.text();
+        let (engine, custom) = sites_search
+            .as_ref()
+            .map(|st| st.search_config())
+            .unwrap_or((SearchEngine::DuckDuckGo, String::new()));
+        let custom_opt = if custom.is_empty() {
+            None
+        } else {
+            Some(custom.as_str())
+        };
+        match classify_input(&raw, engine, custom_opt) {
+            InputAction::Navigate(u) => {
+                if let Some(v) = v.upgrade() {
+                    s.set_text("");
+                    v.load_uri(u.as_str());
+                    v.grab_focus();
+                }
+            }
+            InputAction::Search { engine, url } => {
+                if let Some(v) = v.upgrade() {
+                    s.set_text(&format!("Searching via {}", engine.label()));
+                    v.load_uri(url.as_str());
+                    v.grab_focus();
+                }
+            }
+            InputAction::Magnet(uri) => {
+                s.set_text("Magnet ready for review");
+                offer_addr(uri);
+            }
+            InputAction::Refuse(msg) => {
+                s.set_text(msg);
+            }
+        }
+    });
+    let a = addr.clone();
+    button(&bar, "Go", move || a.emit_activate());
+    let w = state.window.downgrade();
+    let v = view.clone();
+    let s = status.clone();
+    button(&bar, "External", move || {
+        if let Some(url) = v.uri().and_then(|x| web(&x)) {
+            if gtk::show_uri_on_window(w.upgrade().as_ref(), url.as_str(), 0).is_err() {
+                s.set_text("Could not open external browser")
+            }
+        }
+    });
+
+    let library = state
+        .sites
+        .as_ref()
+        .map(|s| s.attach(&bar, &state.window, &view, &status).downgrade());
+    if library.is_none() {
+        status.set_text("Site library unavailable")
+    }
     let v = view.clone();
     let send = offer.clone();
     button(&bar, "LinkGrabber", move || {
@@ -333,20 +697,29 @@ fn tab(
     });
     let l = title.clone();
     view.connect_title_notify(move |v| {
-        let text: String = v
-            .title()
-            .unwrap_or_default()
-            .chars()
-            .filter(|c| {
-                !c.is_control() && !matches!(*c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-            })
-            .take(60)
-            .collect();
-        l.set_text(&format!("Web · {text}"));
+        let text = sanitize_title(v.title().as_deref().unwrap_or(""));
+        let display = if text.is_empty() {
+            "New tab".to_string()
+        } else {
+            format!("Web · {text}")
+        };
+        l.set_text(&display);
+        l.set_tooltip_text(Some(&display));
+    });
+    let fav_img = favicon.clone();
+    view.connect_favicon_notify(move |v| {
+        if let Some(surface) = v.favicon() {
+            fav_img.set_from_surface(Some(&surface));
+            fav_img.show();
+        } else {
+            fav_img.hide();
+        }
     });
     let s = status.clone();
     let b = back.downgrade();
     let f = forward.downgrade();
+    let sp = spinner.clone();
+    let filter_note = state.clone();
     view.connect_load_changed(move |v, event| {
         if let Some(b) = b.upgrade() {
             b.set_sensitive(v.can_go_back())
@@ -355,39 +728,51 @@ fn tab(
             f.set_sensitive(v.can_go_forward())
         }
         if event == LoadEvent::Started {
+            sp.show();
+            sp.start();
             s.set_text("Loading…")
         }
-        if event == LoadEvent::Finished && s.text() == "Loading…" {
-            s.set_text("")
+        if event == LoadEvent::Finished {
+            sp.stop();
+            sp.hide();
+            if s.text() == "Loading…" || s.text().starts_with("Searching via ") {
+                s.set_text(&filter_note.filter_status.borrow())
+            }
         }
     });
     let s = status.clone();
+    let sp = spinner.clone();
     let offered = prompt.downgrade();
     view.connect_load_failed(move |_, _, _, _| {
+        sp.stop();
+        sp.hide();
         if offered.upgrade().is_some_and(|p| p.is_visible()) {
             s.set_text("Awaiting review")
-        } else if s.text() == "Loading…" || s.text().is_empty() {
+        } else if s.text() == "Loading…" || s.text().is_empty() || s.text().starts_with("Searching via ") {
             s.set_text("Navigation stopped or failed");
         }
         true
     });
+
     let foot = gtk::Box::new(Horizontal, 8);
-    foot.add(&origin);
-    foot.add(&status);
+    foot.pack_start(&origin, false, false, 0);
+    foot.pack_start(&status, true, true, 0);
+    status.set_xalign(0.0);
+    status.set_ellipsize(gtk::pango::EllipsizeMode::End);
     page.pack_start(&bar, false, false, 0);
-    // The offer closure owns the review widget.
     page.pack_start(&prompt, false, false, 0);
     page.pack_start(&view, true, true, 0);
     page.pack_start(&foot, false, false, 0);
     page.show_all();
     prompt.hide();
-    title.show();
-    let index = tabs.append_page(&page, Some(&title));
-    tabs.set_current_page(Some(index));
-    // Disconnect each tab's accelerator when removed. Only the mapped page may handle keys.
+
+    let index = state.tabs.append_page(&page, Some(&header_ev));
+    state.tabs.set_current_page(Some(index));
+
+    // Disconnect each tab's accelerator and release references when removed.
     let a = addr.downgrade();
     let v = view.downgrade();
-    let key = window.connect_key_press_event(move |_, e| {
+    let key = state.window.connect_key_press_event(move |_, e| {
         use gtk::gdk::{keys::constants as key, ModifierType as M};
         let Some(v) = v.upgrade().filter(|v| v.is_mapped()) else {
             return glib::Propagation::Proceed;
@@ -412,12 +797,26 @@ fn tab(
         }
         glib::Propagation::Stop
     });
-    let w = window.downgrade();
+    let st_drop = Rc::downgrade(state);
+    let view_drop = view.downgrade();
     let id = RefCell::new(Some(key));
     page.connect_destroy(move |_| {
-        if let (Some(w), Some(id)) = (w.upgrade(), id.take()) {
-            w.disconnect(id)
+        if let Some(v) = view_drop.upgrade() {
+            v.stop_loading();
+        }
+        if let Some(st) = st_drop.upgrade() {
+            if let Some(id) = id.take() {
+                st.window.disconnect(id);
+            }
+            st.managers.borrow_mut().retain(|w| w.upgrade().is_some());
         }
     });
-    addr.grab_focus();
+
+    if let Some(url) = initial_url.and_then(web) {
+        addr.set_text(url.as_str());
+        view.load_uri(url.as_str());
+        view.grab_focus();
+    } else {
+        addr.grab_focus();
+    }
 }
