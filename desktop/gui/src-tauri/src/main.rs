@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod torrent;
+mod browser;
 use maglev_core::http_dl::driver::desktop::{
     catalog::Packages, linkgrabber::LinkGrabber, AddRequest, ConcurrencyLimits, Desktop, QueueMove,
 };
@@ -162,7 +163,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
                 let h = app_dl.state::<Host>();
                 let mut guard = h.session.lock().await;
                 let Some(s) = guard.as_mut() else { break };
-                let _ = app_dl.emit("desktop-update", s.view());
+                let _ = app_dl.emit_to("main", "desktop-update", s.view());
             }
         }
     });
@@ -172,7 +173,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
             let guard = h.session.lock().await;
             let Some(s) = guard.as_ref() else { break };
             let existing = s.engine.existing_urls();
-            let _ = app.emit("grab-update", s.grabber.snapshot(&existing));
+            let _ = app.emit_to("main", "grab-update", s.grabber.snapshot(&existing));
         }
     });
     Ok(s.view())
@@ -495,6 +496,9 @@ fn main() {
     #[cfg(target_os = "linux")]
     glib::set_prgname(Some("org.maglev.desktop"));
     tauri::Builder::default()
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("trusted-navigation")
+            .on_navigation(|view, url| view.label() == "main" && browser::trusted(url))
+            .build())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
@@ -505,6 +509,7 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Host::default())
         .invoke_handler(tauri::generate_handler![
+            browser::supported, browser::browse,
             snapshot,
             torrent::torrent,
             apply,

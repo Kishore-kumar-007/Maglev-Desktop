@@ -3201,6 +3201,7 @@ version = "0.3.0-alpha"
 dependencies = [
  "directories",
  "glib",
+ "gtk",
  "maglev-core",
  "serde",
  "serde_json",
@@ -3211,6 +3212,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tokio",
+ "webkit2gtk",
 ]
 
 [[package]]

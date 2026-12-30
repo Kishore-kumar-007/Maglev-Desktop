@@ -58,7 +58,7 @@ import { Row, Meter } from "./Rows";
 import { Dialog, Box } from "./Dialog";
 import { Inspector } from "./Inspector";
 import { Torrents } from "./Torrents";
-import { Network } from "lucide-react";
+import { Globe, Network } from "lucide-react";
 import { LinkGrabber } from "./LinkGrabber";
 import { SettingsPane } from "./SettingsPane";
 import "./style.css";
@@ -207,6 +207,22 @@ function App() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [v != null, workspace]);
+
+  const [canBrowse, enableBrowser] = useState(false);
+  const [candidate, receive] = useState<{url:string}>();
+  useEffect(() => {
+    const listener = listen<string>("browser-candidate", ({payload}) => {
+      if (payload.startsWith("magnet:?")) {
+        route(payload);
+        setWorkspace("torrents");
+      } else {
+        receive({url: payload});
+        setWorkspace("linkgrabber");
+      }
+    });
+    listener.then(() => invoke<boolean>("supported")).then(enableBrowser).catch(() => enableBrowser(false));
+    return () => { void listener.then(stop => stop()); };
+  }, []);
 
   // Preserve per-tab scroll position on workspace switch.
   const switchTab = (next: Workspace) => {
@@ -772,6 +788,9 @@ function App() {
           <Network />
           Torrents<small>{torrentSummary.count}</small>
         </button>
+        {canBrowse && <button onClick={() => invoke("browse").catch(e => warn(String(e)))}>
+          <Globe /> Browser
+        </button>}
         <button
           aria-pressed={workspace === "settings"}
           onClick={() => switchTab("settings")}
@@ -1064,7 +1083,7 @@ function App() {
       </div>
 
       <div className="body" hidden={workspace !== "linkgrabber"}>
-        <LinkGrabber onTorrent={(uri) => { route(uri); switchTab("torrents"); }}
+        <LinkGrabber candidate={candidate} onTorrent={(uri) => { route(uri); switchTab("torrents"); }}
           prefs={prefs}
           groups={groups}
           connections={prefs.limits.default_connections}

@@ -1,6 +1,14 @@
 # Desktop Integrated Browser Architecture Audit (Core Priority)
 
-Status: source-backed design audit (no browser tab implemented yet).
+## MD-045 · implemented Linux boundary (supersedes the options below)
+
+Browser opens a transient modal GTK window on demand, with up to three live native WebKitGTK views sharing one ephemeral sandboxed context. Returning or handing off closes all tabs. The browser has no Tauri registration, injected Wry scripts, app scheme handler or IPC broker. The privileged window stays on the packaged origin. Application snapshots target main. Windows browsing remains disabled pending an independently sandboxed WebView2 profile, permissions, download interception and runtime tests.
+
+Only web addresses without embedded credentials can navigate. Popups, automatic file writes, permission grants, file choosers, script dialogs, fullscreen and HTTP authentication prompts are denied. TLS defaults remain in force. WebKit handles ordinary page requests, including subresources. This is not a network firewall. Never expose a privileged localhost server. Do not rely on browser filtering or automatic cookie transfer.
+
+GET attachments, unsupported top-level types and .torrent paths offer URL-only review. Browser downloads are cancelled. LinkGrabber stages text until explicit inspection and destination/package confirmation. Magnet links go to torrent review without resolution. Session-dependent URLs can fail. POST, blob and streaming extraction are unsupported. Signed links may contain secrets, inspect before saving. The External action uses the system handler for the current web URL only.
+
+The Android classifier and adblock-rust rules are useful inputs, but navigation callbacks do not cover all subresources. Future filtering needs tested WebKit content rules or a web process extension and separate WebView2 resource hooks. No block-count claims.
 Target milestones: `v0.4.0-alpha` (integrated browser, directly following `v0.3.0-alpha` native torrents) and `v0.4.1-alpha` (external browser extension / native messaging).
 
 ## 1. Reusable upstream Maglev browser assets

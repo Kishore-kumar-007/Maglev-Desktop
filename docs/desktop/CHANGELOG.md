@@ -1,5 +1,9 @@
 # Desktop changelog
 
+## Unreleased · local only
+
+- Added a persistent torrent peer exchange block and Linux temporary browser with explicit URL review.
+
 ## desktop-v0.3.0-alpha · Hosted qualification at 3085f95e2
 
 - Applied Apex 05 branding and corrected the Wayland app ID.

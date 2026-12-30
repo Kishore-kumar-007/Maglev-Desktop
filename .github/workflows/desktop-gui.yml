@@ -76,6 +76,7 @@ jobs:
           cargo -V | tee -a desktop-report.txt
           cargo fetch --locked --target "$HOST_TRIPLE" --manifest-path desktop/gui/src-tauri/Cargo.toml
           export CARGO_NET_OFFLINE=true
+          cargo test --release --locked --manifest-path desktop/gui/src-tauri/Cargo.toml browser::
           cargo build --release --locked --manifest-path desktop/gui/src-tauri/Cargo.toml
           suffix=''
           if [[ "$RUNNER_OS" == Windows ]]; then suffix='.exe'; fi

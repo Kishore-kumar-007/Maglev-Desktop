@@ -50,7 +50,7 @@ impl Bridge {
                         let _ = d.pause_torrent(row["id"].as_u64().unwrap() as usize).await;
                     }
                 }
-                let _ = app.emit("torrent-update", view);
+                let _ = app.emit_to("main", "torrent-update", view);
                 drop(d);
                 if active {
                     tokio::time::sleep(std::time::Duration::from_millis(300)).await;

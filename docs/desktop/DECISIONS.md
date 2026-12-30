@@ -21,3 +21,4 @@ For each change record date, evidence, tradeoff and affected tasks.
 ## Phase 2B · Foreground GUI
 
 Use an isolated Tauri crate and Vite lockfile. One serialized host session owns Desktop. Publish whole coalesced views with a sequence for reload and missed-event recovery. Keep package membership outside transfer records so old CLI state opens without migration. Exit drains downloads. Tray, physical deletion and extraction are deferred.
+MD-045 Native Linux browsing deliberately bypasses Tauri webview construction. Only URL candidates cross into main after confirmation. Windows stays gated. See BROWSER.md.

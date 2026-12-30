@@ -30,6 +30,7 @@ import {
 } from "./model";
 
 export function LinkGrabber({
+  candidate,
   onTorrent,
   prefs,
   groups,
@@ -38,6 +39,7 @@ export function LinkGrabber({
   onTransferred,
   onError,
 }: {
+  candidate?: {url:string};
   onTorrent: (uri: string | null) => void;
   prefs: Prefs;
   groups: Groups;
@@ -64,6 +66,13 @@ export function LinkGrabber({
   useEffect(() => {
     setFolder((prev) => prev || prefs.folder);
   }, [prefs.folder]);
+
+  useEffect(() => {
+    if (candidate) {
+      setText(prev => [prev, candidate.url].filter(Boolean).join("\n"));
+      setNotice("Review this address before checking it. Browser cookies are not included.");
+    }
+  }, [candidate]);
 
   // Explicit Ctrl+V pastes into LinkGrabber when no editable control holds focus.
   useEffect(() => {

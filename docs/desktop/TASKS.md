@@ -51,4 +51,5 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-042 | Done | External checkpoint-bffebb4b5 verified. Both Linux reruns passed. Windows readiness reviewed locally, hosted execution pending. D-006 remains open. |
 | MD-043 | Done | Qualify native torrents, verify Windows boundary writes, hosted artifacts and external recovery |
 | MD-044 | PEX verified locally | Codex desktop-dev · discovery controls and selection safety, loopback checks |
-| MD-045 | Active | Native browser isolation and safe LinkGrabber handoff, fixture and GTK checks |
+| MD-045 | Linux fixture passed | Native browser isolation and safe LinkGrabber handoff, fixture and GTK checks |
+| MD-046 | Active | Local site library, privacy and regression checks |

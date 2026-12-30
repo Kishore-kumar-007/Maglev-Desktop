@@ -27,3 +27,5 @@ custom-protocol=["tauri/custom-protocol"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 glib="0.22"
+gtk="0.19"
+webkit2gtk={version="3.1",features=["v2_40"]}
