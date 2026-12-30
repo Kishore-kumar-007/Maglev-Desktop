@@ -5,6 +5,7 @@ name: Clear closed pull request caches
 # https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows#force-deleting-cache-entries
 on:
   pull_request:
+    branches-ignore: [desktop-dev]
     types: [closed]
 
 permissions:

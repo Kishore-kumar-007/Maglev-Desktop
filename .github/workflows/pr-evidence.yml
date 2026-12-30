@@ -6,6 +6,7 @@ name: PR evidence
 # gets a read-only token and no secrets.
 on:
   pull_request:
+    branches-ignore: [desktop-dev]
     types: [opened, edited, synchronize, reopened, ready_for_review]
 
 permissions:

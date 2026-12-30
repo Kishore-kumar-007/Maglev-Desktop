@@ -27,6 +27,7 @@ on:
   # (the default hooks plus the screen and open sheets in the dump). Adding or removing one starts a run (`labeled`,
   # `unlabeled`); the concurrency group below cancels the run it replaces, so two label changes never build twice.
   pull_request:
+    branches-ignore: [desktop-dev]
     types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
     inputs:
@@ -42,10 +43,6 @@ on:
         description: 'Run as a pull request into this branch would (docs-only skips, changed models only). Empty: everything'
         type: string
         default: ''
-  # Nightly, on dev's tree: every model (no skipping) and every build. GitHub runs scheduled workflows only on the
-  # default branch (main), so the jobs check out dev themselves (SOURCE_REF below).
-  schedule:
-    - cron: '17 2 * * *'
 
 permissions:
   contents: read
