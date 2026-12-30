@@ -3,6 +3,7 @@
 ## Unreleased · local only
 
 - Added a persistent torrent peer exchange block and Linux temporary browser with explicit URL review.
+- Added local bookmarks, optional origin history and per-tab image and script switches on Linux.
 
 ## desktop-v0.3.0-alpha · Hosted qualification at 3085f95e2
 

@@ -1,3 +1,6 @@
+#[path = "sites.rs"]
+mod sites;
+use tauri::Manager;
 // Remote pages are raw GTK widgets. Never attach Wry, Tauri scripts or a message handler.
 use super::web;
 use gtk::{prelude::*, Button, Label, Notebook, Orientation::*, Window};
@@ -52,10 +55,15 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
     });
     let weak = win.downgrade();
     let pages = tabs.clone();
+    let sites = host
+        .path()
+        .app_config_dir()
+        .ok()
+        .and_then(|p| sites::Sites::load(p.join("sites.json")));
     let add = button(&top, "+ New tab", move || {
         if pages.n_pages() < 3 {
             if let Some(w) = weak.upgrade() {
-                tab(&pages, &context, &w, host.clone());
+                tab(&pages, &context, &w, host.clone(), sites.as_ref());
             }
         }
     });
@@ -117,7 +125,13 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-fn tab(tabs: &Notebook, context: &WebContext, window: &Window, host: WebviewWindow) {
+fn tab(
+    tabs: &Notebook,
+    context: &WebContext,
+    window: &Window,
+    host: WebviewWindow,
+    sites: Option<&Rc<sites::Sites>>,
+) {
     let page = gtk::Box::new(Vertical, 2);
     let bar = gtk::Box::new(Horizontal, 3);
     let addr = gtk::Entry::new();
@@ -198,6 +212,10 @@ fn tab(tabs: &Notebook, context: &WebContext, window: &Window, host: WebviewWind
         }
     });
 
+    let library = sites.map(|s| s.attach(&bar, window, &view, &status).downgrade());
+    if library.is_none() {
+        status.set_text("Site library unavailable")
+    }
     let review = gtk::Box::new(Horizontal, 4);
     let pending = Rc::new(RefCell::new(None::<String>));
     let candidate = Label::new(None);
@@ -268,7 +286,7 @@ fn tab(tabs: &Notebook, context: &WebContext, window: &Window, host: WebviewWind
                     if web(&uri).is_some() {
                         return false;
                     }
-                    if uri.starts_with("magnet:?") {
+                    if uri.starts_with("magnet:?") && crate::Desktop::magnet_hash(&uri).is_ok() {
                         offer(uri.to_string())
                     } else {
                         s.set_text("Unsupported address or protocol")
@@ -375,6 +393,11 @@ fn tab(tabs: &Notebook, context: &WebContext, window: &Window, host: WebviewWind
             return glib::Propagation::Proceed;
         };
         match e.keyval() {
+            key::comma if e.state().contains(M::CONTROL_MASK) => {
+                if let Some(b) = library.as_ref().and_then(|b| b.upgrade()) {
+                    b.emit_clicked()
+                }
+            }
             key::l if e.state().contains(M::CONTROL_MASK) => {
                 if let Some(a) = a.upgrade() {
                     a.grab_focus();

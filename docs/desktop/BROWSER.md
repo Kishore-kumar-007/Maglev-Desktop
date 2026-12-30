@@ -78,3 +78,11 @@ Inspected `utils/browser/*`, `native/maglev-core/src/filters/*`, and `modules/ma
 - Automated capability-isolation test: load a local HTML fixture trying `window.__TAURI__.core.invoke(...)` inside the browser webview and assert it fails / is undefined.
 - Automated permission & download-capture tests: verify camera/popup/file-download requests default to deny / stage into `LinkGrabber` without starting a transfer or leaking cookies.
 - Platform matrix must be tested separately on Arch KDE Wayland (`WebKitGTK`), Ubuntu LTS (`WebKitGTK`), and Windows 10/11 (`WebView2`); never assume identical behavior across engines.
+
+## MD-046 · local site controls
+
+Ctrl+, or Sites opens the native library. Up to 200 manually saved bookmarks keep the web origin and path. Review paths before saving because a path may itself contain a secret. Queries, credentials and fragments are excluded. History is off initially. Apply preference enables or disables keeping the 50 most recent distinct origins. Clear history deletes those records. It does not erase the live WebKit back stack. Close the browser to discard the ephemeral session. The library is stored separately in app config as sites.json with private file creation and atomic replacement. Invalid data disables the library without overwriting it.
+
+Per-tab automatic image and JavaScript controls use WebKit settings. Reload after changing them. These switches provide no adblock-rust rule coverage. The installed webkit2gtk 3.1.0 binding omits UserContentFilterStore and add_filter. Until a tested resource-level implementation is available there are no ad-block counts or site exceptions.
+
+For a disposable Linux test, build the UI with npm run build under desktop/gui/ui, run cargo build --locked -j2 under desktop/gui/src-tauri, then run scripts/desktop/browser/smoke.sh at repository root. Requires Xvfb, xauth, D-Bus, xdotool, ffmpeg, Python, cc and X11 headers. Check the printed temporary capture directory. The script depends on standard GTK scaling and the current compact layout.
