@@ -12,6 +12,8 @@ pub(super) struct TorrentAdapter(
     Cancellations,
     Mutex<Policy>,
     PathBuf,
+    Mutex<HashMap<usize, Instant>>,
+    Mutex<HashMap<String, Instant>>,
 );
 
 impl TorrentAdapter {
@@ -21,6 +23,8 @@ impl TorrentAdapter {
             Default::default(),
             Mutex::new(Policy::load(state)),
             state.to_owned(),
+            Default::default(),
+            Default::default(),
         );
         let weak = Arc::downgrade(&adapter.0);
         jobs.set_torrent_writers(Box::new(move || {
@@ -84,6 +88,14 @@ impl Desktop {
                     return Err("Refusing linked torrent state".into());
                 }
                 let _ = librqbit::try_increase_nofile_limit();
+                let policy = self.torrents.2.lock().clone();
+                let dht = policy.dht.then(librqbit::DhtSessionConfig::default);
+                let listen = policy.listen.then(|| librqbit::ListenerOptions {
+                    mode: librqbit::ListenerMode::TcpOnly,
+                    listen_addr: (std::net::Ipv6Addr::UNSPECIFIED, policy.listen_port).into(),
+                    enable_upnp_port_forwarding: false,
+                    ..Default::default()
+                });
                 Session::new_with_opts(
                     folder.join("staging"),
                     SessionOptions {
@@ -93,8 +105,8 @@ impl Desktop {
                                 storage::open(&state, hash, root, paths, restore)
                             }
                         })),
-                        dht: None,
-                        listen: None,
+                        dht,
+                        listen,
                         disable_local_service_discovery: true,
                         disable_trackers: false,
                         disable_web_seeds: true,
@@ -427,8 +439,87 @@ impl Desktop {
         s.pause(&h)
             .await
             .map_err(|_| "Could not pause torrent".to_string())?;
+        self.torrents.5.lock().remove(&h.info_hash().as_string());
         self.save_torrent_history();
         Ok(())
+    }
+    pub async fn reannounce_torrent(&self, id: usize) -> Result<()> {
+        let s = self.torrent_session().await?;
+        let _gate = self.shutdown_lock.lock().await;
+        if self.shutting_down.load(Ordering::SeqCst) || self.torrents.2.lock().offline {
+            return Err("Torrent reannounce unavailable while offline or closing".into());
+        }
+        let h = s.get(TorrentIdOrHash::Id(id)).ok_or("Unknown torrent")?;
+        if h.is_paused() || h.live().is_none() {
+            return Err("Start the torrent before reannouncing".into());
+        }
+        {
+            let mut last = self.torrents.4.lock();
+            if let Some(prev) = last.get(&id) {
+                let wait = Duration::from_secs(60).saturating_sub(prev.elapsed());
+                if !wait.is_zero() {
+                    return Err(format!("Wait {}s before reannouncing again", wait.as_secs().max(1)));
+                }
+            }
+            last.insert(id, Instant::now());
+        }
+        let pause_res = s.pause(&h).await;
+        if pause_res.is_err() {
+            self.torrents.4.lock().remove(&id);
+            return Err("Could not reannounce torrent".into());
+        }
+        let res = s.unpause(&h).await.map_err(|_| "Could not resume after reannounce".to_string());
+        if res.is_err() {
+            self.torrents.4.lock().remove(&id);
+        }
+        self.save_torrent_history();
+        res
+    }
+    pub async fn update_torrent_trackers(
+        &self,
+        id: usize,
+        add: Option<String>,
+        remove: Option<String>,
+    ) -> Result<Vec<String>> {
+        let s = self.torrent_session().await?;
+        let _gate = self.shutdown_lock.lock().await;
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err("Closing".into());
+        }
+        let h = s.get(TorrentIdOrHash::Id(id)).ok_or("Unknown torrent")?;
+        if h.with_metadata(|m| m.info.info().private).unwrap_or(false) {
+            return Err("Private torrents cannot modify trackers".into());
+        }
+        let hash = h.info_hash().as_string();
+        let mut policy = self.torrent_policy();
+        let rule = policy.jobs.entry(hash).or_default();
+        if let Some(url) = add {
+            let valid = policy::validate_tracker_url(&url)?;
+            rule.trackers_remove.retain(|x| !policy::tracker_matches_remove(&valid, &[x.clone()]));
+            if !rule.trackers_add.contains(&valid) {
+                if rule.trackers_add.len() >= 32 {
+                    return Err("Maximum 32 added trackers per torrent".into());
+                }
+                rule.trackers_add.push(valid);
+            }
+        }
+        if let Some(target) = remove {
+            let trimmed = target.trim().to_string();
+            if trimmed.is_empty() {
+                return Err("Empty tracker identifier".into());
+            }
+            rule.trackers_add.retain(|u| !policy::tracker_matches_remove(u, &[trimmed.clone()]));
+            if !rule.trackers_remove.contains(&trimmed) {
+                if rule.trackers_remove.len() >= 64 {
+                    return Err("Maximum 64 removed tracker entries".into());
+                }
+                rule.trackers_remove.push(trimmed);
+            }
+        }
+        self.save_policy(&policy)?;
+        policy.apply(s, &h)?;
+        self.save_torrent_history();
+        Ok(history::tracker_hosts(&h.trackers()))
     }
     pub async fn remove_torrent(&self, id: usize) -> Result<()> {
         let s = self.torrent_session().await?;
@@ -438,6 +529,8 @@ impl Desktop {
         }
         // A new add of the same hash must not silently inherit seeding consent.
         let hash = self.managed(id)?.info_hash().as_string();
+        self.torrents.4.lock().remove(&id);
+        self.torrents.5.lock().remove(&hash);
         let mut policy = self.torrent_policy();
         if policy.jobs.remove(&hash).is_some() {
             self.save_policy(&policy)?;
@@ -479,19 +572,34 @@ impl Desktop {
                 }
                 (total,size,done)
             }).unwrap_or_default();
-            let target=self.torrents.2.lock().jobs.get(&h.info_hash().as_string()).map_or(0,|rule|rule.seed_percent);
-            let seed=target>0 && (st.uploaded_bytes as u128)*100 < (size as u128)*(target as u128);
-            let status=match st.state{
-                librqbit::TorrentStatsState::Initializing{..}=>"Checking",
-                librqbit::TorrentStatsState::Error=>"Error",
-                _ if st.finished && live.is_some() && seed=>"Seeding",
-                _ if st.finished=>"Completed",
-                _ if h.is_paused()=>"Paused",
-                _=>"Downloading",
+            let hash = h.info_hash().as_string();
+            let is_private = h.with_metadata(|m| m.info.info().private).unwrap_or(false);
+            let (target, seed_minutes) = {
+                let p = self.torrents.2.lock();
+                let r = p.jobs.get(&hash);
+                (r.map_or(0, |x| x.seed_percent), r.map_or(0, |x| x.seed_minutes))
+            };
+            let ratio_open = target > 0 && (st.uploaded_bytes as u128) * 100 < (size as u128) * (target as u128);
+            let seed_elapsed = if st.finished && live.is_some() && ratio_open {
+                let mut started = self.torrents.5.lock();
+                started.entry(hash.clone()).or_insert_with(Instant::now).elapsed()
+            } else {
+                self.torrents.5.lock().remove(&hash);
+                Duration::ZERO
+            };
+            let time_open = seed_minutes == 0 || seed_elapsed < Duration::from_secs(u64::from(seed_minutes) * 60);
+            let seed = ratio_open && time_open;
+            let status = match st.state {
+                librqbit::TorrentStatsState::Initializing { .. } => "Checking",
+                librqbit::TorrentStatsState::Error => "Error",
+                _ if st.finished && live.is_some() && seed => "Seeding",
+                _ if st.finished => "Completed",
+                _ if h.is_paused() => "Paused",
+                _ => "Downloading",
             };
             let error = st.error.as_deref().map(history::sanitize_error).filter(|e| !e.is_empty());
-            json!({"id":h.id(),"hash":h.info_hash().as_string(),"name":h.name(),"folder":h.output_folder(),
-                "total":total,"size":size,"done":done,"state":status,"uploaded":live.map(|_|st.uploaded_bytes),"seed":target,
+            json!({"id":h.id(),"hash":hash,"name":h.name(),"folder":h.output_folder(),
+                "total":total,"size":size,"done":done,"state":status,"uploaded":live.map(|_|st.uploaded_bytes),"seed":target,"seed_minutes":seed_minutes,"private":is_private,
                 "down":live.map(|l|l.download_speed.as_bytes()),"up":live.map(|l|l.upload_speed.as_bytes()),
                 "eta":live.and_then(|l|l.time_remaining.as_ref().map(|t|t.to_string())),
                 "seeds":peers.map(|p|p.live_seeders),"peers":peers.map(|p|p.live),"known":peers.map(|p|p.seen),

@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "./TorrentDialog";
 type Rate = { up: number; down: number };
-type Rule = { rate: Rate; first: number | null; seed_percent: number };
-type Policy = { offline: boolean; block_pex: boolean; global: Rate; jobs: Record<string, Rule> };
-const fresh: Rule = { rate: { up: 0, down: 0 }, seed_percent: 0, first: null };
+type Rule = { rate: Rate; first: number | null; seed_percent: number; seed_minutes?: number };
+type Policy = {
+  offline: boolean;
+  block_pex: boolean;
+  dht?: boolean;
+  listen?: boolean;
+  listen_port?: number;
+  global: Rate;
+  jobs: Record<string, Rule>;
+};
+const fresh: Rule = { rate: { up: 0, down: 0 }, seed_percent: 0, seed_minutes: 0, first: null };
 
 function Rates({ rate, update }: { rate: Rate; update: (r: Rate) => void }) {
   return (
@@ -97,6 +105,40 @@ export function TorrentPreferences({
                   onChange={(e) => set({ ...policy, block_pex: !e.target.checked })} />
               </label>
               <small>Private torrents never exchange peers. Disabling PEX keeps existing connections. Trackers remain enabled.</small>
+              <label>
+                DHT peer discovery (restart required)
+                <input
+                  type="checkbox"
+                  checked={!!policy.dht}
+                  onChange={(e) => set({ ...policy, dht: e.target.checked })}
+                />
+              </label>
+              <label>
+                Accept incoming TCP peers (restart required)
+                <input
+                  type="checkbox"
+                  checked={!!policy.listen}
+                  onChange={(e) => set({ ...policy, listen: e.target.checked })}
+                />
+              </label>
+              <label>
+                Incoming TCP port (0 = random, 1024–65535)
+                <input
+                  type="number"
+                  min={0}
+                  max={65535}
+                  disabled={!policy.listen}
+                  value={policy.listen_port ?? 0}
+                  onChange={(e) => {
+                    const port = Number(e.target.value);
+                    e.target.setCustomValidity(port !== 0 && port < 1024 ? "Use 0 or 1024–65535" : "");
+                    set({ ...policy, listen_port: port });
+                  }}
+                />
+              </label>
+              <small>
+                Off by default. DHT and incoming ports expose your IP address to peers. Private torrents ignore DHT and PEX. No router port forwarding or firewall rules are modified. Takes effect on next torrent session start.
+              </small>
               <Rates
                 rate={policy.global}
                 update={(global) => set({ ...policy, global })}
@@ -136,6 +178,21 @@ export function TorrentPreferences({
                       {[50, 100, 150, 200].map((n) => (
                         <option key={n} value={n}>
                           Until ratio {(n / 100).toFixed(1)} this run
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Max seed time
+                    <select
+                      disabled={rule.seed_percent === 0}
+                      value={rule.seed_minutes ?? 0}
+                      onChange={(e) => edit({ seed_minutes: +e.target.value })}
+                    >
+                      <option value={0}>No time limit</option>
+                      {[15, 30, 60, 180, 720, 1440].map((m) => (
+                        <option key={m} value={m}>
+                          {m >= 60 ? `${m / 60} h` : `${m} min`}
                         </option>
                       ))}
                     </select>

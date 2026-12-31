@@ -32,6 +32,8 @@ type Row = {
   state: string;
   uploaded: number | null;
   seed: number;
+  seed_minutes?: number;
+  private?: boolean;
   down: number | null;
   up: number | null;
   eta: string | null;
@@ -147,6 +149,7 @@ export function Torrents({
     [sort, order] = useState<Col>("name"),
     [asc, direction] = useState(true),
     [menu, pop] = useState<{ x: number; y: number; cols: boolean }>(),
+    [trackerUrl, setTrackerUrl] = useState(""),
     [log, record] = useState<string[]>([]);
   const [cols, show] = persist("columns", keys.slice(0, 9)),
     [widths, width] = persist<Record<string, number>>("width", {
@@ -238,12 +241,14 @@ export function Torrents({
       ? t.state === "Error"
       : op === "recheck"
         ? ["Paused", "Completed"].includes(t.state) && !t.live
-        : op === "start"
-          ? t.state === "Paused" ||
-            (t.state === "Completed" && t.seed > 0 && !t.live)
-          : op === "pause"
-            ? t.live
-            : true;
+        : op === "reannounce"
+          ? t.live
+          : op === "start"
+            ? t.state === "Paused" ||
+              (t.state === "Completed" && t.seed > 0 && !t.live)
+            : op === "pause"
+              ? t.live
+              : true;
   async function act(op: string, list = chosen) {
     pop(undefined);
     error("");
@@ -315,6 +320,7 @@ export function Torrents({
             ["pause", "Pause", Pause],
             ["retry", "Retry check (stays paused)", RotateCw],
             ["recheck", "Recheck while paused", ScanLine],
+            ["reannounce", "Reannounce trackers", RotateCw],
             ["folder", "Open destination", FolderOpen],
             ["copy", "Copy hash magnet", Copy],
             ["remove", "Remove", ListMinus],
@@ -518,8 +524,9 @@ export function Torrents({
                       Downloaded: bytes(r.done),
                       "Uploaded this run": bytes(r.uploaded),
                       Seeding: r.seed
-                        ? "Stop at " + r.seed / 100 + "×"
+                        ? "Stop at " + r.seed / 100 + "×" + (r.seed_minutes ? ` or ${r.seed_minutes}m` : "")
                         : "Stop on completion",
+                      Privacy: r.private ? "Private (DHT/PEX disabled)" : "Standard",
                       "Connected peers": r.peers ?? "—",
                       "Peers seen": r.known ?? "—",
                       "Connected seeds": r.seeds ?? "—",
@@ -566,8 +573,52 @@ export function Torrents({
                 </>
               ) : tab === "Trackers" ? (
                 <>
+                  {r.private && (
+                    <small>Private torrent: tracker edits are disabled and only the original tracker is used.</small>
+                  )}
+                  {!r.private && (
+                    <div className="inline" style={{ marginBottom: 6 }}>
+                      <input
+                        placeholder="http://, https://, or udp:// tracker URL"
+                        value={trackerUrl}
+                        onChange={(e) => setTrackerUrl(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        disabled={!trackerUrl.trim()}
+                        onClick={() => {
+                          error("");
+                          call<string[]>("tracker_add", { id: r.id, url: trackerUrl })
+                            .then((trackers) => {
+                              setTrackerUrl("");
+                              detail({ ...details, trackers });
+                            })
+                            .catch((e) => error(String(e)));
+                        }}
+                      >
+                        Add tracker
+                      </button>
+                    </div>
+                  )}
                   {details.trackers.length
-                    ? details.trackers.map((t, i) => <div key={i}>{t}</div>)
+                    ? details.trackers.map((t, i) => (
+                        <div className="inline" key={i}>
+                          <span>{t}</span>
+                          {!r.private && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                error("");
+                                call<string[]>("tracker_remove", { id: r.id, host: t })
+                                  .then((trackers) => detail({ ...details, trackers }))
+                                  .catch((e) => error(String(e)));
+                              }}
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      ))
                     : "No trackers"}
                 </>
               ) : details.pieces ? (

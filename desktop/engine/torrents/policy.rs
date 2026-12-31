@@ -32,13 +32,25 @@ pub struct Rule {
     pub rate: Rate,
     /// Zero means stop as soon as the download completes.
     pub seed_percent: u32,
+    /// Optional seeding duration cap in minutes (0 = unlimited while ratio allows).
+    pub seed_minutes: u32,
     pub first: Option<usize>,
+    /// Extra tracker URLs persisted across restarts (refused on private torrents).
+    pub trackers_add: Vec<String>,
+    /// Tracker URLs or hosts removed by the user (refused on private torrents).
+    pub trackers_remove: Vec<String>,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Policy {
     pub offline: bool,
     pub block_pex: bool,
+    /// Opt-in DHT peer discovery (default false; never used for private torrents). Takes effect on session start.
+    pub dht: bool,
+    /// Opt-in incoming TCP peer listener (default false; zero UPnP port forwarding). Takes effect on session start.
+    pub listen: bool,
+    /// Incoming port (0 = random ephemeral port when listen is true, or 1024..=65535).
+    pub listen_port: u16,
     pub global: Rate,
     pub jobs: HashMap<String, Rule>,
 }
@@ -59,10 +71,19 @@ impl Policy {
         }
     }
     fn validate(&self) -> Result<()> {
+        if self.listen_port != 0 && self.listen_port < 1024 {
+            return Err("Incoming port must be 0 (random) or 1024 to 65535".into());
+        }
         self.global.limits()?;
         for (hash, r) in &self.jobs {
-            if crate::source::normalize_btih(hash).as_ref() != Some(hash) || r.seed_percent > 1000 {
+            if crate::source::normalize_btih(hash).as_ref() != Some(hash)
+                || r.seed_percent > 1000
+                || r.seed_minutes > 43_200
+            {
                 return Err("Invalid torrent rule".into());
+            }
+            if r.trackers_add.len() > 32 || r.trackers_remove.len() > 64 {
+                return Err("Too many tracker overrides".into());
             }
             r.rate.limits()?;
         }
@@ -77,12 +98,54 @@ impl Policy {
             .get(&h.info_hash().as_string())
             .cloned()
             .unwrap_or_default();
-        h.block_peer_exchange(self.block_pex);
+        let is_private = h.with_metadata(|m| m.info.info().private).unwrap_or(false);
+        h.block_peer_exchange(self.block_pex || is_private);
         h.set_ratelimits(rule.rate.limits()?);
         h.set_maglev_no_seed(rule.seed_percent == 0);
         h.set_file_priority_order(rule.first.into_iter().collect());
+        if !is_private && (!rule.trackers_add.is_empty() || !rule.trackers_remove.is_empty()) {
+            let mut list: Vec<String> = h
+                .trackers()
+                .into_iter()
+                .filter(|t| !tracker_matches_remove(t, &rule.trackers_remove))
+                .collect();
+            for url in &rule.trackers_add {
+                if !list.contains(url) {
+                    list.push(url.clone());
+                }
+            }
+            h.set_trackers(list);
+        }
         Ok(())
     }
+}
+
+pub(super) fn validate_tracker_url(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 1024 {
+        return Err("Invalid tracker URL".into());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Invalid tracker URL")?;
+    if !matches!(parsed.scheme(), "http" | "https" | "udp")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("Tracker URL must be http, https, or udp without credentials".into());
+    }
+    Ok(parsed.to_string())
+}
+
+pub(super) fn tracker_matches_remove(url: &str, removed: &[String]) -> bool {
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+    removed.iter().any(|entry| {
+        entry == url
+            || host
+                .as_deref()
+                .is_some_and(|h| h.eq_ignore_ascii_case(entry))
+    })
 }
 impl Desktop {
     pub fn torrent_policy(&self) -> Policy {
@@ -166,4 +229,40 @@ fn rate_bounds_fit_peer_chunks() {
         assert!(Rate { down: n, up: 0 }.limits().is_err());
         assert!(Rate { down: 0, up: n }.limits().is_err());
     }
+}
+
+#[test]
+fn policy_defaults_and_tracker_validation() {
+    let legacy: Policy = serde_json::from_str(r#"{"offline":false,"block_pex":true}"#).unwrap();
+    assert!(!legacy.dht);
+    assert!(!legacy.listen);
+    assert_eq!(legacy.listen_port, 0);
+    assert!(legacy.validate().is_ok());
+
+    let mut bad = Policy::default();
+    bad.listen_port = 80;
+    assert!(bad.validate().is_err());
+    bad.listen_port = 6881;
+    assert!(bad.validate().is_ok());
+
+    let hash = "0123456789abcdef0123456789abcdef01234567".to_string();
+    bad.jobs.insert(
+        hash.clone(),
+        Rule {
+            seed_minutes: 43_201,
+            ..Default::default()
+        },
+    );
+    assert!(bad.validate().is_err());
+    bad.jobs.get_mut(&hash).unwrap().seed_minutes = 60;
+    assert!(bad.validate().is_ok());
+
+    assert!(validate_tracker_url("http://127.0.0.1:8080/announce").is_ok());
+    assert!(validate_tracker_url("udp://tracker.example:6969/announce").is_ok());
+    assert!(validate_tracker_url("http://user:pass@tracker.example/announce").is_err());
+    assert!(validate_tracker_url("file:///etc/passwd").is_err());
+    assert!(tracker_matches_remove(
+        "http://tracker.example:8080/announce?passkey=secret",
+        &["tracker.example".into()]
+    ));
 }

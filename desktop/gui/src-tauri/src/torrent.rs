@@ -94,6 +94,17 @@ pub(super) enum Request {
     Recheck {
         id: usize,
     },
+    Reannounce {
+        id: usize,
+    },
+    TrackerAdd {
+        id: usize,
+        url: String,
+    },
+    TrackerRemove {
+        id: usize,
+        host: String,
+    },
     File,
     Magnet {
         uri: String,
@@ -171,6 +182,17 @@ pub(super) async fn torrent(
         Policy => return Ok(json!(d.torrent_policy())),
         Configure { policy } => d.configure_torrents(policy).await?,
         Recheck { id } => d.recheck_torrent(id).await?,
+        Reannounce { id } => d.reannounce_torrent(id).await?,
+        TrackerAdd { id, url } => {
+            let hosts = d.update_torrent_trackers(id, Some(url), None).await?;
+            b.notify(app, &d);
+            return Ok(json!(hosts));
+        }
+        TrackerRemove { id, host } => {
+            let hosts = d.update_torrent_trackers(id, None, Some(host)).await?;
+            b.notify(app, &d);
+            return Ok(json!(hosts));
+        }
         Magnet { uri } => return Ok(json!(Desktop::magnet_hash(&uri)?)),
         Cancel { hash } => d.cancel_resolution(&hash),
         Discard => {

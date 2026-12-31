@@ -1380,6 +1380,7 @@ async fn torrent_selected_magnet_and_staging() {
             },
             seed_percent: 0,
             first: Some(index as usize),
+            ..Default::default()
         },
     );
     db.configure_torrents(policy.clone()).await.unwrap();
@@ -1402,7 +1403,22 @@ async fn torrent_selected_magnet_and_staging() {
     db.configure_torrents(policy).await.unwrap();
     assert!(!h.maglev_no_seed());
     assert_eq!(db.torrent_rows()[0]["state"], "Seeding");
+    // Exercise tracker management & manual reannounce rate limiting on a live loopback torrent.
+    assert!(db.update_torrent_trackers(id, Some("file:///bad".into()), None).await.is_err());
+    let added_t = db
+        .update_torrent_trackers(id, Some("http://127.0.0.1:9999/announce".into()), None)
+        .await
+        .unwrap();
+    assert!(added_t.iter().any(|host| host == "127.0.0.1"));
+    let removed_t = db
+        .update_torrent_trackers(id, None, Some("127.0.0.1".into()))
+        .await
+        .unwrap();
+    assert!(!removed_t.iter().any(|host| host == "127.0.0.1"));
+    db.reannounce_torrent(id).await.unwrap();
+    assert!(db.reannounce_torrent(id).await.is_err());
     db.pause_torrent(id).await.unwrap();
+    assert!(db.reannounce_torrent(id).await.is_err());
 
     // Reverse the direction on the same isolated listener. A completed
     // desktop job must upload genuine pieces when explicitly opted in.
