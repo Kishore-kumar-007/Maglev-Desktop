@@ -8,6 +8,10 @@ Two-phase deterministic verification with structured JSON report output:
 Never enables Windows browsing or claims a pass without captured loopback requests.
 """
 import argparse
+import hashlib
+import tempfile
+import time
+import shutil
 import json
 import os
 import subprocess
@@ -22,12 +26,16 @@ class FixtureSession:
     def __init__(self) -> None:
         self.lines: list[str] = []
         self.proc = subprocess.Popen(
-            [sys.executable, str(FIXTURE)],
+            [sys.executable, "-I", str(FIXTURE)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
         )
         self.port = self.proc.stdout.readline().strip()
+        if not self.port.isdigit():
+            self.proc.kill()
+            self.proc.wait()
+            raise RuntimeError("Fixture failed to start")
         self.thread = threading.Thread(target=self._drain, daemon=True)
         self.thread.start()
 
@@ -42,25 +50,9 @@ class FixtureSession:
             self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+            self.proc.wait()
         self.thread.join(timeout=2)
         return "\n".join(self.lines)
-
-
-def write_sites(config_root: Path, exceptions: list[str]) -> None:
-    target_dir = config_root / "org.maglev.desktop"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    (target_dir / "sites.json").write_text(
-        json.dumps(
-            {
-                "bookmarks": [],
-                "remember": False,
-                "recent": [],
-                "block_enabled": True,
-                "block_exceptions": exceptions,
-                "custom_rules": ["/blocked-ad.js"],
-            }
-        )
-    )
 
 
 def check_phase_a(reqs: str, dl: Path, check_blocking: bool) -> list[str]:
@@ -80,8 +72,8 @@ def check_phase_a(reqs: str, dl: Path, check_blocking: bool) -> list[str]:
     req("GET /probe/permission-denied ", "Missing GET /probe/permission-denied")
     req("POST /post ", "Missing POST /post refusal test")
     req("GET /sample ", "Missing GET /sample attachment review test")
-    if reqs.count("GET /next ") < 2:
-        fails.append("Expected at least 2 GET /next requests (tab open + reopen via Ctrl+Shift+T)")
+    if "GET /next " not in reqs:
+        fails.append("Missing /next navigation. Confirm tab reopening manually.")
     if check_blocking:
         req("GET /probe/content-page ", "Missing /content-test visit (Phase A)")
         req("GET /probe/allowed-ran ", "Expected /allowed.js to execute (Phase A)")
@@ -89,7 +81,7 @@ def check_phase_a(reqs: str, dl: Path, check_blocking: bool) -> list[str]:
         forbid("GET /probe/blocked-ran ", "Content blocker failed to stop /blocked-ad.js execution (Phase A)")
     leftovers = list(dl.iterdir())
     if leftovers:
-        fails.append(f"Unexpected file(s) written before confirmation: {leftovers}")
+        fails.append("Unexpected files in the isolated download folder")
     return fails
 
 
@@ -106,110 +98,190 @@ def check_phase_b(reqs: str) -> list[str]:
     return fails
 
 
-def check_temp_udf_cleanup() -> list[str]:
-    temp = Path(os.environ.get("TEMP", os.environ.get("TMPDIR", "/tmp")))
-    leftovers = [p.name for p in temp.glob("maglev-wv2-*")]
-    return [f"Leftover temporary browser UDF directory: {n}" for n in leftovers]
+BASE = FIXTURE.parent
+NORMAL = BASE / "maglev-desktop-windows-x86_64.exe"
+EXP = BASE / "maglev-desktop-windows-x86_64-webview2-exp.exe"
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--downloads", required=True, help="Disposable empty downloads folder")
-    ap.add_argument("--config-dir", help="Disposable AppData/config root for seeding sites.json")
-    ap.add_argument("--expect-blocking", action="store_true", help="Run Phase A + Phase B blocking checks")
-    ap.add_argument("--check-udf-cleanup", action="store_true", help="Assert zero leftover maglev-wv2-* temp dirs")
-    ap.add_argument("--report", default="webview2-report.json", help="Output JSON report path")
-    ap.add_argument("--self-test", action="store_true", help="Validate fixture check logic without user interaction")
-    args = ap.parse_args()
+def run(results, config):
+    report = {"status": "incomplete", "manual": "see manual-checklist.md", "checks": {}}
+    path = results / "webview2-report.json"
 
-    if args.self_test:
-        import tempfile
-        with tempfile.TemporaryDirectory() as td:
-            dl = Path(td)
-            ok_a = (
-                "GET /probe/absent \nGET /probe/permission-denied \nPOST /post \nGET /sample \n"
-                "GET /next \nGET /next \nGET /probe/content-page \nGET /probe/allowed-ran \n"
-            )
-            assert check_phase_a(ok_a, dl, True) == [], "expected ok_a pass"
-            assert check_phase_a(ok_a + "GET /probe/present \n", dl, True), "expected bridge fail"
-            assert check_phase_a(ok_a + "GET /blocked-ad.js \n", dl, True), "expected blocker fail"
-            ok_b = "GET /probe/content-page \nGET /probe/allowed-ran \nGET /blocked-ad.js \nGET /probe/blocked-ran \n"
-            assert check_phase_b(ok_b) == [], "expected ok_b pass"
-            assert check_phase_b("GET /probe/content-page \n"), "expected ok_b fail"
-        print("SELF_TEST_OK")
-        return 0
+    def save():
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        tmp.replace(path)
 
-    dl = Path(args.downloads)
-    if not dl.is_dir() or any(dl.iterdir()):
-        print(f"ERROR: --downloads must be an existing empty directory: {dl}", file=sys.stderr)
-        return 2
+    def note(text):
+        print(text, flush=True)
+        with (results / "test-log.txt").open("a", encoding="utf-8") as log:
+            print(text, file=log)
 
-    cfg = Path(args.config_dir) if args.config_dir else None
-    if cfg and args.expect_blocking:
-        write_sites(cfg, [])
+    def check(key, failures):
+        report["checks"][key] = failures
+        note(key + (" FAIL - " + " / ".join(failures) if failures else " OK"))
+        save()
 
-    sess_a = FixtureSession()
+    root = Path(tempfile.mkdtemp(prefix="maglev-win-qa-"))
+    tmp = root / "temp"
+    tmp.mkdir()
+    state = root / "normal"
+    dl = root / "downloads"
+    env = dict(os.environ, TMP=str(tmp), TEMP=str(tmp), MAGLEV_STATE_DIR=str(state))
+    proc = None
+    fixture = None
+    owned = None
+    site = config / "org.maglev.desktop" / "sites.json"
+
+    def prepare():
+        state.mkdir()
+        dl.mkdir()
+        (state / "desktop.json").write_text(json.dumps({"prefs": {"folder": str(dl)}}))
+
+    def release_site():
+        nonlocal owned
+        if owned:
+            ident, content = owned
+            if not os.path.samestat(ident, site.lstat()) or site.read_bytes() != content:
+                raise RuntimeError("Changed QA configuration retained")
+            site.unlink()
+            owned = None
+
+    def launch(name, exe, instructions):
+        nonlocal proc
+        report["stage"] = name
+        save()
+        note(name + " - launching")
+        print(instructions)
+        proc = subprocess.Popen([str(exe)], env=env, cwd=BASE,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        seen = False
+        pattern = f"maglev-wv2-{proc.pid}-*"
+        while proc.poll() is None:
+            if exe == EXP and any(tmp.glob(pattern)):
+                seen = True
+            time.sleep(.2)
+        report[name + "_exit"] = proc.returncode
+        save()
+        if proc.returncode:
+            raise RuntimeError("Application exited with an error")
+        if exe == EXP:
+            issues = [] if seen else ["No owned WebView2 profile observed"]
+            if any(tmp.glob(pattern)):
+                issues.append("Owned profile remains after application exit")
+            check(name + "_profile", issues)
+        note(name + " closed")
+
     try:
-        base = f"http://127.0.0.1:{sess_a.port}"
-        print(f"\n=== PHASE A: Loopback fixture at {base}/ ===")
-        print("Perform these steps in the experimental Windows WebView2 browser (disposable state, unelevated):")
-        print(f"  1. Open {base}/ -> confirm page prints 'Native bridge: absent'.")
-        print("  2. Try '/etc/passwd' and 'file:///etc/hosts' in address bar -> must refuse (no request).")
-        print("  3. Click 'Test permission' -> must deny notifications.")
-        print("  4. Click 'POST attachment' -> must refuse transfer (no file saved).")
-        print("  5. Click 'Sample download' -> click 'Review in Maglev' (Browser stays open, no file saved).")
-        print(f"  6. Open second tab (Ctrl+T) to {base}/next, close (Ctrl+W), reopen (Ctrl+Shift+T).")
-        if args.expect_blocking:
-            print(f"  7. Open {base}/content-test -> confirm /blocked-ad.js stays blocked.")
-        print("  8. Switch focus to Maglev Desktop & back, close Browser, reopen (confirm blank state), then close app.")
-        input("Press Enter when Phase A steps are complete... ")
+        report["stage"] = "configuration"
+        save()
+        site.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(site) or site.parent.resolve() != site.parent:
+            note("Existing browser settings or redirected directory. Use a clean Windows test account.")
+            raise FileExistsError()
+        prepare()
+        # Offline single-file metadata, one piece, no public tracker.
+        torrent = root / "local.torrent"
+        torrent.write_bytes(b"d4:infod6:lengthi3e4:name8:demo.bin12:piece lengthi16384e6:pieces20:"
+                            + hashlib.sha1(b"abc").digest() + b"ee")
+        fixture = FixtureSession()
+        base = "http://127.0.0.1:" + fixture.port
+        print("Download folder (check in Settings):", dl, "\nOffline torrent:", torrent)
+        launch("normal", NORMAL, f"""Add {base}/transfer.bin in Downloads. Use one connection.
+Pause after progress. Change theme. Inspect local.torrent offline only.
+Close Maglev when ready. It will restart automatically.""")
+        launch("restart", NORMAL, "Check history and theme. Resume transfer.bin. Wait for completion, then close Maglev.")
+        fixture.stop()
+        fixture = None
+        dest = dl / "transfer.bin"
+        ok = (dest.is_file() and dest.stat().st_size == 16 << 20
+              and hashlib.sha256(dest.read_bytes()).digest() == hashlib.sha256(b'M' * (16 << 20)).digest())
+        check("normal_file", [] if ok else ["Missing or incorrect 16 MiB transfer.bin"])
+        state = root / "experimental"
+        dl = root / "review"
+        env["MAGLEV_STATE_DIR"] = str(state)
+        prepare()
+        for phase in ("A", "B"):
+            report["stage"] = phase + " preparation"
+            save()
+            fixture = FixtureSession()
+            base = "http://127.0.0.1:" + fixture.port
+            content = json.dumps(dict(bookmarks=[], remember=False, recent=[],
+                                      block_enabled=True, custom_rules=["/blocked-ad.js"],
+                                      block_exceptions=[] if phase == "A" else ["127.0.0.1"])).encode()
+            with site.open("xb") as f:
+                f.write(content)
+                f.flush()
+                owned = os.fstat(f.fileno()), content
+            if json.loads((state / "desktop.json").read_text())["prefs"]["folder"] != str(dl):
+                raise RuntimeError("Destination changed")
+            print("Review folder (verify in Settings):", dl)
+            steps = (f"""Open Browser at {base}/ and check Native bridge: absent.
+Click Test permission, POST attachment, Magnet (dismiss, no resolution),
+then Sample download > Review in Maglev. Do NOT start or save.
+New tab: {base}/next - close tab and reopen.
+Visit {base}/content-test with blocking ON.
+Close Browser, reopen blank, then close Maglev for automatic Phase B."""
+                     if phase == "A" else
+                     f"""Open Browser at {base}/content-test
+Check blocking is off for this site. Close the parent Maglev window.""")
+            launch(phase, EXP, steps)
+            requests = fixture.stop()
+            fixture = None
+            release_site()
+            failures = check_phase_a(requests, dl, True) if phase == "A" else check_phase_b(requests)
+            if phase == "B" and any(dl.iterdir()):
+                failures.append("Unexpected files in review folder")
+            for marker in ("permission-granted", "permission-default", "permission-unsupported", "present"):
+                if "GET /probe/" + marker + " " in requests:
+                    failures.append("Unexpected probe: " + marker)
+            report[phase + "_requests"] = sum("HTTP/" in line for line in requests.splitlines())
+            check(phase, failures)
+        report["status"] = "failed" if any(report["checks"].values()) else "automated checks passed"
+    except (Exception, KeyboardInterrupt) as e:
+        report["exception"] = type(e).__name__
+        note("Interrupted at " + report.get("stage", "setup") + " (" + type(e).__name__ + ")")
     finally:
-        reqs_a = sess_a.stop()
-
-    fails_a = check_phase_a(reqs_a, dl, args.expect_blocking)
-    fails_b: list[str] = []
-    reqs_b = ""
-
-    if args.expect_blocking and cfg:
-        write_sites(cfg, ["127.0.0.1"])
-        sess_b = FixtureSession()
+        save()
+        if fixture:
+            fixture.stop()
+        if proc and proc.poll() is None:
+            note("Close the test Maglev window. Waiting for its exit before cleanup.")
+            proc.wait()
         try:
-            base_b = f"http://127.0.0.1:{sess_b.port}"
-            print(f"\n=== PHASE B (127.0.0.1 excepted): {base_b}/content-test ===")
-            print(f"  1. Relaunch app, open Browser, visit {base_b}/content-test.")
-            print("  2. Confirm status reads 'Blocking off for this site' and /blocked-ad.js loads.")
-            print("  3. Close Browser and close Maglev Desktop.")
-            input("Press Enter when Phase B is complete... ")
-        finally:
-            reqs_b = sess_b.stop()
-        fails_b = check_phase_b(reqs_b)
-
-    fails_udf = check_temp_udf_cleanup() if args.check_udf_cleanup else []
-    all_fails = fails_a + fails_b + fails_udf
-
-    report = {
-        "verification_level": "physical_windows_runtime",
-        "phase_a_ok": not fails_a,
-        "phase_b_ok": (not fails_b) if (args.expect_blocking and cfg) else None,
-        "udf_cleanup_ok": (not fails_udf) if args.check_udf_cleanup else None,
-        "failures": all_fails,
-        "counts": {
-            "phase_a_requests": len([l for l in reqs_a.splitlines() if "HTTP" in l]),
-            "phase_b_requests": len([l for l in reqs_b.splitlines() if "HTTP" in l]),
-        },
-        "note": "No cookies, queries, or browsing history are stored in this report.",
-    }
-    Path(args.report).write_text(json.dumps(report, indent=2) + "\n")
-
-    if all_fails:
-        print("WEBVIEW2_GATE_FAIL:", file=sys.stderr)
-        for f in all_fails:
-            print(f"  - {f}", file=sys.stderr)
-        print(f"Report written to {args.report}", file=sys.stderr)
-        return 1
-    print(f"WEBVIEW2_GATE_PASS (report written to {args.report})")
-    return 0
+            release_site()
+            if report["status"] == "automated checks passed" and not any(tmp.glob("maglev-wv2-*")):
+                shutil.rmtree(root)
+            else:
+                note("Disposable QA data retained under TEMP for diagnosis. Do not share it.")
+        except OSError:
+            note("Cleanup incomplete. Do not delete unrelated profiles.")
+            report["status"] = "cleanup incomplete"
+        except RuntimeError:
+            note("Settings changed. Refusing to delete them.")
+            report["status"] = "cleanup incomplete"
+        save()
+        note(report["status"] + " - complete manual-checklist.md separately")
+    return int(report["status"] != "automated checks passed")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--downloads", help="Legacy CI self-test argument only")
+    ap.add_argument("--config-dir", type=Path)
+    ap.add_argument("--results", type=Path)
+    args = ap.parse_args()
+    if args.self_test:
+        with tempfile.TemporaryDirectory() as td:
+            a = "GET /probe/absent \nGET /probe/permission-denied \nPOST /post \nGET /sample \nGET /next \nGET /probe/content-page \nGET /probe/allowed-ran "
+            b = a + "\nGET /blocked-ad.js \nGET /probe/blocked-ran "
+            assert not check_phase_a(a, Path(td), True)
+            assert check_phase_a(b, Path(td), True)
+            assert check_phase_a(a + "\nGET /probe/present ", Path(td), True)
+            assert check_phase_b(a) and not check_phase_b(b)
+        print("SELF_TEST_OK")
+    elif args.results and args.config_dir:
+        sys.exit(run(args.results, args.config_dir))
+    else:
+        ap.error("Use run-webview2-tests.ps1")

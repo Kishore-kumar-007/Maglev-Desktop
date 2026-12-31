@@ -15,7 +15,34 @@ class Site(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        if self.path == '/transfer.bin':
+            # A resumable, slow 16 MiB object for the normal Windows build.
+            size = 16 << 20
+            import re
+            match = re.fullmatch(r'bytes=(\d+)-(\d*)', self.headers.get('Range', ''))
+            start, end = 0, size - 1
+            if match:
+                start = int(match[1])
+                end = min(end, int(match[2] or end))
+                if start > end:
+                    self.send_error(416)
+                    return
+                self.send_response(206)
+                self.send_header('Content-Range', f'bytes {start}-{end}/{size}')
+            else:
+                self.send_response(200)
+            self.send_header('ETag', '"qa-v1"')
+            self.send_header('Accept-Ranges', 'bytes')
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Length', str(end-start+1))
+            self.end_headers()
+            if self.command == 'GET':
+                for pos in range(start, end+1, 32768):
+                    self.wfile.write(b'M' * min(32768, end-pos+1))
+                    time.sleep(.08)
+            return
         self.send_response(200)
+        self.send_header('Cache-Control', 'no-store')
         if self.path == '/sample':
             self.send_header('Content-Disposition', 'attachment; filename=sample.bin')
             self.send_header('Content-Type', 'application/octet-stream')
