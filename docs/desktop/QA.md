@@ -498,3 +498,9 @@ Confirmed public default ref, rendered README, 141 relative targets, images, pas
   - Release 3-tab + 10-cycle Xvfb soak (`startup_ms=766`): `baseline 3 / 240.3`, `empty_browser 3 / 238.1`, `tab1 12 / 271.8`, `tab3 24 / 315.0`, `after_tab3_close 6 / 251.9`, `open_6..10` `274.1 / 273.9 / 274.1 / 274.1 / 274.2 MiB`, `close_6..10` `249.2 / 248.9 / 249.1 / 249.1 / 249.4 MiB` (`3` procs from cycle 4 onward), `main_exit_ok`.
   - Static checks: `py_compile`, `SELF_TEST_OK`, `pwsh` parse OK, `desktop-gui.yml` PyYAML + `bash -n`, `git diff --check`, privacy greps clean.
 - **Unverified / open:** Physical Windows 10/11 interactive WebView2 runtime testing (`MD-047`/`MD-055`/`MD-056`) remains unrun; `browser::supported()` stays disabled by default on Windows. `D-004`, `D-005`, `D-006` stay open. `desktop-v0.4.0-alpha` NOT yet qualified.
+
+## MD-057 · Windows live test preparation
+
+Local harness 292c0ec7f for unchanged hosted 44c67511a binaries. Scripts differ from original Actions bundle. Normal and experimental GUI and CLI matched original hashes. Kit ZIP 32658073 bytes, SHA-256 d71178c9f74c5e03b5394373ce508d1936151f9b744a892fe90c4dbd431b7ff0. Embedded CPython 3.14.4 amd64 matched python.org digest and includes LICENSE.txt.
+
+Linux pwsh parse, missing interpreter, mocked launcher and direct interpreter argument patterns, version checks, fixture self-test, full and ranged HTTP, POST, mocked four-launch transitions, existing preferences refusal, archive extraction with spaces, wrong OS guard, checksum tamper rejection and NTFS transfer comparison passed. Mock processes simulate requests and profiles. They do not test WebView2. Windows PowerShell 5.1, embedded runtime startup, GUI, actual profile lifetime, interception, permission policy and visual checks remain pending. Only the controlled transfer's final bytes are checked automatically. Confirm pause reuse, tab restoration, no native saves and child-process exit manually.

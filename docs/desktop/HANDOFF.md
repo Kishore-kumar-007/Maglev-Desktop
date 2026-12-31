@@ -1,3 +1,9 @@
+# MD-057 · desktop-dev · writer released
+
+Local harness 292c0ec7f follows 4aa3fc7fb. Published application 44c67511a unchanged. See QA.md. Windows-Live-Test and matching ZIP transferred with checksums. No remote changes.
+
+Next run START-TEST.cmd from the extracted private test folder on physical Windows x64. Use a clean standard account without prior Maglev sites.json. Run all four launches and complete the manual checklist. Review only the four sanitized Results files. Do not enable default browsing based on fixture requests alone. The harness sets MAGLEV_STATE_DIR, seeds desktop.json and temporarily uses the actual Roaming AppData config path. Windows shell WebView cache is outside the disposable state. No physical pass claimed.
+
 # desktop-dev · MD-053..MD-056 hosted verified at 44c67511a · writer released
 
 Published `origin/desktop-dev` at `44c67511a86cfc0d3f79b0d8b283f1846610fa68` (docs-only receipt commit follows locally; unpushed). External checkpoints verified: `checkpoint-a22daa140`, `checkpoint-b0d8eba7a`, and the post-doc checkpoint recorded at commit time (plus prior `checkpoint-a6ab26fb9` and earlier backups intact). No tags or releases created.
