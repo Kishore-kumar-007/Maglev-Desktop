@@ -593,6 +593,8 @@ fn main() {
                                 code = 1
                             }
                         }
+                        #[cfg(all(target_os = "windows", feature = "windows-browser-exp"))]
+                        browser::drain_profiles().await;
                         app.exit(code);
                     });
                 }

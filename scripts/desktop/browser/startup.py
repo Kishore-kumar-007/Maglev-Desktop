@@ -96,7 +96,7 @@ def run(out):
             collect()
             report["profile_remaining"] = any(root.glob(f"maglev-wv2-{proc.pid}-*"))
         required = {"environment_callback", "controller_callback", "handlers_ready",
-                    "visible", "navigation_ok", "controller_closed", "profile_removed"}
+                    "visible", "navigation_ok", "controller_closed", "browser_exited", "profile_removed"}
         ok = (not proc.returncode and report["fixture"] and not report["profile_remaining"]
               and not report.get("timeout") and required.issubset(report["stages"]))
         report["status"] = "passed" if ok else "failed"

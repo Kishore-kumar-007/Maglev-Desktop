@@ -232,3 +232,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(target_os = "windows", feature = "windows-browser-exp"))]
+pub(crate) use native::drain_profiles;

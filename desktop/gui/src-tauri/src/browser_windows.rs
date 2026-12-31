@@ -295,14 +295,19 @@ fn remove_temp_udf_best_effort(dir: &Path) {
     if !is_ours {
         return;
     }
+    let mut failure = E_FAIL.0;
     for _ in 0..5 {
-        if std::fs::remove_dir_all(dir).is_ok() || matches!(dir.try_exists(), Ok(false)) {
+        let result = std::fs::remove_dir_all(dir);
+        if result.is_ok() || matches!(dir.try_exists(), Ok(false)) {
             stage("profile_removed");
             return;
         }
+        if let Some(code) = result.err().and_then(|e| e.raw_os_error()) {
+            failure = windows::core::HRESULT::from_win32(code as u32).0;
+        }
         std::thread::sleep(Duration::from_millis(60));
     }
-    record("profile_pending", E_FAIL.0);
+    record("profile_pending", failure);
 }
 
 use super::trace::{stage, record};
@@ -2095,11 +2100,65 @@ pub(super) fn close_if_open() {
     }
 }
 
+// Keep a synchronization-only handle to this WebView's browser process before
+// releasing COM. No PID polling or termination. The STA must continue dispatching.
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+
+static CLEANUPS: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn browser_process(win: &BrowserWindow) -> Option<OwnedHandle> {
+    let tabs = win.tabs.borrow();
+    let tab = tabs.first()?;
+    let mut pid = 0;
+    unsafe {
+        tab.webview.BrowserProcessId(&mut pid)
+            .inspect_err(|e| record("process_query_failed", e.code().0)).ok()?;
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, false, pid)
+            .inspect_err(|e| record("process_open_failed", e.code().0)).ok()?;
+        Some(OwnedHandle::from_raw_handle(handle.0))
+    }
+}
+
+fn cleanup_after_close(dir: PathBuf, process: Option<OwnedHandle>) {
+    let mut jobs = CLEANUPS.lock().unwrap();
+    jobs.retain(|job| !job.is_finished());
+    jobs.push(std::thread::spawn(move || {
+        if let Some(process) = process {
+            stage("waiting_for_browser_exit");
+            let status = unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 8000) };
+            if status == WAIT_TIMEOUT {
+                record("browser_exit_timeout", 0x800705b4u32 as i32);
+                return;
+            }
+            if status != WAIT_OBJECT_0 {
+                record("browser_wait_failed", windows::core::Error::from_thread().code().0);
+                return;
+            }
+            stage("browser_exited");
+        }
+        remove_temp_udf_best_effort(&dir);
+    }));
+}
+
+pub(crate) async fn drain_profiles() {
+    let jobs = std::mem::take(&mut *CLEANUPS.lock().unwrap());
+    if !jobs.is_empty() {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            for job in jobs {
+                let _ = job.join();
+            }
+        }).await;
+    }
+}
+
 fn teardown(win: &BrowserWindow) {
     stage("shutdown");
     CANCEL.set(true);
     win.closing.set(true);
     win.closed_urls.borrow_mut().clear();
+    let process = browser_process(win);
     for tab in win.tabs.borrow_mut().drain(..) {
         tab.revoke_all();
     }
@@ -2114,7 +2173,7 @@ fn teardown(win: &BrowserWindow) {
     ACTIVE.with(|a| {
         a.borrow_mut().take();
     });
-    remove_temp_udf_best_effort(&win.udf_dir);
+    cleanup_after_close(win.udf_dir.clone(), process);
     focus_parent(win.parent_hwnd);
 }
 
