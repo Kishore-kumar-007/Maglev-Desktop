@@ -512,3 +512,5 @@ Physical Windows 10 x64 19045, WebView2 159.0.4402.78. Five runs against the 44c
 Experimental launch failed to display a usable window. Both browser phases recorded zero requests in every run. This blocks dependent checks. One profile cleanup failure was recorded. No reliable Windows aggregate memory figure or DPI comparison. No CLI runtime claim for these sessions.
 
 Local 35d78fbd2 on Linux only. Offline locked two-job core 1,275, desktop library 1,299, CLI 5 and executable acceptance passed. Focused inspection tests 4. Browser 16, node models 7, TypeScript/Vite build and debug GUI build passed. Xvfb HTTP including explicit new tab, blocking and torrent smoke passed. D-005 remains open. Backup fixture and diff checks passed. Windows-specific changes are uncompiled here. No new hosted or physical qualification.
+
+MD-058 recovery. Source-only checkpoint-a8770bfb4 independently verified at expected and recovered a8770bfb40792f155b2a4c74dbfb81b5d1831a49. No new Windows binaries.
