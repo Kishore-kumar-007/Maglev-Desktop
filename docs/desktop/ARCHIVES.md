@@ -12,14 +12,14 @@ Provide desktop-only, framework-independent archive extraction inside `desktop/e
 
 ## 2. Format & Crate Evaluation
 
-| Format | Status in Slice 1 | Crate / Mechanism | License & Notes |
+| Format | Current status | Crate / Mechanism | License & Notes |
 |---|---|---|---|
 | **ZIP (Stored + Deflate, Zip64)** | **Implemented** | Pure-Rust parser reusing already-locked `flate2 = 1.1.11` (`miniz_oxide = 0.9.1`) and `crc32fast = 1.5.5` | MIT/Apache-2.0; zero new crates or Cargo fetches; full safety control over paths, ratios, Zip64, CRC-32, cancellation, and staging |
 | **ZIP (encrypted: ZipCrypto / AES)** | Detected (`password_required` / unsupported) | Header flag bit 0 detection; decryption deferred until a vetted crypto path is wired without persisting plaintext passwords | Prevents silent failure or corrupt output |
 | **Multipart ZIP (`.zip.001`, `.zip.002`, …)** | Pattern detection (`waiting_for_parts` / honest unsupported) | Recognizes numbered volume sets and waits for sequential parts without extracting prematurely | Spanning/split assembly requires volume validation before opening EOCD |
-| **TAR / TAR.GZ / TAR.XZ** | Planned (Slice 2) | `tar` (MIT/Apache-2.0) + locked `flate2` / `liblzma` or pure-Rust `lzma-rs` | Not added in Slice 1 to keep zero new offline crates |
+| **TAR / TAR.GZ / TGZ** | Streaming regular files and folders | tar 0.4.47 and flate2. TAR.XZ deferred |
 | **7z (`.7z`, `.7z.001`, …)** | Pattern detection + honest `unsupported` | Evaluate `sevenz-rust2` (Apache-2.0, pure Rust) in a later phase | Avoids native C/C++ bundling; multipart detection implemented |
-| **RAR (`.rar`, `.part01.rar`, …)** | Pattern detection + honest `unsupported` | UnRAR license is restrictive/non-free (GPL-incompatible with GPL-3.0 desktop); do **not** vendor proprietary `unrar` | Users receive a clear unsupported-format notice; archive preserved |
+| **RAR (`.rar`, `.part01.rar`, …)** | Pattern detection + honest `unsupported` | Redistribution review outstanding; do **not** vendor proprietary `unrar` | Users receive a clear unsupported-format notice; archive preserved |
 
 ## 3. Extraction State Machine (9 States)
 
@@ -30,7 +30,7 @@ Persisted atomically in `<state_dir>/archives.json` (private mode `0o600` on Uni
 3. `ready` — Archive is complete (and verified if checksum requested) and eligible to extract.
 4. `extracting` — Blocking worker actively unpacking into a sibling hidden staging directory (`.maglev-extract-<id>`).
 5. `password_required` — Archive entry has encryption flag set; requires user-supplied password (kept in memory only, never logged or saved).
-6. `completed` — All entries CRC-verified, safely promoted into destination without overwriting unrelated files, staging removed.
+6. `completed` — Format checks passed, safely promoted into destination without overwriting unrelated files, staging removed.
 7. `failed` — Corrupted archive, CRC mismatch, safety guard rejection, unsupported method, or I/O/disk-space failure (source archive preserved).
 8. `cancelled` — User cancelled mid-extraction; staging directory cleaned up without touching unrelated destination files.
 9. `interrupted` — Process shut down or crashed while `extracting`; marked `interrupted` on restart so user can retry safely without losing the archive or destination files.
@@ -47,7 +47,7 @@ Persisted atomically in `<state_dir>/archives.json` (private mode `0o600` on Uni
   - Max compression ratio (zip-bomb guard, checked on declared AND actual streamed bytes, plus hard cap at declared `uncompressed_size`): `200:1` for entries `>= 1 MiB` (note: extremely repetitive >= 1 MiB logs or sparse payloads compressing beyond 200:1 are intentionally rejected to protect 8 GB laptops)
   - Free-space check via existing `free_space()` helper (reserve margin preserved)
 - No recursive extraction (nested `.zip` files remain ordinary files).
-- Atomic staging: extract into `.maglev-extract-<id>` inside the destination parent, check every final path for collisions (never overwrite unrelated files!), promote with no-replace hard-link or `create_new` copy (removing partial files and rolling back newly created files/folders on failure or cancellation), and clean up staging on failure/cancel/completion.
+- Stage privately in the destination parent. See MD-064 below for publication and recovery limits.
 - Live UI updates: `ArchiveManager::subscribe()` pushes a `watch` notification on every state transition and throttled (~4 Hz) during active progress ticks so extraction stays live even when downloads are idle.
 - Restart safety: both `extracting` and queued `ready` records become `interrupted` on restart so nothing stays stuck silently.
 - Password hygiene: never log, never write to `archives.json` (written atomically with mode `0o600` on Unix) or `desktop.json`.
@@ -58,7 +58,7 @@ Persisted atomically in `<state_dir>/archives.json` (private mode `0o600` on Uni
 - `subfolder` (default): extract into `<parent>/<sanitized_archive_stem>/` (creates a collision-safe folder if needed).
 - `beside`: extract entries directly into `<archive_parent>/` (still refuses overwriting any existing file).
 - `custom`: extract into user-configured absolute directory (must be outside `state_dir`).
-- Per-package and per-job overrides resolve `job -> package -> global` (all `#[serde(default)]`, backward compatible).
+- Manual extraction requires a completed job and successful verification when requested.
 
 ## 6. Multipart Detection Rules
 
@@ -66,3 +66,12 @@ Conservative filename pattern recognition (`archive.part01.rar`, `archive.7z.001
 - Identifies stem, volume index (1-based), total digits width, and family (`rar`, `7z`, `zip`).
 - Filename match alone **never** proves archive completeness: if earlier/later volumes are absent or still downloading, state remains `waiting_for_parts` (and deduplication ensures the set triggers extraction at most once).
 - For Slice 1, multipart `.rar`/`.7z`/`.zip.001` sets stay honest: `waiting_for_parts` while incomplete, then clear `unsupported` message once all matching parts finish (since multi-volume EOCD spanning and 7z/RAR decoders are not yet bundled).
+
+## MD-064 · Desktop reader review
+
+- [tar-rs](https://github.com/composefs/tar-rs) 0.4.47 uses MIT or Apache-2.0 and brings filetime 0.2.30. Disable xattrs and keep both behind desktop-cli. This version is beyond the [PAX size fix](https://rustsec.org/advisories/RUSTSEC-2026-0068.html). Use raw iteration, never unpack. Accept UTF-8 regular files and directories, bounded local PAX path and ignorable timestamps/ownership. Reject size overrides, sparse files, links, devices, GNU extensions and unknown metadata. Require two end blocks. TAR header checksums do not authenticate payloads. Use expected SHA-256 for integrity.
+- [flate2](https://docs.rs/flate2/latest/flate2/read/struct.MultiGzDecoder.html) already supplies streaming gzip. Read through EOF for trailer checks. Count headers and bound the expanded stream by 200 times source length with a 1 MiB allowance for small inputs and an absolute 16 GiB plus 32 MiB framing ceiling. Stream payloads in 64 KiB chunks with cancellation between reads. Progress totals are unknown until completion. No new native runtime is needed. MSVC execution of the additions remains pending.
+- [zip](https://docs.rs/zip/latest/zip/) is an MIT candidate for encrypted entries. Before changing the parser compare entry limits before directory allocation, authentication at EOF, wrong-password handling and feature-selected crypto dependencies against the current fixtures. No password is accepted today.
+- [sevenz-rust2](https://docs.rs/sevenz-rust2/latest/sevenz_rust2/) succeeds the unmaintained sevenz-rust. [RustSec 2026-0624](https://rustsec.org/advisories/RUSTSEC-2026-0624.html) requires 0.21.1 or later for its extraction fix. For this and [lzma-rust2](https://docs.rs/lzma-rust2/latest/lzma_rust2/) review Apache terms, cap dictionaries and solid-block memory before allocation and prove cancellation inside long decodes. Pure Rust reduces cross-platform linking work. Password and multi-volume support still require independent fixtures.
+- [libarchive](https://github.com/libarchive/libarchive) offers streaming and broad format coverage. Native MSVC packaging, codec-dependent licenses, security updates and library version drift make it a separate decision. RAR stays detection-only. Before distributing any UnRAR component review its specific license and redistribution conditions. A future explicit user-installed tool could stream through a restricted adapter after version checks, with no shell, password arguments, automatic install or direct destination writes. No legal clearance or exhaustive advisory audit is claimed.
+- One worker serializes publication. A new folder uses an atomic no-replace move on Linux or Windows. Existing directories use pinned parents and per-file no-replace operations. Rollback checks file identity before unlinking. Empty directories can remain. A hostile concurrent replacement during the final identity check and unlink is outside this guarantee. Interrupted merges may need manual review. Never reclaim stale staging by filename alone. Space checks cannot reserve disk space against other processes.

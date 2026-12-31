@@ -1,7 +1,7 @@
 //! A peer session only. No Android engine, secondary runtime or HTTP state.
 mod history;
 mod policy;
-mod storage;
+pub(super) mod storage;
 use super::*;
 use librqbit::{Session, SessionOptions, SessionPersistenceConfig};
 pub use policy::{Policy, Rate, Rule};

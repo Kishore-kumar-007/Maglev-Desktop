@@ -54,6 +54,7 @@ export const Row = memo(
       (
         {
           zip: FileArchive,
+          tgz: FileArchive,
           rar: FileArchive,
           "7z": FileArchive,
           gz: FileArchive,

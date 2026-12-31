@@ -1,4 +1,4 @@
-# MD-064 · Codex writing desktop-dev · review archive queue and add bounded TAR streams, verify fixtures and recovery. Windows deferred.
+# MD-064 · Codex writing desktop-dev · streaming TAR and ZIP publication tests passed. Next MD-065 package overrides.
 
 # desktop-dev · MD-063 hosted CI & R2B verified · writer released
 

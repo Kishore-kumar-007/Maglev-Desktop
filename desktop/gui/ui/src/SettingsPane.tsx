@@ -212,7 +212,7 @@ export function SettingsPane({
         </fieldset>
 
         <fieldset>
-          <legend>Extraction (MD-032 · ZIP Slice 1)</legend>
+          <legend>Extraction</legend>
           {(() => {
             const ex = p.extraction ?? emptyExtract;
             return (
@@ -282,7 +282,8 @@ export function SettingsPane({
                   </label>
                 )}
                 <small>
-                  Off by default. Supports unencrypted ZIP (Stored/Deflate/Zip64, CRC-32 verified). Source archives are never deleted or executed. Existing files are never overwritten. Encrypted ZIP, multipart sets, 7z, and RAR report status honestly without corrupting downloads.
+                  Off by default. ZIP (Stored or Deflate), TAR, TAR.GZ and TGZ. One extraction at a time.
+                  Originals are kept. Existing files are never overwritten. Encrypted and split archives, 7z, RAR and XZ require another tool.
                 </small>
               </>
             );

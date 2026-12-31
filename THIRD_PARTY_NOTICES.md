@@ -22,3 +22,5 @@ The Android [filter catalog](modules/maglev-engine/android/src/main/java/com/mag
 ## Before redistribution
 
 Review [core Cargo.lock](native/maglev-core/Cargo.lock), the host lock and [frontend lock](desktop/gui/ui/package-lock.json) against the chosen target and actual packaged files. Resolve transitive license exceptions, include required notices and corresponding source, document modifications, and check how to reproduce or relink covered components. Check permissions for the Apex artwork independently of code licenses. Keep source and notices tied to the exact build revision. See [GPLv3](https://www.gnu.org/licenses/gpl-3.0.html) and the component texts.
+
+Desktop archive reading additionally uses [tar 0.4.47](https://github.com/composefs/tar-rs) and [filetime 0.2.30](https://github.com/alexcrichton/filetime), each available under MIT or Apache-2.0.

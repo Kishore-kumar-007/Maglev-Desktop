@@ -164,7 +164,7 @@ pub(super) fn reserve(parent: &Path, name: &str) -> io::Result<PathBuf> {
     fs::create_dir(a.path.join(name))?;
     Ok(parent.join(name))
 }
-fn identity(file: &File) -> io::Result<String> {
+pub(crate) fn identity(file: &File) -> io::Result<String> {
     let m = file.metadata()?;
     if !m.is_file() {
         return Err(Error::other("Not a regular file"));
@@ -197,18 +197,18 @@ fn identity(file: &File) -> io::Result<String> {
         ))
     }
 }
-struct DirCache {
+pub(crate) struct DirCache {
     root: Anchor,
     dirs: HashMap<PathBuf, Anchor>,
 }
 impl DirCache {
-    fn new(root: &Path) -> io::Result<Self> {
+    pub(crate) fn new(root: &Path) -> io::Result<Self> {
         Ok(Self {
             root: Anchor::root(root)?,
             dirs: HashMap::new(),
         })
     }
-    fn open_parent(&mut self, parent: &Path, create: bool) -> io::Result<PathBuf> {
+    pub(crate) fn open_parent(&mut self, parent: &Path, create: bool) -> io::Result<PathBuf> {
         if parent.as_os_str().is_empty() {
             return Ok(self.root.path.clone());
         }

@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 directories = { version = "6", optional = true }
 flate2 = { version = "1.1", optional = true }
+tar = { version = "=0.4.47", default-features = false, optional = true }
 crc32fast = { version = "1.5", optional = true }
 # default-features = false drops `default-tls` (native-tls / OpenSSL, which does not exist on Android)
 # and `http-api-client`. `rust-tls` selects reqwest/rustls and the `ring` SHA-1 backend.
@@ -88,7 +89,7 @@ librqbit-core = { path = "vendor/librqbit-core" }
 rustls-platform-verifier = { path = "vendor/rustls-platform-verifier" }
 
 [features]
-desktop-cli = ["tokio/signal", "dep:directories", "dep:flate2", "dep:crc32fast"]
+desktop-cli = ["tokio/signal", "dep:directories", "dep:tar", "dep:flate2", "dep:crc32fast"]
 default = ["jni-bridge"]
 jni-bridge = ["dep:jni"]
 

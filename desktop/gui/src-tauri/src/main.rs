@@ -240,7 +240,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
                             .destination_path
                             .map(PathBuf::from)
                             .unwrap_or_else(|| PathBuf::from(&j.folder).join(&j.name));
-                        if maglev_core::http_dl::driver::desktop::archives::is_supported_zip(&p)
+                        if maglev_core::http_dl::driver::desktop::archives::is_supported_archive(&p)
                             || maglev_core::http_dl::driver::desktop::archives::classify_unsupported_archive(&p).is_some()
                         {
                             let _ = s.archives.start_extract(

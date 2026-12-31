@@ -1,6 +1,6 @@
 //! Framework-independent desktop archive extraction service (MD-032).
 //!
-//! Slice 1 implements safe, bounded, pure-Rust ZIP extraction (Stored + Deflate,
+//! ZIP and TAR family extraction (Stored + Deflate,
 //! Zip64, CRC-32, staging + no-replace promotion) using already-locked `flate2`
 //! and `crc32fast`. Android builds omit this module entirely via `desktop-cli`.
 
@@ -97,16 +97,23 @@ pub fn detect_multipart(path: &Path) -> Option<MultipartInfo> {
         ("rar", &name[..idx], num)
     } else if let Some(dot) = lower.rfind('.') {
         let ext = &lower[dot + 1..];
-        if ext.len() < 3 || !ext.chars().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        let base = &lower[..dot];
-        if let Some(stem_len) = base.strip_suffix(".7z").map(str::len) {
-            ("7z", &name[..stem_len], ext)
-        } else if let Some(stem_len) = base.strip_suffix(".zip").map(str::len) {
-            ("zip", &name[..stem_len], ext)
+        if let Some(num) = ext
+            .strip_prefix('z')
+            .filter(|v| v.len() >= 2 && v.bytes().all(|c| c.is_ascii_digit()))
+        {
+            ("spanned-zip", &name[..dot], num)
         } else {
-            return None;
+            if ext.len() < 3 || !ext.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            let base = &lower[..dot];
+            if let Some(stem_len) = base.strip_suffix(".7z").map(str::len) {
+                ("7z", &name[..stem_len], ext)
+            } else if let Some(stem_len) = base.strip_suffix(".zip").map(str::len) {
+                ("zip", &name[..stem_len], ext)
+            } else {
+                return None;
+            }
         }
     } else {
         return None;
@@ -125,13 +132,19 @@ pub fn detect_multipart(path: &Path) -> Option<MultipartInfo> {
                     continue;
                 };
                 if let Some(num) = match_multipart_member(&en, stem, family) {
-                    if num <= MAX_ENTRIES as u32 { parts_present.insert(num); }
+                    if num <= MAX_ENTRIES as u32 {
+                        parts_present.insert(num);
+                    }
                 }
             }
         }
     }
     let parts_present: Vec<_> = parts_present.into_iter().collect();
-    let max_part = parts_present.last().copied().unwrap_or(part_number).max(part_number);
+    let max_part = parts_present
+        .last()
+        .copied()
+        .unwrap_or(part_number)
+        .max(part_number);
     let missing_parts: Vec<u32> = (1..=max_part.min(MAX_ENTRIES as u32))
         .filter(|n| parts_present.binary_search(n).is_err())
         .collect();
@@ -159,6 +172,10 @@ fn match_multipart_member(filename: &str, stem: &str, family: &str) -> Option<u3
             } else {
                 None
             }
+        }
+        "spanned-zip" => {
+            let num = lower.strip_prefix(&format!("{stem_l}.z"))?;
+            num.parse::<u32>().ok().filter(|&n| n > 0)
         }
         "7z" | "zip" => {
             let prefix = format!("{stem_l}.{family}.");
@@ -189,6 +206,9 @@ pub fn classify_unsupported_archive(path: &Path) -> Option<String> {
                 mp.missing_parts, mp.family, mp.note
             ));
         }
+        if mp.family == "spanned-zip" && !path.with_extension("zip").is_file() && !path.with_extension("ZIP").is_file() {
+            return Some("Waiting for missing volume (final .zip). Spanned ZIP decoding is unavailable.".into());
+        }
         return Some(format!(
             "Multipart {} extraction is not yet supported. Archive preserved.",
             mp.family.to_ascii_uppercase()
@@ -196,11 +216,11 @@ pub fn classify_unsupported_archive(path: &Path) -> Option<String> {
     }
     let lower = path.file_name()?.to_str()?.to_ascii_lowercase();
     if lower.ends_with(".rar") {
-        Some("RAR extraction is not bundled (non-free license incompatible with GPL-3.0). Archive preserved.".into())
+        Some("RAR extraction is not bundled. Archive preserved.".into())
     } else if lower.ends_with(".7z") {
-        Some("7z extraction is not yet implemented in Slice 1. Archive preserved.".into())
-    } else if lower.ends_with(".tar") || lower.ends_with(".tar.gz") || lower.ends_with(".tgz") || lower.ends_with(".tar.xz") {
-        Some("TAR archive extraction is planned for a future slice. Archive preserved.".into())
+        Some("7z extraction is unavailable. Archive preserved.".into())
+    } else if lower.ends_with(".tar.xz") {
+        Some("XZ decoding is unavailable. Use a trusted external tool. Archive preserved.".into())
     } else {
         None
     }
@@ -541,7 +561,7 @@ fn resolve_dest(archive: &Path, policy: &ExtractPolicy, state_dir: &Path) -> Res
                 _ => break dest.starts_with(state_dir),
             }
         };
-        if inside {
+        if inside || dest.canonicalize().is_ok_and(|dir| canon_state.starts_with(dir)) {
             return Err("Choose an extraction destination outside application state".into());
         }
     }
@@ -583,36 +603,24 @@ fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn promote_no_replace(src: &Path, dst: &Path) -> io::Result<()> {
-    if dst.exists() || dst.symlink_metadata().is_ok() {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "Destination file already exists; refusing overwrite",
-        ));
+mod publish;
+mod tar_stream;
+#[cfg(test)]
+use publish::promote_no_replace;
+
+fn tar_compression(path: &Path) -> Option<bool> {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if name.ends_with(".tar") {
+        Some(false)
+    } else if name.ends_with(".tgz") || name.ends_with(".tar.gz") {
+        Some(true)
+    } else {
+        None
     }
-    if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    // Atomic hard-link no-replace promotion followed by removing the staged copy.
-    if fs::hard_link(src, dst).is_ok() {
-        let _ = fs::remove_file(src);
-        return Ok(());
-    }
-    // Fallback strictly using create_new so existing unrelated files are never overwritten.
-    // Remove the partial destination if copying or syncing fails.
-    let mut reader = File::open(src)?;
-    let mut writer = OpenOptions::new().write(true).create_new(true).open(dst)?;
-    let res = (|| -> io::Result<()> {
-        io::copy(&mut reader, &mut writer)?;
-        writer.sync_all()
-    })();
-    drop(writer);
-    if let Err(e) = res {
-        let _ = fs::remove_file(dst);
-        return Err(e);
-    }
-    let _ = fs::remove_file(src);
-    Ok(())
+}
+
+pub fn is_supported_archive(path: &Path) -> bool {
+    is_supported_zip(path) || tar_compression(path).is_some()
 }
 
 fn remove_staging(staging: &Path) {
@@ -623,7 +631,9 @@ fn remove_staging(staging: &Path) {
 
 /// Perform synchronous bounded ZIP extraction inside a sibling staging directory.
 /// Source archive is never deleted or modified.
-pub fn extract_zip_sync(
+pub use extract_archive_sync as extract_zip_sync;
+
+pub fn extract_archive_sync(
     archive_path: &Path,
     dest_dir: &Path,
     cancel: &AtomicBool,
@@ -638,8 +648,10 @@ pub fn extract_zip_sync(
     let file_len = meta.len();
     let mut file = File::open(archive_path)
         .map_err(|e| (ExtractState::Failed, format!("Cannot open archive: {e}")))?;
-    let (entries, total_bytes) = parse_zip_central_dir(&mut file, file_len)
-        .map_err(|e| (ExtractState::Failed, e))?;
+    let tar = tar_compression(archive_path);
+    let (entries, total_bytes) = if tar.is_some() { (Vec::new(), 0) } else {
+        parse_zip_central_dir(&mut file, file_len).map_err(|e| (ExtractState::Failed, e))?
+    };
 
     if entries.iter().any(|e| e.encrypted) {
         return Err((
@@ -672,8 +684,10 @@ pub fn extract_zip_sync(
     let parent = dest_dir
         .parent()
         .ok_or_else(|| (ExtractState::Failed, "Invalid extraction destination".into()))?;
-    fs::create_dir_all(parent)
+    let mut anchor = publish::anchored(parent)
         .map_err(|e| (ExtractState::Failed, format!("Cannot prepare destination: {e}")))?;
+    let pinned = anchor.open_parent(Path::new(""), false).map_err(|e| (ExtractState::Failed, e.to_string()))?;
+    let dest = Path::new(dest_dir.file_name().ok_or_else(|| (ExtractState::Failed, "Invalid destination".into()))?);
     if !fits(Some(total_bytes), 0, free_space(parent)) {
         return Err((
             ExtractState::Failed,
@@ -685,22 +699,36 @@ pub fn extract_zip_sync(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let staging = parent.join(format!(".maglev-extract-{}-{stamp}", std::process::id()));
-    fs::create_dir(&staging)
+    let staging = pinned.join(format!(".maglev-extract-{}-{stamp}", std::process::id()));
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&staging)
         .map_err(|e| (ExtractState::Failed, format!("Cannot create staging folder: {e}")))?;
 
     let files_total = entries.iter().filter(|e| !e.is_dir).count();
     let mut extracted_bytes = 0u64;
     let mut files_done = 0usize;
     let mut buf = vec![0u8; CHUNK_BYTES];
-    let mut staged_files: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(files_total);
+    let mut staged_files = Vec::with_capacity(files_total);
+    let mut dirs = Vec::new();
 
+    let mut moved = false;
     let outcome = (|| -> std::result::Result<(), (ExtractState, String)> {
+        if let Some(compressed) = tar {
+            extracted_bytes = tar_stream::stage(file.try_clone().map_err(|e| (ExtractState::Failed,e.to_string()))?, compressed, file_len, &staging, cancel,
+                &mut on_progress, &mut dirs, &mut staged_files)?;
+            files_done = staged_files.len();
+        }
         for entry in &entries {
             if cancel.load(Ordering::Acquire) {
                 return Err((ExtractState::Cancelled, "Extraction cancelled; archive preserved.".into()));
             }
             if entry.is_dir {
+                dirs.push(entry.path.clone());
                 fs::create_dir_all(staging.join(&entry.path))
                     .map_err(|e| (ExtractState::Failed, format!("Cannot create directory: {e}")))?;
                 continue;
@@ -786,60 +814,19 @@ pub fn extract_zip_sync(
             }
             files_done += 1;
             on_progress(extracted_bytes, total_bytes, files_done, files_total);
-            staged_files.push((local_target, dest_dir.join(&entry.path)));
+            staged_files.push(entry.path.clone());
         }
-
-        // Re-check all final paths before promoting any file.
-        for (_, dst) in &staged_files {
-            if dst.exists() || dst.symlink_metadata().is_ok() {
-                return Err((
-                    ExtractState::Failed,
-                    "Destination changed during extraction; existing files preserved.".into(),
-                ));
+        moved = publish::publish(&staging, &mut anchor, dest, &dirs, &staged_files, cancel).map_err(|e| {
+            if e.kind() == io::ErrorKind::Interrupted {
+                (ExtractState::Cancelled, "Cancelled before publication".into())
+            } else {
+                (ExtractState::Failed, format!("Cannot publish extracted files without overwriting: {e}"))
             }
-        }
-        let mut created_dirs: Vec<PathBuf> = Vec::new();
-        let dest_existed = dest_dir.exists();
-        fs::create_dir_all(dest_dir)
-            .map_err(|e| (ExtractState::Failed, format!("Cannot create destination folder: {e}")))?;
-        if !dest_existed {
-            created_dirs.push(dest_dir.to_path_buf());
-        }
-        for entry in &entries {
-            if entry.is_dir {
-                let d = dest_dir.join(&entry.path);
-                let existed = d.exists();
-                fs::create_dir_all(&d)
-                    .map_err(|e| (ExtractState::Failed, format!("Cannot create folder: {e}")))?;
-                if !existed {
-                    created_dirs.push(d);
-                }
-            }
-        }
-        let mut promoted: Vec<PathBuf> = Vec::with_capacity(staged_files.len());
-        let rollback = |files: &[PathBuf], dirs: &[PathBuf]| {
-            for f in files.iter().rev() {
-                let _ = fs::remove_file(f);
-            }
-            for d in dirs.iter().rev() {
-                let _ = fs::remove_dir(d);
-            }
-        };
-        for (src, dst) in staged_files {
-            if cancel.load(Ordering::Acquire) {
-                rollback(&promoted, &created_dirs);
-                return Err((ExtractState::Cancelled, "Extraction cancelled before promotion.".into()));
-            }
-            if let Err(e) = promote_no_replace(&src, &dst) {
-                rollback(&promoted, &created_dirs);
-                return Err((ExtractState::Failed, format!("Cannot finalize extracted file: {e}")));
-            }
-            promoted.push(dst);
-        }
+        })?;
         Ok(())
     })();
 
-    remove_staging(&staging);
+    if !moved { remove_staging(&staging); }
     outcome.map(|()| (extracted_bytes, files_done))
 }
 
@@ -995,8 +982,8 @@ impl ArchiveManager {
             Self::bump(&self.changes);
             return Ok(rec);
         }
-        if !is_supported_zip(&archive_path) {
-            return Err("Only .zip archives are supported in Slice 1".into());
+        if !is_supported_archive(&archive_path) {
+            return Err("Choose a ZIP, TAR, TAR.GZ or TGZ archive".into());
         }
         let dest_dir = resolve_dest(&archive_path, policy, &self.state_dir)?;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1068,7 +1055,7 @@ impl ArchiveManager {
             let changes_p = changes.clone();
             let res = tokio::task::spawn_blocking(move || {
                 let mut last_emit = Instant::now() - Duration::from_secs(1);
-                extract_zip_sync(&archive_path, &dest_dir, &cancel, |done, total, fd, ft| {
+                extract_archive_sync(&archive_path, &dest_dir, &cancel, |done, total, fd, ft| {
                     if let Some(r) = recs_p.lock().get_mut(&job_key) {
                         r.extracted_bytes = done;
                         r.total_bytes = total;
@@ -1682,6 +1669,9 @@ mod tests {
     #[test]
     fn multipart_detection_incomplete_and_unsupported() {
         let root = temp_root("multi");
+        let part = root.join("set.z01");
+        fs::write(&part, b"part").unwrap();
+        assert!(classify_unsupported_archive(&part).unwrap().contains("final .zip"));
         let huge = root.join("set.zip.4294967295");
         assert!(classify_unsupported_archive(&huge).unwrap().contains("limit"));
         let p1 = root.join("movie.part01.rar");
@@ -1704,6 +1694,102 @@ mod tests {
         let mpz = detect_multipart(&z1).unwrap();
         assert_eq!(mpz.family, "zip");
         assert!(classify_unsupported_archive(&z1).unwrap().contains("ZIP"));
+        fs::remove_dir_all(root).unwrap();
+    }
+    fn make_tar(entries: &[(&str, &[u8], tar::EntryType)]) -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, data, ty) in entries {
+            let mut header = tar::Header::new_ustar();
+            header.set_entry_type(*ty);
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            builder.append_data(&mut header, name, *data).unwrap();
+        }
+        builder.into_inner().unwrap()
+    }
+
+    #[test]
+    fn tar_plain_gzip_crc_and_preservation() {
+        use tar::EntryType::{Directory, Regular};
+        let root = temp_root("tgz");
+        let data = make_tar(&[("empty/", b"", Directory), ("d/π.txt", b"test", Regular)]);
+        let mut w = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        w.write_all(&data).unwrap();
+        let mut gzip = w.finish().unwrap();
+        for (name, bytes) in [("t.tar", &data), ("a.tar.gz", &gzip), ("b.tgz", &gzip)] {
+            let src = root.join(name);
+            let dst = root.join(format!("{name}.out"));
+            fs::write(&src, bytes).unwrap();
+            let run = || extract_archive_sync(&src, &dst, &AtomicBool::new(false), |_, _, _, _| {});
+            assert_eq!(run().unwrap(), (4, 1));
+            assert!(dst.join("empty").is_dir());
+            assert_eq!(fs::read(dst.join("d/π.txt")).unwrap(), b"test");
+            assert!(run().is_err());
+            assert_eq!(&fs::read(src).unwrap(), bytes);
+        }
+        let i = gzip.len() - 8;
+        gzip[i] ^= 1;
+        let src = root.join("bad.tgz");
+        fs::write(&src, gzip).unwrap();
+        let dst = root.join("bad");
+        assert!(
+            extract_archive_sync(&src, &dst, &AtomicBool::new(false), |_, _, _, _| {}).is_err()
+        );
+        assert!(!dst.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tar_refuses_unsafe_entries_and_incomplete_streams() {
+        use tar::EntryType::{Link, Regular, Symlink};
+        let root = temp_root("tar-errors");
+        let src = root.join("bad.tar");
+        let dst = root.join("out");
+        for data in [
+            make_tar(&[("a", b"", Symlink)]),
+            make_tar(&[("a", b"", Link)]),
+            make_tar(&[("CON.dat", b"", Regular)]),
+            make_tar(&[("A", b"x", Regular), ("a", b"y", Regular)]),
+            make_tar(&[("a", b"data", Regular)])[..1024].to_vec(),
+        ] {
+            fs::write(&src, data).unwrap();
+            assert!(
+                extract_archive_sync(&src, &dst, &AtomicBool::new(false), |_, _, _, _| {}).is_err()
+            );
+            assert!(!dst.exists());
+        }
+        let flag = AtomicBool::new(false);
+        fs::write(
+            &src,
+            make_tar(&[("a", &vec![42; CHUNK_BYTES * 3], Regular)]),
+        )
+        .unwrap();
+        let result = extract_archive_sync(&src, &dst, &flag, |_, _, _, _| {
+            flag.store(true, Ordering::Release)
+        });
+        assert_eq!(result.unwrap_err().0, ExtractState::Cancelled);
+        assert!(!dst.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn merged_archive_refuses_linked_parent_and_rolls_back() {
+        let root = temp_root("linked");
+        let dst = root.join("dest");
+        fs::create_dir(&dst).unwrap();
+        std::os::unix::fs::symlink(&root, dst.join("escape")).unwrap();
+        let src = root.join("test.zip");
+        fs::write(
+            &src,
+            build_zip(&[("first", b"x", 0, 0, REG), ("escape/out", b"y", 0, 0, REG)]),
+        )
+        .unwrap();
+        assert!(
+            extract_archive_sync(&src, &dst, &AtomicBool::new(false), |_, _, _, _| {}).is_err()
+        );
+        assert!(!root.join("out").exists());
+        assert!(!dst.join("first").exists());
         fs::remove_dir_all(root).unwrap();
     }
 }

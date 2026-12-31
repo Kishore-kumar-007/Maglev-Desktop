@@ -109,6 +109,9 @@ export function Inspector({
             <>
               <div>
                 <b>{extractLabels[extraction.state] || extraction.state}</b>
+                {" · "}{extraction.archive_path.match(/\.(tar\.gz|tar|tgz|zip|rar|7z)$/i)?.[1].toUpperCase() ?? "Archive"}
+                {extraction.files_total === 0 && extraction.state === "extracting" &&
+                  ` · ${extraction.files_done} files · ${bytes(extraction.extracted_bytes)} · streaming`}
                 {extraction.files_total > 0 &&
                   ` · ${extraction.files_done}/${extraction.files_total} files · ${bytes(extraction.extracted_bytes)} / ${bytes(extraction.total_bytes)}`}
               </div>
@@ -124,7 +127,7 @@ export function Inspector({
             <div>No extraction recorded for this download.</div>
           )}
           <div className="inline" style={{ marginTop: 6 }}>
-            {extraction?.state === "extracting" ? (
+            {extraction?.state === "extracting" || extraction?.state === "ready" ? (
               <button
                 type="button"
                 onClick={() => void send({ type: "job", id: j.id, op: "cancel_extract" })}
