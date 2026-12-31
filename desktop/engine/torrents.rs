@@ -83,6 +83,7 @@ impl Desktop {
                 if folder.is_symlink() {
                     return Err("Refusing linked torrent state".into());
                 }
+                let _ = librqbit::try_increase_nofile_limit();
                 Session::new_with_opts(
                     folder.join("staging"),
                     SessionOptions {
@@ -196,6 +197,13 @@ impl Desktop {
         if files.is_empty() {
             return Err("No selectable files".into());
         }
+        let mut total_bytes = 0u64;
+        for f in &files {
+            total_bytes = total_bytes
+                .checked_add(f.length)
+                .filter(|&n| n <= storage::MAX_TOTAL_PAYLOAD_BYTES)
+                .ok_or("Aggregate torrent size exceeds safe limit (16 TiB)")?;
+        }
         storage::validate(files.iter().map(|f| Path::new(&f.path))).map_err(|e| e.to_string())?;
         Ok(Metadata {
             info_hash: meta.info_hash.as_string(),
@@ -203,7 +211,7 @@ impl Desktop {
                 .name()
                 .map(|n| n.into_owned())
                 .unwrap_or_else(|| "Unnamed torrent".into()),
-            total_bytes: info.lengths().total_length(),
+            total_bytes,
             files,
         })
     }

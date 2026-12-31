@@ -16,19 +16,51 @@
 .bt-dialog {
   width: 620px;
 }
+.bt-tree-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+.bt-tree-tools {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.bt-tree-tools input[type="search"] {
+  flex: 1 1 140px;
+  min-width: 100px;
+}
+.bt-tree-tools select {
+  max-width: 120px;
+}
 .bt-dialog .bt-tree {
   height: clamp(110px, 27vh, 280px);
   overflow: auto;
   border: var(--line);
   background: var(--table);
-  padding: 4px;
+  padding: 2px 4px;
 }
 .bt-tree label.bt-file {
   display: flex;
   gap: 6px;
-  min-height: var(--row-h);
+  height: 22px;
+  min-height: 22px;
   align-items: center;
   padding: 0 5px;
+  box-sizing: border-box;
+}
+.bt-fold {
+  border: none;
+  background: transparent;
+  padding: 0;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .bt-file:hover {
   background: var(--bar);

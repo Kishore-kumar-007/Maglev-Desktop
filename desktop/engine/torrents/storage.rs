@@ -1,10 +1,26 @@
 //! Anchor every component before descending and give rqbit only pinned descriptors.
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
-    io::{self, Error},
+    io::{self, Error, Read},
     path::{Component, Path, PathBuf},
 };
+use serde::Serialize;
+
+pub(super) const MAX_TORRENT_FILES: usize = 16_384;
+pub(super) const MAX_PATH_LEN: usize = 1_024;
+pub(super) const MAX_PATH_DEPTH: usize = 32;
+pub(super) const MAX_AGGREGATE_PATH_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_TOTAL_PAYLOAD_BYTES: u64 = 16u64 << 40;
+const MAX_OWNERSHIP_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_DIR_CACHE: usize = 128;
+
+#[derive(Serialize)]
+struct OwnershipV2<'a> {
+    version: u32,
+    root: &'a Path,
+    entries: Vec<(&'a Path, String)>,
+}
 
 pub(super) fn component(s: &str) -> bool {
     let upper = s.split('.').next().unwrap_or("").trim_end().to_uppercase();
@@ -28,14 +44,28 @@ pub(super) fn component(s: &str) -> bool {
 pub(super) fn validate<'a>(paths: impl Iterator<Item = &'a Path>) -> io::Result<()> {
     let mut files = HashSet::new();
     let mut dirs = HashSet::new();
+    let mut agg_bytes = 0usize;
     for path in paths {
-        if path.as_os_str().is_empty() || path.as_os_str().len() > 1024 || files.len() >= 512 {
+        let len = path.as_os_str().len();
+        if len == 0 || len > MAX_PATH_LEN {
+            return Err(Error::other("Path exceeds safe length limit (1024 bytes)"));
+        }
+        if files.len() >= MAX_TORRENT_FILES {
             return Err(Error::other(
-                "Path or file count exceeds safe limit (512 files)",
+                "File count exceeds safe limit (16384 files)",
             ));
         }
-        let mut key = String::new();
+        agg_bytes = agg_bytes
+            .checked_add(len)
+            .filter(|&n| n <= MAX_AGGREGATE_PATH_BYTES)
+            .ok_or_else(|| Error::other("Aggregate path length exceeds safe limit (4 MiB)"))?;
+        let mut key = String::with_capacity(len + 1);
+        let mut depth = 0usize;
         for c in path.components() {
+            depth += 1;
+            if depth > MAX_PATH_DEPTH {
+                return Err(Error::other("Path depth exceeds safe limit (32 levels)"));
+            }
             let Component::Normal(n) = c else {
                 return Err(Error::other("Unsafe path"));
             };
@@ -159,6 +189,52 @@ fn identity(file: &File) -> io::Result<String> {
         ))
     }
 }
+struct DirCache {
+    root: Anchor,
+    dirs: HashMap<PathBuf, Anchor>,
+}
+impl DirCache {
+    fn new(root: &Path) -> io::Result<Self> {
+        Ok(Self {
+            root: Anchor::root(root)?,
+            dirs: HashMap::new(),
+        })
+    }
+    fn open_parent(&mut self, parent: &Path, create: bool) -> io::Result<PathBuf> {
+        if parent.as_os_str().is_empty() {
+            return Ok(self.root.path.clone());
+        }
+        if let Some(hit) = self.dirs.get(parent) {
+            return Ok(hit.path.clone());
+        }
+        if self.dirs.len() >= MAX_DIR_CACHE {
+            self.dirs.clear();
+        }
+        let mut a = Anchor {
+            path: self.root.path.clone(),
+            pins: Vec::new(),
+        };
+        for c in parent.iter() {
+            a.descend(c, create)?;
+        }
+        let dir_path = a.path.clone();
+        self.dirs.insert(parent.to_path_buf(), a);
+        Ok(dir_path)
+    }
+}
+fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let f = File::open(path)?;
+    let meta = f.metadata()?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err(Error::other("Ownership receipt exceeds safe limit"));
+    }
+    let mut out = Vec::with_capacity(meta.len().min(65_536) as usize);
+    f.take(limit + 1).read_to_end(&mut out)?;
+    if out.len() as u64 > limit {
+        return Err(Error::other("Ownership receipt exceeds safe limit"));
+    }
+    Ok(out)
+}
 pub(super) fn open(
     state: &Path,
     hash: &str,
@@ -173,8 +249,10 @@ pub(super) fn open(
             .map(|(p, _, _)| p.as_path()),
     )?;
     let receipt = state.join(format!("{hash}.ownership"));
-    let mut ids = vec![];
-    let mut handles = Vec::new();
+    let mut rels = Vec::with_capacity(paths.len());
+    let mut ids = Vec::with_capacity(paths.len());
+    let mut handles = Vec::with_capacity(paths.len());
+    let mut cache = DirCache::new(root)?;
     for (i, (path, pad, selected)) in paths.iter().enumerate() {
         if *pad {
             handles.push(None);
@@ -185,10 +263,8 @@ pub(super) fn open(
         } else {
             PathBuf::from(".maglev-parts").join(i.to_string())
         };
-        let mut a = Anchor::root(root)?;
-        for c in rel.parent().unwrap().iter() {
-            a.descend(c, !restore)?
-        }
+        let parent = rel.parent().unwrap_or_else(|| Path::new(""));
+        let dir_path = cache.open_parent(parent, !restore)?;
         let mut opts = OpenOptions::new();
         opts.read(true).write(true).create_new(!restore);
         #[cfg(unix)]
@@ -201,19 +277,97 @@ pub(super) fn open(
             use std::os::windows::fs::OpenOptionsExt;
             opts.share_mode(1).custom_flags(0x00200000);
         }
-        let f = opts.open(a.path.join(rel.file_name().unwrap()))?;
-        ids.push((root, rel, identity(&f)?));
+        let f = opts.open(dir_path.join(rel.file_name().unwrap()))?;
+        let id = identity(&f)?;
+        rels.push(rel);
+        ids.push(id);
         handles.push(Some(f));
     }
-    let bytes = serde_json::to_vec(&ids)?;
+    let v2 = OwnershipV2 {
+        version: 2,
+        root,
+        entries: rels.iter().zip(ids.iter()).map(|(r, id)| (r.as_path(), id.clone())).collect(),
+    };
+    let bytes = serde_json::to_vec(&v2)?;
+    if bytes.len() as u64 > MAX_OWNERSHIP_BYTES {
+        return Err(Error::other("Ownership receipt exceeds safe size limit"));
+    }
     if restore {
-        if fs::read(receipt)? != bytes {
+        let saved = read_bounded(&receipt, MAX_OWNERSHIP_BYTES)?;
+        let matches = if saved.first() == Some(&b'[') {
+            // Backward compatibility with legacy v1 ownership arrays: [(root, rel, id), ...]
+            let legacy: Vec<(&Path, PathBuf, String)> = rels
+                .iter()
+                .zip(ids.iter())
+                .map(|(r, id)| (root, r.clone(), id.clone()))
+                .collect();
+            serde_json::to_vec(&legacy).ok().is_some_and(|b| b == saved)
+        } else {
+            saved == bytes
+        };
+        if !matches {
             return Err(Error::other("Torrent files were replaced"));
         }
     } else {
         crate::meta::write_atomic(&receipt, &bytes)?
     }
     Ok(handles)
+}
+
+#[test]
+fn scalable_validation_and_receipts() {
+    let make = |n: usize| -> Vec<PathBuf> {
+        (0..n)
+            .map(|i| PathBuf::from(format!("dir_{}/item_{i:05}.bin", i / 100)))
+            .collect()
+    };
+    for count in [1, 512, 513, 1_000, 5_000, 10_000] {
+        let list = make(count);
+        validate(list.iter().map(PathBuf::as_path))
+            .unwrap_or_else(|e| panic!("count={count} failed: {e}"));
+    }
+    let over = make(MAX_TORRENT_FILES + 1);
+    assert!(validate(over.iter().map(PathBuf::as_path)).is_err());
+
+    let deep = PathBuf::from(
+        (0..=MAX_PATH_DEPTH)
+            .map(|i| format!("d{i}"))
+            .collect::<Vec<_>>()
+            .join("/"),
+    );
+    assert!(validate([deep.as_path()].into_iter()).is_err());
+
+    // Verify v2 receipt round-trip + legacy v1 compatibility at >512 files.
+    let base = std::env::temp_dir().join(format!(
+        "maglev-scale-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&base).unwrap();
+    let list: Vec<_> = make(1_000)
+        .into_iter()
+        .map(|p| (p, false, true))
+        .collect();
+    let opened = open(&base, "scale1k", &base, &list, false).unwrap();
+    assert_eq!(opened.len(), 1_000);
+    drop(opened);
+    let reopened = open(&base, "scale1k", &base, &list, true).unwrap();
+    assert_eq!(reopened.len(), 1_000);
+    drop(reopened);
+    let v2_bytes = fs::read(base.join("scale1k.ownership")).unwrap();
+    assert_eq!(v2_bytes.first(), Some(&b'{'));
+    // Legacy v1 receipt compatibility
+    let v1_path = vec![(PathBuf::from("legacy.bin"), false, true)];
+    let opened_v1 = open(&base, "v1test", &base, &v1_path, false).unwrap();
+    let id_v1 = identity(opened_v1[0].as_ref().unwrap()).unwrap();
+    drop(opened_v1);
+    let legacy = vec![(base.as_path(), PathBuf::from("legacy.bin"), id_v1)];
+    fs::write(base.join("v1test.ownership"), serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert_eq!(open(&base, "v1test", &base, &v1_path, true).unwrap().len(), 1);
+    fs::remove_dir_all(base).unwrap();
 }
 
 #[test]

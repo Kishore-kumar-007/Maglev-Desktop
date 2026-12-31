@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   torrentSource,
   torrentSelection,
+  torrentExtensions,
+  filterTorrentFiles,
+  invertTorrentSelection,
   progress,
   duration,
   bytes,
@@ -128,4 +131,18 @@ test("selection uses stable file indices, including gaps left by padding", () =>
   assert.equal(torrentSelection(files, [3]), 100);
   assert.equal(torrentSelection(files, [0, 3]), 120);
   assert.equal(torrentSelection(files, []), 0);
+});
+
+test("torrent file filtering, extension listing, and invert selection scale cleanly", () => {
+  const files = Array.from({ length: 10000 }, (_, i) => ({
+    index: i,
+    path: `dir_${Math.floor(i / 100)}/item_${i}.${i % 3 === 0 ? "bin" : "dat"}`,
+    length: 10,
+  }));
+  assert.deepEqual(torrentExtensions(files), [".dat", ".bin"]);
+  const filtered = filterTorrentFiles(files, "dir_42/", ".bin");
+  assert.ok(filtered.length > 0 && filtered.every((f) => f.path.startsWith("dir_42/") && f.path.endsWith(".bin")));
+  const inv = invertTorrentSelection([filtered[0].index], filtered);
+  assert.equal(inv.length, filtered.length - 1);
+  assert.ok(!inv.includes(filtered[0].index));
 });

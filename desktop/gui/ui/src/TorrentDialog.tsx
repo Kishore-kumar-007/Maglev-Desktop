@@ -1,7 +1,14 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { FolderOpen, File, Folder, X } from "lucide-react";
-import { bytes, pick, torrentSelection } from "./model";
+import { ChevronDown, ChevronRight, FolderOpen, File, Folder, X } from "lucide-react";
+import {
+  bytes,
+  filterTorrentFiles,
+  invertTorrentSelection,
+  pick,
+  torrentExtensions,
+  torrentSelection,
+} from "./model";
 
 export const call = <T = void,>(type: string, args: object = {}) =>
   invoke<T>("torrent", { request: { type, ...args } });
@@ -15,21 +22,53 @@ type Preview = {
     files: Entry[];
   };
 };
-type Tree = { folders: Map<string, Tree>; files: Entry[]; ids: number[] };
-const branch = (): Tree => ({ folders: new Map(), files: [], ids: [] });
-function tree(files: Entry[]) {
-  const root = branch();
+type Tree = { key: string; name: string; folders: Map<string, Tree>; files: Entry[]; ids: number[] };
+const TREE_ROW_PX = 22;
+const branch = (key: string, name: string): Tree => ({ key, name, folders: new Map(), files: [], ids: [] });
+function buildTree(files: Entry[]) {
+  const root = branch("", "");
   for (const f of files) {
     let node = root;
     node.ids.push(f.index);
-    for (const part of f.path.split(/[\\/]/).slice(0, -1)) {
-      if (!node.folders.has(part)) node.folders.set(part, branch());
-      node = node.folders.get(part)!;
+    const parts = f.path.split(/[\\/]/);
+    let prefix = "";
+    for (const part of parts.slice(0, -1)) {
+      prefix = prefix ? prefix + "/" + part : part;
+      let next = node.folders.get(part);
+      if (!next) {
+        next = branch(prefix, part);
+        node.folders.set(part, next);
+      }
+      node = next;
       node.ids.push(f.index);
     }
     node.files.push(f);
   }
   return root;
+}
+type FlatRow = {
+  key: string;
+  label: string;
+  depth: number;
+  ids: number[];
+  file?: Entry;
+  collapsed?: boolean;
+};
+function flattenTree(node: Tree, depth: number, collapsed: Set<string>, out: FlatRow[]) {
+  for (const child of node.folders.values()) {
+    const isClosed = collapsed.has(child.key);
+    out.push({ key: "d:" + child.key, label: child.name, depth, ids: child.ids, collapsed: isClosed });
+    if (!isClosed) flattenTree(child, depth + 1, collapsed, out);
+  }
+  for (const f of node.files) {
+    out.push({
+      key: "f:" + f.index,
+      label: f.path.split(/[\\/]/).pop() ?? f.path,
+      depth,
+      ids: [f.index],
+      file: f,
+    });
+  }
 }
 export function TreeView({
   files,
@@ -42,49 +81,170 @@ export function TreeView({
   update?: (v: number[]) => void;
   progress?: number[];
 }) {
-  const selected = new Set(chosen);
-  function row(label: string, ids: number[], file?: Entry) {
-    const count = ids.filter((i) => selected.has(i)).length;
-    return (
-      <label key={label} className="bt-file">
-        <input
-          type="checkbox"
-          disabled={!update}
-          checked={count === ids.length}
-          ref={(e) => {
-            if (e) e.indeterminate = count > 0 && count < ids.length;
-          }}
-          onChange={(e) => {
-            for (const id of ids)
-              e.target.checked ? selected.add(id) : selected.delete(id);
-            update?.([...selected]);
-          }}
-        />
-        {file ? <File /> : <Folder />}
-        <span title={label}>{label}</span>
-        <small>
-          {file
-            ? (progress ? bytes(progress[file.index] ?? 0) + " / " : "") +
-              bytes(file.length)
-            : count + " / " + ids.length}
-        </small>
-      </label>
-    );
+  const [query, setQuery] = useState("");
+  const [ext, setExt] = useState("");
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportH, setViewportH] = useState(240);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  const extensions = useMemo(() => torrentExtensions(files), [files]);
+  const filtered = useMemo(() => filterTorrentFiles(files, query, ext), [files, query, ext]);
+  const root = useMemo(() => buildTree(filtered), [filtered]);
+  const flat = useMemo(() => {
+    const out: FlatRow[] = [];
+    flattenTree(root, 0, collapsed, out);
+    return out;
+  }, [root, collapsed]);
+  const selected = useMemo(() => new Set(chosen), [chosen]);
+
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    setViewportH(el.clientHeight || 240);
+    const obs = new ResizeObserver(() => setViewportH(el.clientHeight || 240));
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  const showControls = Boolean(update) || files.length > 20;
+  const start = Math.max(0, Math.floor(scrollTop / TREE_ROW_PX) - 6);
+  const end = Math.min(flat.length, start + Math.ceil(viewportH / TREE_ROW_PX) + 12);
+  const slice = flat.slice(start, end);
+
+  function toggleDir(dirKey: string) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(dirKey)) next.delete(dirKey);
+      else next.add(dirKey);
+      return next;
+    });
   }
-  function render(node: Tree): React.ReactNode {
-    return (
-      <div>
-        {[...node.folders].map(([k, n]) => (
-          <div key={k}>
-            {row(k, n.ids)}
-            <div style={{ paddingLeft: 18 }}>{render(n)}</div>
-          </div>
-        ))}
-        {node.files.map((f) => row(f.path.split(/[\\/]/).pop()!, [f.index], f))}
+
+  return (
+    <div className="bt-tree-wrap">
+      {showControls && (
+        <div className="bt-tree-tools">
+          <input
+            type="search"
+            placeholder="Filter files…"
+            aria-label="Filter torrent files"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setScrollTop(0);
+              if (boxRef.current) boxRef.current.scrollTop = 0;
+            }}
+          />
+          {extensions.length > 0 && (
+            <select
+              aria-label="Filter by extension"
+              value={ext}
+              onChange={(e) => {
+                setExt(e.target.value);
+                setScrollTop(0);
+                if (boxRef.current) boxRef.current.scrollTop = 0;
+              }}
+            >
+              <option value="">All types</option>
+              {extensions.map((x) => (
+                <option key={x} value={x}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          )}
+          {update && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = new Set(chosen);
+                  for (const f of filtered) next.add(f.index);
+                  update([...next]);
+                }}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const drop = new Set(filtered.map((f) => f.index));
+                  update(chosen.filter((id) => !drop.has(id)));
+                }}
+              >
+                None
+              </button>
+              <button
+                type="button"
+                onClick={() => update(invertTorrentSelection(chosen, filtered))}
+              >
+                Invert
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      <div
+        className="bt-tree"
+        ref={boxRef}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      >
+        <div style={{ height: start * TREE_ROW_PX }} />
+        {slice.map((item) => {
+          let count = 0;
+          for (const id of item.ids) if (selected.has(id)) count++;
+          const dirKey = item.file ? "" : item.key.slice(2);
+          return (
+            <label
+              key={item.key}
+              className="bt-file"
+              style={{ paddingLeft: 5 + item.depth * 16 }}
+            >
+              {!item.file && (
+                <button
+                  type="button"
+                  className="bt-fold"
+                  aria-label={item.collapsed ? "Expand folder" : "Collapse folder"}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    toggleDir(dirKey);
+                  }}
+                >
+                  {item.collapsed ? <ChevronRight /> : <ChevronDown />}
+                </button>
+              )}
+              <input
+                type="checkbox"
+                disabled={!update}
+                checked={item.ids.length > 0 && count === item.ids.length}
+                ref={(e) => {
+                  if (e) e.indeterminate = count > 0 && count < item.ids.length;
+                }}
+                onChange={(e) => {
+                  const next = new Set(chosen);
+                  for (const id of item.ids) {
+                    if (e.target.checked) next.add(id);
+                    else next.delete(id);
+                  }
+                  update?.([...next]);
+                }}
+              />
+              {item.file ? <File /> : <Folder />}
+              <span title={item.file?.path ?? dirKey}>{item.label}</span>
+              <small>
+                {item.file
+                  ? (progress ? bytes(progress[item.file.index] ?? 0) + " / " : "") +
+                    bytes(item.file.length)
+                  : count + " / " + item.ids.length}
+              </small>
+            </label>
+          );
+        })}
+        <div style={{ height: Math.max(0, (flat.length - end) * TREE_ROW_PX) }} />
       </div>
-    );
-  }
-  return <div className="bt-tree">{render(tree(files))}</div>;
+    </div>
+  );
 }
 
 export function TorrentDialog({
@@ -257,15 +417,6 @@ export function TorrentDialog({
                   {files.length} files · {bytes(preview.meta.total_bytes)}
                 </span>
                 <span>{bytes(available)} available</span>
-                <button
-                  type="button"
-                  onClick={() => select(files.map((f) => f.index))}
-                >
-                  All
-                </button>
-                <button type="button" onClick={() => select([])}>
-                  None
-                </button>
               </div>
               <TreeView files={files} chosen={ids} update={select} />
               <b>

@@ -399,3 +399,49 @@ export function torrentSelection(
   const selected = new Set(ids);
   return files.reduce((n, f) => n + (selected.has(f.index) ? f.length : 0), 0);
 }
+
+export function fileExt(path: string): string {
+  const name = path.split(/[\\/]/).pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return "";
+  return name.slice(dot).toLowerCase();
+}
+
+export function torrentExtensions(files: { path: string }[], limit = 24): string[] {
+  const counts = new Map<string, number>();
+  for (const f of files) {
+    const ext = fileExt(f.path);
+    if (ext && ext.length <= 12) counts.set(ext, (counts.get(ext) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([ext]) => ext);
+}
+
+export function filterTorrentFiles<T extends { path: string }>(
+  files: T[],
+  query: string,
+  ext: string,
+): T[] {
+  const q = query.trim().toLowerCase();
+  const wantExt = ext.trim().toLowerCase();
+  if (!q && !wantExt) return files;
+  return files.filter((f) => {
+    if (wantExt && fileExt(f.path) !== wantExt) return false;
+    if (q && !f.path.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+export function invertTorrentSelection(
+  chosen: number[],
+  targets: { index: number }[],
+): number[] {
+  const set = new Set(chosen);
+  for (const f of targets) {
+    if (set.has(f.index)) set.delete(f.index);
+    else set.add(f.index);
+  }
+  return [...set];
+}

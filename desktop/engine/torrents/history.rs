@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
 const MAX_META_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_JSON_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
