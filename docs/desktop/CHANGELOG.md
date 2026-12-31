@@ -1,5 +1,10 @@
 # Desktop changelog
 
+## Local development · MD-064 and MD-065
+
+- Added bounded TAR and gzip TAR reading, no-replace folder publication, linked-parent rejection, and extraction draining on shutdown.
+- Added package extraction overrides, completion gating, comments and default Add Links priority. Split and encrypted archives remain detection-only.
+
 ## Unreleased · desktop-dev (hosted verified at `74611ebb0`)
 
 - MD-063 (`7656f0872`, `74611ebb0`): hardened ZIP extraction (`ArchiveManager::subscribe()` live UI updates, promotion rollback, Zip64/forged-header bounds, `Ready -> Interrupted`, `0o600` state writes, 13 split `archives::tests::*`), mapped Unix `EMFILE` to an actionable message in torrent storage, fixed stale tracker input and `ToggleAltSpeed` guard, expanded required CI checks on both platforms, and added maintained repository-relative Windows QA R2B packager (`scripts/desktop/package-windows-qa.py`, `scripts/desktop/windows-qa/`). Hosted CI passed (`52985775788`, `52985775789`); consolidated R2B ZIP delivered; physical Windows 10 testing pending.

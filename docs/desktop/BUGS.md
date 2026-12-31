@@ -71,3 +71,5 @@ Five Windows 10 sessions on 44c67511a recorded zero A/B requests. No usable brow
 Retest initial bounds, maximize restoration, animation timing, intermittent clipboard access, inspection errors and active torrent restart. Paused offline metadata restoration was observed. This does not establish recovery of an active transfer. See MD-059 and MD-060.
 
 MD-059 · Experimental Windows profile persisted after hosted navigation on 622534f9c. Process-exit cleanup correction `95c940aaa` passed hosted Windows Server 2025 (`52975425484`: `waiting_for_browser_exit` → `browser_exited` → `profile_removed`, `exit: 0`, `profile_remaining: false`). Windows 10 launch, UI and active torrent restart physical retests remain open via R2.
+
+Archive follow-up · An interrupted multi-file merge can leave published files and empty directories. Review the destination before retry. No automatic deletion of stale staging directories. External concurrent replacement during rollback and non-native filesystems still need explicit coverage. Windows validation is deferred. D-004, D-005, D-006, D-008 and D-009 remain open.

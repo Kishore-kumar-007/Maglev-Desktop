@@ -61,4 +61,4 @@ In the locked finish step a successful check must supply a live handle matching 
 
 One Tauri process owns Desktop. A single watch subscription coalesces updates. Each authoritative snapshot is serialized under the session lock with increasing sequence, and commands and focus refresh use the same ordering. Only the source host is sent. Closing drains the HTTP manager. desktop.json contains preferences and a Rust catalog keyed by stable package IDs with job-ID membership. Legacy jobs remain independent. CLI doesn't need GUI metadata. Moves change membership only.
 
-MD-032 can add optional serde-defaulted extraction policy and destination fields to package metadata, plus job-ID overrides. Resolve file before package before global policy. Require verified complete sets, bounded isolated extraction with safe paths and no automatic execution. See ROADMAP. No extraction controls yet.
+The desktop-only ArchiveManager owns one blocking worker permit and watch-based progress. Package options live with stable IDs in the existing desktop.json catalog. Archive receipts in archives.json remain separate from HTTP completion. See [archive policies](ARCHIVES.md).

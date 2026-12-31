@@ -1,4 +1,4 @@
-# MD-064 · Codex writing desktop-dev · streaming TAR and ZIP publication tests passed. Next MD-065 package overrides.
+# MD-065 · Codex writing desktop-dev · package automation verified locally. Finish broad regressions and recovery.
 
 # desktop-dev · MD-063 hosted CI & R2B verified · writer released
 
