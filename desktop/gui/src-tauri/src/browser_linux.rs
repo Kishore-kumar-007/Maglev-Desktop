@@ -540,6 +540,8 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
         }
     });
     let prompt = review.clone();
+    let active_offer = pending.clone();
+    let active_row = review.downgrade();
     let offer = Rc::new(move |url: String| {
         if pending.borrow().is_some() {
             return;
@@ -621,9 +623,32 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     });
 
     let s = status.clone();
+    let owner = Rc::downgrade(state);
     view.connect_decide_policy(move |_, d, kind| {
+        if kind == PolicyDecisionType::NewWindowAction {
+            d.ignore();
+            if let Some(action) = d.downcast_ref::<NavigationPolicyDecision>()
+                .and_then(|n| n.navigation_action())
+            {
+                if action.is_user_gesture() && action.navigation_type() == NavigationType::LinkClicked {
+                    if let Some(uri) = action.request().and_then(|r| r.uri()).filter(|u| web(u).is_some()) {
+                        let weak = owner.clone();
+                        glib::idle_add_local_once(move || {
+                            if let Some(st) = weak.upgrade().filter(|st| st.tabs.n_pages() < MAX_TABS) {
+                                tab(&st, Some(uri.as_str()));
+                            }
+                        });
+                    }
+                }
+            }
+            return true;
+        }
         if kind != PolicyDecisionType::NewWindowAction {
             if let Some(n) = d.downcast_ref::<NavigationPolicyDecision>() {
+                active_offer.take();
+                if let Some(row) = active_row.upgrade() {
+                    row.hide();
+                }
                 if let Some(uri) = n
                     .navigation_action()
                     .and_then(|a| a.request())

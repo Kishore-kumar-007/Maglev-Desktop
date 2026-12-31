@@ -68,6 +68,9 @@ impl DownloadProvenance {
     /// Record a top-level `NavigationStarting` event (including redirects preserving `nav_id`).
     pub fn on_navigation_starting(&mut self, nav_id: u64, uri: &str, is_redirected: bool, now: Instant) {
         self.prune(now);
+        if !is_redirected {
+            self.clear();
+        }
         let tainted = is_redirected
             && self
                 .active_nav
@@ -197,6 +200,9 @@ impl DownloadProvenance {
         let Some(url) = web(uri) else {
             return ProvenanceVerdict::Refuse("Unsupported download address or scheme");
         };
+        if !self.active_nav.as_ref().is_some_and(|nav| nav.uri == uri) {
+            return ProvenanceVerdict::Refuse("Navigation no longer active");
+        }
         let mut indices: Vec<usize> = Vec::new();
         for (i, r) in self.responses.iter().enumerate() {
             if r.uri == uri {
@@ -307,6 +313,18 @@ mod tests {
             p.consume_for_download(p_end, None, t),
             ProvenanceVerdict::Refuse(_)
         ));
+    }
+
+    #[test]
+    fn replacement_navigation_invalidates_unclaimed_response() {
+        let mut p = DownloadProvenance::default();
+        let now = Instant::now();
+        let url = "https://example.org/download";
+        p.on_navigation_starting(1, url, false, now);
+        p.on_request_started(url, "GET", true, true, now);
+        p.on_response_received(url, "GET", 200, Some("attachment"), None, now);
+        p.on_navigation_starting(2, url, false, now);
+        assert!(matches!(p.consume_for_download(url, None, now), ProvenanceVerdict::Refuse(_)));
     }
 
     #[test]

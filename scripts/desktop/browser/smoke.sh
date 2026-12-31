@@ -231,6 +231,12 @@ visit(){
 visit ''
 wait_req 'GET /probe/absent '
 shot page
+# Explicit user link gets a managed tab. Scripted popups remain denied.
+click 565 146
+wait_req "GET /new-tab "
+! grep -q "GET /unexpected-popup " "$D/requests" || exit 1
+xdotool key ctrl+w
+visit ""
 # Local path refusal must not hit server.
 xdotool key ctrl+l
 xdotool type --delay 8 '/etc/passwd'

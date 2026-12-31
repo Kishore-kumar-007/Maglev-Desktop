@@ -86,7 +86,7 @@ class Site(BaseHTTPRequestHandler):
 <title>Local fixture</title>
 <style>body{font:16px sans-serif;margin:30px}a{display:inline-block;width:160px}</style>
 <a href="/sample">Sample download</a><a href="/next">Next page</a><a
- href="magnet:?xt=urn:btih:0123456789012345678901234567890123456789">Magnet</a>
+ href="magnet:?xt=urn:btih:0123456789012345678901234567890123456789">Magnet</a><a target="_blank" href="/new-tab">Open new tab</a>
 <h3>Loopback test</h3>
 <div><button style="width:160px" onclick="probe()">Test permission</button>
 <form style="display:inline" method="post" action="/post">

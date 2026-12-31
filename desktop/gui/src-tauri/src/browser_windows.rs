@@ -357,11 +357,11 @@ fn create_inprivate_controller(
     unsafe {
         env10
             .CreateCoreWebView2ControllerWithOptions(tab_hwnd, &opts, &handler)
-            .map_err(|_| "Cannot create InPrivate WebView2 controller")?;
+            .map_err(|e| format!("Cannot create InPrivate WebView2 controller ({:?})", e.code()))?;
     }
     webview2_com::wait_with_pump(rx)
         .map_err(|_| "InPrivate controller wait failed")?
-        .map_err(|_| "InPrivate controller creation failed".to_string())
+        .map_err(|e| format!("InPrivate controller creation failed ({:?})", e.code()))
 }
 
 fn get_window_text(hwnd: HWND) -> String {
@@ -1116,6 +1116,9 @@ fn harden_and_wire_tab(
                 let (Some(args), Some(t), Some(w)) = (args, tab_nav.upgrade(), win_nav.upgrade()) else {
                     return Ok(());
                 };
+                if t.pending_review_url.take().is_some() {
+                    w.layout();
+                }
                 let mut uri_p = PWSTR::null();
                 args.Uri(&mut uri_p)?;
                 let uri = take_pwstr(uri_p);

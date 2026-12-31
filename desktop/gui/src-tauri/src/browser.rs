@@ -62,12 +62,20 @@ pub fn supported() -> bool {
 }
 
 #[tauri::command]
-pub fn browse(window: tauri::WebviewWindow) -> Result<(), String> {
+pub async fn browse(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "main" {
         return Err("Trusted window required".into());
     }
     #[cfg(any(target_os = "linux", all(target_os = "windows", feature = "windows-browser-exp")))]
-    return native::open(window);
+    {
+        // Return from the IPC callback before starting the native controller on the UI thread.
+        let (send, recv) = tokio::sync::oneshot::channel();
+        let host = window.clone();
+        window.run_on_main_thread(move || {
+            let _ = send.send(native::open(host));
+        }).map_err(|_| "Cannot schedule browser startup")?;
+        return recv.await.map_err(|_| "Browser startup interrupted")?;
+    }
     #[cfg(not(any(target_os = "linux", all(target_os = "windows", feature = "windows-browser-exp"))))]
     Err("Isolated browsing unavailable".into())
 }
@@ -137,7 +145,7 @@ pub(crate) fn review_banner_text(url: &str) -> Option<String> {
         && url.len() <= 8192
         && !url.chars().any(char::is_control)
     {
-        "Magnet link".into()
+        format!("Magnet · {}", crate::Desktop::magnet_hash(url).ok()?)
     } else {
         return None;
     };
@@ -201,6 +209,9 @@ mod tests {
             review_banner_text("https://example.org/dl?secret=1"),
             Some("https://example.org · URL only, no cookies · Keeps browser open".into())
         );
+        let hash = "0123456789012345678901234567890123456789";
+        let banner = review_banner_text(&format!("magnet:?xt=urn:btih:{hash}&dn=private")).unwrap();
+        assert!(banner.contains(hash) && !banner.contains("private"));
         assert!(review_banner_text("file:///etc/passwd").is_none());
         assert_eq!(sanitize_title("Hi\u{202e}there\n!"), "Hithere!");
     }

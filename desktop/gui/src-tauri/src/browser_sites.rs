@@ -1,7 +1,7 @@
 //! Cross-platform private persistence and policy helpers for browser preferences and sites.
 //! Browser views never receive this store or its filesystem path.
 use super::filters::{is_host_excepted, normalize_exception_host, MAX_CUSTOM_RULES, MAX_EXCEPTIONS};
-use super::input::{validate_custom_template, SearchEngine};
+use super::input::{url_has_sensitive_query, validate_custom_template, SearchEngine};
 use super::web;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -47,7 +47,26 @@ impl Default for Library {
 
 pub fn clean_bookmark(raw: &str) -> Option<String> {
     let mut u = web(raw)?;
+    // Only preserve bounded pagination and presentation options. Free-form
+    // search, identifiers, signatures and unknown keys stay out of storage.
+    let mut kept = Vec::new();
+    if !url_has_sensitive_query(raw) {
+        for (key, value) in u.query_pairs() {
+            let safe = match key.as_ref() {
+                "page" => value.len() <= 5 && value.parse::<u16>().is_ok_and(|n| n > 0),
+                "order" => matches!(value.as_ref(), "asc" | "desc"),
+                "view" => matches!(value.as_ref(), "list" | "grid"),
+                _ => false,
+            };
+            if safe && !kept.iter().any(|(k, _)| k == &key) {
+                kept.push((key.into_owned(), value.into_owned()));
+            }
+        }
+    }
     u.set_query(None);
+    if !kept.is_empty() {
+        u.query_pairs_mut().extend_pairs(kept);
+    }
     u.set_fragment(None);
     (u.as_str().len() <= 2048).then(|| u.to_string())
 }
@@ -347,6 +366,9 @@ mod tests {
         let raw = "https://example.org/file?secret=123#private";
         assert!(!lib.visit(raw));
         assert_eq!(clean_bookmark(raw).unwrap(), "https://example.org/file");
+        assert_eq!(clean_bookmark("https://example.org/?page=3&view=grid&q=private#id").unwrap(),
+                   "https://example.org/?page=3&view=grid");
+        assert_eq!(clean_bookmark("https://example.org/?page=3&token=x").unwrap(), "https://example.org/");
         lib.remember = true;
         assert!(lib.visit(raw));
         assert!(!lib.visit(raw));
