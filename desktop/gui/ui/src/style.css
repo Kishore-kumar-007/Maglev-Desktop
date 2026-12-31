@@ -197,6 +197,19 @@ aside nav {
   border-left: var(--line);
   margin: 0 3px;
 }
+.status-limit {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text);
+  font: inherit;
+  padding: 0 5px;
+  height: 18px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.status-limit:hover {
+  border-color: var(--accent);
+}
 .toolbar button {
   padding: 2px 5px;
   color: var(--text);

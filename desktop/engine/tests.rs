@@ -1753,3 +1753,111 @@ async fn torrent_saved_history_visible_before_session_init() {
     drop(seeder);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn global_http_limit_throttles_aggregate_and_updates_live() {
+    let (root, state, out) = temp_pair("http-bw");
+
+    // Serve two 600 KiB files over loopback HTTP (1,200 KiB total).
+    let payload = vec![0x5Au8; 600 * 1024];
+    let body = Arc::new(payload);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn({
+        let body = body.clone();
+        async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let body = body.clone();
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let mut buf = [0u8; 2048];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let is_head = req.starts_with("HEAD ");
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: none\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = sock.write_all(hdr.as_bytes()).await;
+                    if !is_head {
+                        let _ = sock.write_all(&body).await;
+                    }
+                    let _ = sock.shutdown().await;
+                });
+            }
+        }
+    });
+
+    let cfg = DesktopConfig {
+        state_dir: Some(state.clone()),
+        limits: ConcurrencyLimits {
+            max_active: 2,
+            default_connections: 1,
+            max_global_connections: 4,
+            max_per_host_connections: 4,
+        },
+        ..DesktopConfig::default()
+    };
+    let db = Desktop::open_with_config(tokio::runtime::Handle::current(), cfg).unwrap();
+    assert_eq!(db.global_http_limit(), 0);
+    assert!(db.set_global_http_limit(5_000).is_err());
+    db.set_global_http_limit(400_000).unwrap();
+    assert_eq!(db.global_http_limit(), 400_000);
+    assert_eq!(db.snapshot().stats.global_http_down_bps, 400_000);
+
+    let start = Instant::now();
+    let id1 = db
+        .add_request(AddRequest {
+            url: format!("http://{addr}/one.bin"),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: None,
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    let id2 = db
+        .add_request(AddRequest {
+            url: format!("http://{addr}/two.bin"),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: None,
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    // Per-job limit validation & persistence check (without interfering with aggregate cap).
+    db.set_job_http_limit(&id1, 900_000).unwrap();
+    assert_eq!(db.info(&id1).unwrap().down_limit_bps, 900_000);
+    db.set_job_http_limit(&id1, 0).unwrap();
+
+    loop {
+        let j1 = db.info(&id1).unwrap();
+        let j2 = db.info(&id2).unwrap();
+        if j1.state == "finished" && j2.state == "finished" {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "throttled transfer timed out");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let elapsed = start.elapsed();
+    // 1,228,800 B at 400,000 B/s aggregate (~125 ms burst => ~50 kB initial) must take >= 2.2s.
+    assert!(
+        elapsed >= Duration::from_millis(2200),
+        "expected aggregate cap (~3.0s), finished in {:?}",
+        elapsed
+    );
+    // Remove limit live and verify stats update to unlimited.
+    db.set_global_http_limit(0).unwrap();
+    assert_eq!(db.snapshot().stats.global_http_down_bps, 0);
+    assert!(!db.torrents_initialized());
+
+    db.shutdown().await.unwrap();
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}

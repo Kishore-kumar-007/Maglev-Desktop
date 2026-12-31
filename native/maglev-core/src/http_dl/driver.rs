@@ -1683,6 +1683,8 @@ pub struct Downloads {
     handle: Handle,
     /// `None` for HTTP-only use. The session holds the global speed limiter shared with torrents.
     session: Option<Arc<Session>>,
+    /// Standalone aggregate HTTP limiter used only when `session` is `None` (`http_only` desktop mode).
+    http_limiter: Option<librqbit::limits::Limits>,
     session_dir: PathBuf,
     default_dir: PathBuf,
     inner: Mutex<Inner>,

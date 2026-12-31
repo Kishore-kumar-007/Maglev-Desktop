@@ -355,6 +355,39 @@ impl Desktop {
         Ok(())
     }
 
+    pub fn validate_http_bps(bps: u64) -> Result<()> {
+        if bps != 0 && !(16_000..=1_000_000_000).contains(&bps) {
+            return Err("HTTP speed limit must be 0 (unlimited) or 16 kB/s to 1000 MB/s".into());
+        }
+        Ok(())
+    }
+
+    /// Aggregate global HTTP download limit shared across all active HTTP jobs and segments.
+    /// Independent of torrent global limits.
+    pub fn set_global_http_limit(&self, bps: u64) -> Result<()> {
+        self.ensure_open()?;
+        Self::validate_http_bps(bps)?;
+        self.jobs.set_http_global_down_bps(bps);
+        self.publish(false);
+        Ok(())
+    }
+
+    pub fn global_http_limit(&self) -> u64 {
+        self.jobs.global_http_bps()
+    }
+
+    pub fn set_job_http_limit(&self, id: &str, bps: u64) -> Result<()> {
+        self.ensure_open()?;
+        Self::validate_http_bps(bps)?;
+        let updated = self.jobs.update(id, |rec, _| rec.down_limit_bps = bps);
+        if updated.is_none() {
+            return Err("Unknown download ID".into());
+        }
+        self.jobs.save();
+        self.publish(false);
+        Ok(())
+    }
+
     pub fn subscribe(&self) -> EventSubscription {
         self.hub.subscribe()
     }
@@ -375,6 +408,7 @@ impl Desktop {
         let mut queue_pos = 0usize;
         let mut stats = AggregateStats {
             total_jobs: recs.len(),
+            global_http_down_bps: jobs.global_http_bps(),
             shutting_down,
             ..AggregateStats::default()
         };
@@ -483,6 +517,7 @@ impl Desktop {
                 folder: r.folder.clone(),
                 destination_path,
                 url_display: display_url(&r.url),
+                down_limit_bps: r.down_limit_bps,
             });
         }
         stats.total_known_bytes = all_known.then_some(total_known);

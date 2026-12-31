@@ -923,14 +923,14 @@ impl Downloads {
             };
             // The global limit is the session's limiter, shared with torrents. A limit below one chunk
             // is served in pieces no larger than the limit itself (the burst can't be below the request).
-            if let (Some(session), Some(bps)) = (self.session.as_ref(), self.global_down_bps()) {
+            if let (Some(limiter), Some(bps)) = (self.download_limiter(), self.global_down_bps()) {
                 let step_max = bps.get().min(16 * 1024) as usize;
                 let waiting_since = Instant::now();
                 let mut left = chunk.len();
                 while left > 0 {
                     let n = left.min(step_max.max(1));
                     if let Some(nz) = NonZeroU32::new(n as u32) {
-                        let _ = session.ratelimits.prepare_for_download(nz).await;
+                        let _ = limiter.prepare_for_download(nz).await;
                     }
                     left -= n;
                 }

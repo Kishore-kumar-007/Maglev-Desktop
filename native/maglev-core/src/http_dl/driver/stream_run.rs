@@ -1206,14 +1206,14 @@ impl Downloads {
             let len = slice.len() as u64;
             clock.on_bytes(Instant::now(), len);
             // The session's limiter is shared with torrents (same code as `stream_body`).
-            if let (Some(session), Some(bps)) = (self.session.as_ref(), self.global_down_bps()) {
+            if let (Some(limiter), Some(bps)) = (self.download_limiter(), self.global_down_bps()) {
                 let step_max = bps.get().min(16 * 1024) as usize;
                 let waiting_since = Instant::now();
                 let mut left = slice.len();
                 while left > 0 {
                     let n = left.min(step_max.max(1));
                     if let Some(nz) = NonZeroU32::new(n as u32) {
-                        let _ = session.ratelimits.prepare_for_download(nz).await;
+                        let _ = limiter.prepare_for_download(nz).await;
                     }
                     left -= n;
                 }

@@ -22,6 +22,13 @@ export type Job = {
   notice?: string;
   paused_by?: string;
   queue_position?: number;
+  down_limit_bps?: number;
+};
+
+export type Bandwidth = {
+  http_down_bps: number;
+  alt_http_down_bps: number;
+  alt_enabled: boolean;
 };
 
 export type Limits = {
@@ -37,6 +44,7 @@ export type Prefs = {
   confirm: boolean;
   automatic: boolean;
   limits: Limits;
+  bandwidth?: Bandwidth;
 };
 
 export type Groups = Record<string, { name: string; folder: string }>;
@@ -182,6 +190,11 @@ export function bytes(n: number | null) {
     i++;
   }
   return n.toFixed(i ? 1 : 0) + " " + ["B", "kB", "MB", "GB", "TB"][i];
+}
+
+export function formatRateBps(bps: number | null | undefined): string {
+  if (!bps || bps <= 0) return "Unlimited";
+  return bytes(bps) + "/s";
 }
 
 export const duration = (s: number | null) =>

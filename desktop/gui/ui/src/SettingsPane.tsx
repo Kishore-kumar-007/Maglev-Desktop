@@ -1,14 +1,22 @@
 import { useEffect, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import {
+  Bandwidth,
   Density,
   Limits,
   Prefs,
   Send,
   densities,
+  formatRateBps,
   pick,
   themes,
 } from "./model";
+
+const emptyBw: Bandwidth = {
+  http_down_bps: 0,
+  alt_http_down_bps: 0,
+  alt_enabled: false,
+};
 
 export function SettingsPane({
   prefs,
@@ -98,6 +106,66 @@ export function SettingsPane({
               onChange={() => setP({ ...p, confirm: !p.confirm })}
             />
           </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Bandwidth (HTTP global · decimal SI)</legend>
+          {(() => {
+            const bw = p.bandwidth ?? emptyBw;
+            const effective =
+              bw.alt_enabled && bw.alt_http_down_bps > 0
+                ? bw.alt_http_down_bps
+                : bw.http_down_bps;
+            return (
+              <>
+                <label>
+                  Global HTTP download limit (kB/s)
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000000}
+                    value={Math.round(bw.http_down_bps / 1000)}
+                    onChange={(e) => {
+                      const k = Math.max(0, Math.round(Number(e.target.value) || 0));
+                      e.target.setCustomValidity(
+                        k > 0 && k < 16 ? "Minimum limit is 16 kB/s (0 = unlimited)" : "",
+                      );
+                      setP({ ...p, bandwidth: { ...bw, http_down_bps: k * 1000 } });
+                    }}
+                  />
+                </label>
+                <label>
+                  Temporary speed limit (kB/s)
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000000}
+                    value={Math.round(bw.alt_http_down_bps / 1000)}
+                    onChange={(e) => {
+                      const k = Math.max(0, Math.round(Number(e.target.value) || 0));
+                      e.target.setCustomValidity(
+                        k > 0 && k < 16 ? "Minimum limit is 16 kB/s (0 = unlimited)" : "",
+                      );
+                      setP({ ...p, bandwidth: { ...bw, alt_http_down_bps: k * 1000 } });
+                    }}
+                  />
+                </label>
+                <label>
+                  Use temporary speed limit
+                  <input
+                    type="checkbox"
+                    checked={bw.alt_enabled}
+                    onChange={() =>
+                      setP({ ...p, bandwidth: { ...bw, alt_enabled: !bw.alt_enabled } })
+                    }
+                  />
+                </label>
+                <small>
+                  Active HTTP cap: <b>{formatRateBps(effective)}</b> (aggregate across all HTTP jobs and segments; 1 MB/s = 1000 kB/s). Torrent download/upload caps are configured separately in Torrent preferences (not a combined HTTP+torrent cap).
+                </small>
+              </>
+            );
+          })()}
         </fieldset>
 
         <fieldset>

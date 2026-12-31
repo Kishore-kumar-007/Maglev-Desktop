@@ -85,9 +85,13 @@ impl Downloads {
         proxy: Option<String>,
         blocked: Vec<String>,
     ) -> Arc<Self> {
+        let http_limiter = session
+            .is_none()
+            .then(|| librqbit::limits::Limits::new(Default::default()));
         let me = Arc::new(Downloads {
             handle,
             session,
+            http_limiter,
             session_dir: session_dir.to_path_buf(),
             default_dir: default_dir.to_path_buf(),
             inner: Mutex::new(Inner::default()),
@@ -312,9 +316,30 @@ impl Downloads {
         self.pump();
     }
 
-    /// The session-wide download limit shared with torrents, if one is set.
+    /// Active download rate limiter: Android's shared session limiter, or the standalone HTTP limiter.
+    pub(super) fn download_limiter(&self) -> Option<&librqbit::limits::Limits> {
+        self.session
+            .as_ref()
+            .map(|s| &s.ratelimits)
+            .or(self.http_limiter.as_ref())
+    }
+
+    /// The session-wide or standalone global HTTP download limit, if one is set.
     pub(super) fn global_down_bps(&self) -> Option<NonZeroU32> {
-        self.session.as_ref().and_then(|s| s.ratelimits.get_download_bps())
+        self.download_limiter().and_then(|l| l.get_download_bps())
+    }
+
+    #[cfg(feature = "desktop-cli")]
+    pub(super) fn set_http_global_down_bps(&self, bps: u64) {
+        if let Some(lim) = self.http_limiter.as_ref() {
+            let nz = u32::try_from(bps).ok().and_then(NonZeroU32::new);
+            lim.set_download_bps(nz);
+        }
+    }
+
+    #[cfg(feature = "desktop-cli")]
+    pub(super) fn global_http_bps(&self) -> u64 {
+        self.global_down_bps().map(|n| u64::from(n.get())).unwrap_or(0)
     }
 
     pub(super) fn has_free_slot(&self, inner: &Inner) -> bool {

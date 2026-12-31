@@ -89,6 +89,8 @@ pub struct JobSnapshot {
     pub folder: String,
     pub destination_path: Option<String>,
     pub url_display: String,
+    #[serde(default)]
+    pub down_limit_bps: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -107,6 +109,8 @@ pub struct AggregateStats {
     pub total_downloaded: u64,
     pub total_known_bytes: Option<u64>,
     pub active_eta_secs: Option<u64>,
+    #[serde(default)]
+    pub global_http_down_bps: u64,
     pub shutting_down: bool,
 }
 

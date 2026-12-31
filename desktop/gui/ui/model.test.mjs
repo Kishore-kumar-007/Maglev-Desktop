@@ -9,6 +9,7 @@ import {
   progress,
   duration,
   bytes,
+  formatRateBps,
   can,
   compareJobs,
   computeOverview,
@@ -145,4 +146,11 @@ test("torrent file filtering, extension listing, and invert selection scale clea
   const inv = invertTorrentSelection([filtered[0].index], filtered);
   assert.equal(inv.length, filtered.length - 1);
   assert.ok(!inv.includes(filtered[0].index));
+});
+
+test("bandwidth rate formatting uses decimal SI units", () => {
+  assert.equal(formatRateBps(0), "Unlimited");
+  assert.equal(formatRateBps(null), "Unlimited");
+  assert.equal(formatRateBps(500_000), "500.0 kB/s");
+  assert.equal(formatRateBps(2_500_000), "2.5 MB/s");
 });

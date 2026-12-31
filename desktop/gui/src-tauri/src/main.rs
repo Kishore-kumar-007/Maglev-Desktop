@@ -19,6 +19,25 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Mutex;
 
+#[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+struct Bandwidth {
+    /// Aggregate global HTTP download limit in decimal B/s (0 = unlimited).
+    http_down_bps: u64,
+    /// Temporary alt-speed HTTP download limit in decimal B/s (0 = unlimited).
+    alt_http_down_bps: u64,
+    alt_enabled: bool,
+}
+impl Bandwidth {
+    fn effective_http_bps(&self) -> u64 {
+        if self.alt_enabled && self.alt_http_down_bps > 0 {
+            self.alt_http_down_bps
+        } else {
+            self.http_down_bps
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default)]
 struct Preferences {
@@ -27,6 +46,7 @@ struct Preferences {
     automatic: bool,
     confirm: bool,
     limits: ConcurrencyLimits,
+    bandwidth: Bandwidth,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -43,6 +63,7 @@ impl Default for Preferences {
             automatic: true,
             confirm: true,
             limits: Default::default(),
+            bandwidth: Default::default(),
         }
     }
 }
@@ -55,6 +76,8 @@ impl Preferences {
         {
             return Err("Choose a theme and absolute folder".into());
         }
+        Desktop::validate_http_bps(self.bandwidth.http_down_bps)?;
+        Desktop::validate_http_bps(self.bandwidth.alt_http_down_bps)?;
         Desktop::validate_limits(self.limits)
     }
 }
@@ -106,6 +129,10 @@ impl Session {
         if self.settings.prefs.limits != value.prefs.limits {
             self.engine.set_limits(value.prefs.limits)?
         }
+        if self.settings.prefs.bandwidth != value.prefs.bandwidth {
+            self.engine
+                .set_global_http_limit(value.prefs.bandwidth.effective_http_bps())?;
+        }
         self.settings = value;
         Ok(())
     }
@@ -141,6 +168,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
         }
     }
     engine.set_limits(settings.prefs.limits)?;
+    engine.set_global_http_limit(settings.prefs.bandwidth.effective_http_bps())?;
     let grabber = Arc::new(LinkGrabber::open(
         engine.state_dir(),
         tokio::runtime::Handle::current(),
@@ -214,6 +242,7 @@ enum Action {
         op: Op,
     },
     PauseAll,
+    ToggleAltSpeed,
     Preferences {
         prefs: Preferences,
     },
@@ -248,6 +277,7 @@ enum Op {
     Remove,
     Reveal,
     Priority(i32),
+    Limit(u64),
 }
 #[tauri::command]
 async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
@@ -331,6 +361,10 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
         Action::PauseAll => {
             d.pause_all().await?;
         }
+        Action::ToggleAltSpeed => {
+            settings.prefs.bandwidth.alt_enabled = !settings.prefs.bandwidth.alt_enabled;
+            s.save(settings)?;
+        }
         Action::Job { id, op } => match op {
             Op::Pause => {
                 d.pause(&id).await?;
@@ -342,6 +376,9 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
                     return Err("Invalid priority".into());
                 }
                 d.set_priority(&id, n)?;
+            }
+            Op::Limit(bps) => {
+                d.set_job_http_limit(&id, bps)?;
             }
             Op::Reveal => {
                 let folder = PathBuf::from(d.info(&id)?.folder);

@@ -48,6 +48,7 @@ import {
   densities,
   duration,
   bytes,
+  formatRateBps,
   fields,
   load,
   active,
@@ -1138,6 +1139,16 @@ function App() {
           </span>
         )}
         <em />
+        <button
+          type="button"
+          className="status-limit"
+          title="Toggle temporary HTTP speed limit (configure in Settings → Bandwidth)"
+          onClick={() => void send({ type: "toggle_alt_speed" }).catch((e) => warn(String(e)))}
+        >
+          {prefs?.bandwidth?.alt_enabled && (prefs.bandwidth.alt_http_down_bps || 0) > 0
+            ? `Alt cap: ${formatRateBps(stats.global_http_down_bps)}`
+            : `Cap: ${formatRateBps(stats.global_http_down_bps)}`}
+        </button>
         {overviewOpen ? (
           <span>
             {stats.paused_jobs} paused · {stats.finished_jobs} completed ·{" "}
