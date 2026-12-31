@@ -1,6 +1,8 @@
 # Desktop changelog
 
-## Unreleased · desktop-dev (local Phases 1–8 above `95c940aaa`)
+## Unreleased · desktop-dev (hosted verified at `74611ebb0`)
+
+- MD-063 (`7656f0872`, `74611ebb0`): hardened ZIP extraction (`ArchiveManager::subscribe()` live UI updates, promotion rollback, Zip64/forged-header bounds, `Ready -> Interrupted`, `0o600` state writes, 13 split `archives::tests::*`), mapped Unix `EMFILE` to an actionable message in torrent storage, fixed stale tracker input and `ToggleAltSpeed` guard, expanded required CI checks on both platforms, and added maintained repository-relative Windows QA R2B packager (`scripts/desktop/package-windows-qa.py`, `scripts/desktop/windows-qa/`). Hosted CI passed (`52985775788`, `52985775789`); consolidated R2B ZIP delivered; physical Windows 10 testing pending.
 
 - MD-061 (`a7749567b`, `ee2f9e1fe`): raised torrent safe file limit from `512` to `16,384` (compact v2 ownership receipts with v1 restore compatibility, `DirCache`, `16 TiB` cap, virtualized searchable `TreeView` with extension filter and `Invert`), added opt-in DHT & incoming TCP port (default OFF, zero UPnP), seeding duration limit, rate-limited manual reannounce, and tracker add/remove (refused on private torrents).
 - MD-062 (`992581cc1`): added standalone aggregate global HTTP download limiter (`http_only`, zero torrent networking), decimal SI `Settings → Bandwidth`, footer alt-speed toggle, and per-job HTTP limit API.

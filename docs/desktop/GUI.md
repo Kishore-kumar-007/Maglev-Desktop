@@ -60,8 +60,8 @@ Choose Add file or Magnet, inspect the tree, select files and choose an existing
 To reproduce offline QA run `python3 scripts/desktop/torrent-fixture.py` and leave it running. It prints the generated folder, loopback magnet and HTTP URL. Launch the built GUI with disposable MAGLEV_STATE_DIR and use an empty temporary parent. Use separate states for file and magnet transfers as both identify the same content.
 MD-045 Linux uses native GTK chrome in a modal child. Return closes all pages. Ctrl+L/T/W/Tab/R, Alt+Left/Right and Escape are scoped to it.
 
-## MD-061 / MD-062 / MD-032 local additions
+## MD-061 / MD-062 / MD-032 additions (hosted verified at `74611ebb0`)
 
-- **Bandwidth (`Settings → Bandwidth` & footer button):** aggregate global HTTP download limit (`0` or `16 kB/s–1000 MB/s`, decimal SI) plus temporary alt-speed toggle (`toggle_alt_speed`). Torrent global down/up caps remain separate in `Torrents → Preferences` (not a combined HTTP+torrent cap).
-- **Extraction (`Settings → Extraction` & `Inspector → Extraction`):** `auto_extract` defaults **OFF**, destination mode (`subfolder`/`beside`/`custom`), manual `Extract archive` / `Cancel extraction` / `Retry extraction`, independent from download completion. See [ARCHIVES.md](ARCHIVES.md).
-- **Torrents:** virtualized searchable file tree (`All`/`None`/`Invert`/extension filter), opt-in DHT/incoming port/seed duration in `Torrent preferences`, `Reannounce`, and non-private tracker add/remove in `Inspector → Trackers`.
+- **Bandwidth (`Settings → Bandwidth` & footer button):** aggregate global HTTP download limit (`0` or `16 kB/s–1000 MB/s`, decimal SI) plus temporary alt-speed toggle (`toggle_alt_speed`, warns when unset). Torrent global down/up caps remain separate in `Torrents → Preferences` (not a combined HTTP+torrent cap).
+- **Extraction (`Settings → Extraction` & `Inspector → Extraction`):** `auto_extract` defaults **OFF**, destination mode (`subfolder`/`beside`/`custom`), manual `Extract archive` / `Cancel extraction` / `Retry extraction`, live `ArchiveManager::subscribe()` updates while downloads are idle, independent from download completion. See [ARCHIVES.md](ARCHIVES.md).
+- **Torrents:** virtualized searchable file tree (`All`/`None`/`Invert`/extension filter, empty-filter state), opt-in DHT/incoming port/seed duration in `Torrent preferences`, `Reannounce`, and non-private tracker add/remove (clears input on selection switch; host-level removal tooltip) in `Inspector → Trackers`.
