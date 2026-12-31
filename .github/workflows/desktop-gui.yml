@@ -145,6 +145,7 @@ jobs:
           rm -rf "$pack" && mkdir -p "$pack"
           cp "$norm_bin" "$pack/maglev-desktop-windows-x86_64.exe"
           cp "$exp_bin" "$pack/$exp_name"
+          cp scripts/desktop/browser/startup.py "$pack/"
           cp scripts/desktop/browser/fixture.py "$pack/"
           cp scripts/desktop/browser/verify-windows-webview2.py "$pack/"
           cp scripts/desktop/browser/run-webview2-tests.ps1 "$pack/"
@@ -187,7 +188,7 @@ jobs:
             Add-Content -Path desktop-report.txt -Value ("pe_icon_present=" + ($null -ne $ico))
             if ($ico) { $ico.Dispose() }
           '
-          (cd "$pack" && sha256sum maglev-desktop-windows-x86_64.exe "$exp_name" fixture.py verify-windows-webview2.py run-webview2-tests.ps1 WINDOWS-CHECKLIST.md build.txt runtime-deps.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd "$pack" && sha256sum maglev-desktop-windows-x86_64.exe "$exp_name" startup.py fixture.py verify-windows-webview2.py run-webview2-tests.ps1 WINDOWS-CHECKLIST.md build.txt runtime-deps.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
       - name: Upload downloadable Windows WebView2 test bundle
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -196,6 +197,18 @@ jobs:
           path: windows-webview2-test/
           retention-days: 7
           if-no-files-found: error
+      - name: Native experimental startup (loopback only)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python -I windows-webview2-test/startup.py startup-report
+        timeout-minutes: 3
+      - name: Preserve startup evidence
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: startup-report-${{ github.sha }}-${{ github.run_attempt }}
+          path: startup-report/
+          retention-days: 7
       - name: Summarize GUI checks
         if: always() && hashFiles('desktop-report.txt') != ''
         run: |
