@@ -65,7 +65,7 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-056 | Hosted verified | Self-contained `desktop-windows-webview2-test-44c67511a86cfc0d3f79b0d8b283f1846610fa68-1` bundle (both normal & experimental `.exe`, `fixture.py`, `verify-windows-webview2.py`, `run-webview2-tests.ps1`, `WINDOWS-CHECKLIST.md`, `build.txt`, `runtime-deps.txt`, `SHA256SUMS` OK); `SELF_TEST_OK`; physical run pending |
 | MD-057 | Kit verified on Linux, physical pending | Windows launcher, embedded interpreter, automatic restarts and loopback QA transferred. Await manual results. |
 | MD-058 | Linux verified | Physical baseline recorded, local changes at 35d78fbd2. Windows retest MD-059 pending. |
-| MD-059 | Codex active desktop-dev, startup diagnostics and hosted R2 checks · Pending Windows retest | Build both Windows variants after review. Verify browser launch, isolated lifecycle, clipboard, numeric alignment and maximize restoration at 100% and 125%. |
+| MD-059 | Writer released · check 95c940aaa CI and finish R2 before physical retest | Build both Windows variants after review. Verify browser launch, isolated lifecycle, clipboard, numeric alignment and maximize restoration at 100% and 125%. |
 | MD-060 | Pending | Measure close and restart transitions and reproduce active torrent recovery with controlled peers on Windows. |
 | MD-061 | Future | Evaluate torrent metadata limits, opt-in discovery and inbound policy under private torrent constraints. |
 | MD-062 | Future | Evaluate exposing existing HTTP transfer rate controls and test aggregate limits across segments. |

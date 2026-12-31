@@ -1,7 +1,5 @@
-# MD-059 · Codex writing desktop-dev · trace startup, verify CI and R2 recovery
+# MD-059 · desktop-dev · writer released to Antigravity
 
-# MD-058 · desktop-dev · writer released
+Published source 95c940aaa120e8d2568ef85f0f1fdfdf1ca5b16c. This local receipt follows it. Latest independently verified external backup checkpoint-a8770bfb4. No R2 ZIP or MD-059 backup yet.
 
-Published 44c67511a remains unchanged. Local implementation 35d78fbd2 and QA checkpoint-a8770bfb4 verified by external isolated restore at a8770bfb40792f155b2a4c74dbfb81b5d1831a49. This receipt follows it. No Windows build included. See QA.md for test counts. No remote authorization.
-
-Next MD-059. Claim writer after checking status. Review the local changes before requesting hosted verification approval for both Windows builds. Do not reuse the old test ZIP for fixes. On Windows capture the launch error or persistent Opening state and repeat all runtime gates. Keep Windows browsing disabled by default. MD-060 covers transition timing and active torrent restart. Preserve D-004 safeguards and D-005/D-006 tracking.
+Next check [Desktop Rust 52975425419](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52975425419) and [Desktop GUI 52975425484](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/52975425484) at that exact SHA. Both in progress at transfer. First probe on 622534f9c reached navigation, failed cleanup. One corrective push used. Require browser_exited and profile_removed on retest. Validate both artifact manifests and the WebView2 bundle before packaging. Preserve R1. Keep Windows browsing experimental. No qualification yet.
