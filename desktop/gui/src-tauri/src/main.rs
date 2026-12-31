@@ -3,7 +3,7 @@ mod torrent;
 mod browser;
 use maglev_core::http_dl::driver::desktop::{
     archives::{ArchiveManager, ExtractPolicy},
-    catalog::Packages, linkgrabber::LinkGrabber, AddRequest, ConcurrencyLimits, Desktop, QueueMove,
+    catalog::{PackageOptions, Packages}, linkgrabber::LinkGrabber, AddRequest, ConcurrencyLimits, Desktop, QueueMove,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -115,6 +115,34 @@ struct Host {
 }
 
 impl Session {
+    fn auto_extract(&self) {
+        use maglev_core::http_dl::driver::desktop::archives::{is_supported_archive, classify_unsupported_archive};
+        let packages = &self.settings.packages;
+        let global = &self.settings.prefs.extraction;
+        if !global.auto_extract && !packages.groups.values().any(|g| g.options.automatic == Some(true)) {
+            return;
+        }
+        let snap = self.engine.snapshot();
+        let ready = |j: &maglev_core::http_dl::driver::desktop::JobSnapshot| {
+            j.state == "finished" && (!j.checked || j.verified)
+        };
+        let blocked: std::collections::HashSet<_> = snap.jobs.iter()
+            .filter(|j| !ready(j))
+            .filter_map(|j| packages.membership.get(&j.id)).collect();
+        let existing = self.archives.records();
+        for j in snap.jobs.into_iter().filter(ready) {
+            if existing.contains_key(&j.id) { continue; }
+            let complete = packages.membership.get(&j.id).is_none_or(|id| !blocked.contains(id));
+            let policy = packages.extraction(&j.id, global, complete);
+            if !policy.auto_extract { continue; }
+            let path = j.destination_path.map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(&j.folder).join(&j.name));
+            if is_supported_archive(&path) || classify_unsupported_archive(&path).is_some() {
+                let _ = self.archives.start_extract(j.id, path, &policy, &tokio::runtime::Handle::current());
+            }
+        }
+    }
+
     fn view(&mut self) -> Value {
         self.seq += 1;
         let mut snap = self.engine.snapshot();
@@ -222,36 +250,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
                 let h = app_dl.state::<Host>();
                 let mut guard = h.session.lock().await;
                 let Some(s) = guard.as_mut() else { break };
-                if s.settings.prefs.extraction.auto_extract {
-                    let existing = s.archives.records();
-                    let finished_jobs: Vec<_> = s
-                        .engine
-                        .snapshot()
-                        .jobs
-                        .into_iter()
-                        .filter(|j| {
-                            j.state == "finished"
-                                && (!j.checked || j.verified)
-                                && !existing.contains_key(&j.id)
-                        })
-                        .collect();
-                    for j in finished_jobs {
-                        let p = j
-                            .destination_path
-                            .map(PathBuf::from)
-                            .unwrap_or_else(|| PathBuf::from(&j.folder).join(&j.name));
-                        if maglev_core::http_dl::driver::desktop::archives::is_supported_archive(&p)
-                            || maglev_core::http_dl::driver::desktop::archives::classify_unsupported_archive(&p).is_some()
-                        {
-                            let _ = s.archives.start_extract(
-                                j.id,
-                                p,
-                                &s.settings.prefs.extraction,
-                                &tokio::runtime::Handle::current(),
-                            );
-                        }
-                    }
-                }
+                s.auto_extract();
                 let _ = app_dl.emit_to("main", "desktop-update", s.view());
             }
         }
@@ -302,6 +301,7 @@ enum Action {
         id: Option<String>,
         name: String,
         folder: String,
+        options: Option<PackageOptions>,
     },
     Dissolve {
         id: String,
@@ -345,8 +345,13 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
             settings.prefs = prefs;
             s.save(settings)?
         }
-        Action::Package { id, name, folder } => {
-            created = Some(settings.packages.put(id, name, folder)?);
+        Action::Package { id, name, folder, options } => {
+            let key = settings.packages.put(id, name, folder)?;
+            if let Some(options) = options {
+                options.validate()?;
+                settings.packages.groups.get_mut(&key).ok_or("Unknown package")?.options = options;
+            }
+            created = Some(key);
             s.save(settings)?
         }
         Action::Dissolve { id } => {
@@ -446,10 +451,11 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
                     .destination_path
                     .map(PathBuf::from)
                     .unwrap_or_else(|| PathBuf::from(&j.folder).join(&j.name));
+                let policy = settings.packages.extraction(&id, &settings.prefs.extraction, true);
                 s.archives.start_extract(
                     id,
                     path,
-                    &settings.prefs.extraction,
+                    &policy,
                     &tokio::runtime::Handle::current(),
                 )?;
             }

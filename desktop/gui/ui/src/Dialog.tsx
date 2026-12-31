@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ClipboardPaste, FolderOpen, X } from "lucide-react";
-import { View, Send, themes, pick, Limits } from "./model";
+import { View, Send, themes, pick, Limits, PackageOptions } from "./model";
 
 export type Box = {
   mode: "add" | "preferences" | "package" | "move" | "priority" | "confirm";
@@ -31,12 +31,15 @@ export function Dialog({
     prefs,
     packages: { groups },
   } = v.settings;
+  const [policy, configure] = useState<PackageOptions>(groups[id || ""]?.options ?? {
+    automatic: null, destination: "inherit", directory: "", wait_all: false, comment: "", priority: 0,
+  });
   const [p, set] = useState(prefs),
     [folder, dir] = useState(groups[id || ""]?.folder || prefs.folder),
     [name, rename] = useState(groups[id || ""]?.name || ""),
     [group, choose] = useState(id || ""),
     [urls, edit] = useState(""),
-    [priority, rank] = useState(0),
+    [priority, rank] = useState(mode === "add" ? policy.priority : 0),
     [hash, check] = useState(""),
     [connections, count] = useState(prefs.limits.default_connections),
     [start, when] = useState(prefs.automatic ? "start" : "paused"),
@@ -69,7 +72,7 @@ export function Dialog({
     try {
       if (settings)
         await send({ type: "preferences", prefs: { ...p, folder } });
-      if (mode === "package") await send({ type: "package", id, name, folder });
+      if (mode === "package") await send({ type: "package", id, name, folder, options: policy });
       if (mode === "move")
         await send({ type: "move", ids, package: group || null });
       if (mode === "priority" || mode === "confirm") {
@@ -237,6 +240,7 @@ export function Dialog({
                 onChange={(e) => {
                   const k = e.target.value;
                   choose(k);
+                  rank(groups[k]?.options?.priority ?? 0);
                   dir(groups[k]?.folder || prefs.folder);
                 }}
               >
@@ -257,6 +261,57 @@ export function Dialog({
             </label>
           )}
           {(mode === "add" || mode === "package") && path}
+          {mode === "package" && (
+            <>
+              <label>Comment
+                <input maxLength={256} value={policy.comment}
+                  onChange={(e) => configure({ ...policy, comment: e.target.value })} />
+              </label>
+              <label>Priority for new links
+                <input type="number" required min={-100} max={100} value={policy.priority}
+                  onChange={(e) => configure({ ...policy, priority: +e.target.value })} />
+              </label>
+              <label>Automatic extraction
+                <select value={String(policy.automatic)} onChange={(e) => configure({
+                  ...policy, automatic: e.target.value === "null" ? null : e.target.value === "true",
+                })}>
+                  <option value="null">Use global setting</option>
+                  <option value="true">Always on</option>
+                  <option value="false">Always off</option>
+                </select>
+              </label>
+              <label>Extract to
+                <select value={policy.destination} onChange={(e) => configure({
+                  ...policy, destination: e.target.value as PackageOptions["destination"],
+                })}>
+                  <option value="inherit">Use global destination</option>
+                  <option value="subfolder">Archive-named folder</option>
+                  <option value="beside">Beside archive</option>
+                  <option value="package">Package destination</option>
+                  <option value="custom">Custom folder</option>
+                </select>
+              </label>
+              {policy.destination === "custom" && (
+                <label>Extraction folder
+                  <span className="inline">
+                    <input required value={policy.directory}
+                      onChange={(e) => configure({ ...policy, directory: e.target.value })} />
+                    <button type="button" title="Choose extraction folder"
+                      onClick={() => pick().then((directory) => {
+                        if (directory) configure({ ...policy, directory });
+                      }).catch((e) => error(String(e)))}>
+                      <FolderOpen />
+                    </button>
+                  </span>
+                </label>
+              )}
+              <label>Wait for all package downloads
+                <input type="checkbox" checked={policy.wait_all}
+                  onChange={(e) => configure({ ...policy, wait_all: e.target.checked })} />
+              </label>
+              <small>Originals are kept. Conflicts stop extraction. Split archives require an external tool.</small>
+            </>
+          )}
           {(mode === "priority" || mode === "add") && (
             <label>
               Priority

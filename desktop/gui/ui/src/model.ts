@@ -90,7 +90,15 @@ export type Prefs = {
   extraction?: ExtractPolicy;
 };
 
-export type Groups = Record<string, { name: string; folder: string }>;
+export type PackageOptions = {
+  automatic: boolean | null;
+  destination: "inherit" | "beside" | "subfolder" | "package" | "custom";
+  directory: string;
+  wait_all: boolean;
+  comment: string;
+  priority: number;
+};
+export type Groups = Record<string, { name: string; folder: string; options?: PackageOptions }>;
 
 export type View = {
   seq: number;
