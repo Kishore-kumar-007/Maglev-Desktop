@@ -24,6 +24,9 @@ const MAX_PATH_LEN: usize = 1024;
 const MAX_COMPONENT_LEN: usize = 200;
 const MAX_PATH_DEPTH: usize = 32;
 const MAX_STATE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_HISTORY_RECORDS: usize = 10_000;
+const MAX_DIR_SCAN: usize = 20_000;
+const MAX_MESSAGE_BYTES: usize = 1024;
 const CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +73,21 @@ pub struct ExtractRecord {
     pub files_total: usize,
     pub message: Option<String>,
     pub updated_at: i64,
+    /// Basename of private staging folder while extracting; retained for manual review if interrupted.
+    #[serde(default)]
+    pub staging_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultipartManifest {
+    pub set_key: String,
+    pub family: String,
+    pub stem: String,
+    pub volumes: Vec<(u32, String, u64)>,
+    pub total_bytes: u64,
+    pub complete_names: bool,
+    pub missing_parts: Vec<u32>,
+    pub note: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +145,7 @@ pub fn detect_multipart(path: &Path) -> Option<MultipartInfo> {
     let mut parts_present = std::collections::BTreeSet::new();
     if let Some(parent) = path.parent() {
         if let Ok(rd) = fs::read_dir(parent) {
-            for ent in rd.flatten() {
+            for ent in rd.take(MAX_DIR_SCAN).flatten() {
                 let Some(en) = ent.file_name().to_str().map(str::to_owned) else {
                     continue;
                 };
@@ -156,6 +174,77 @@ pub fn detect_multipart(path: &Path) -> Option<MultipartInfo> {
         missing_parts,
         parts_present,
         note: "Filename patterns alone do not guarantee archive completeness.".into(),
+    })
+}
+
+/// Bounded read-only volume manifest validator (MD-067 foundation).
+/// Verifies regular non-symlink files, sequential volume numbering, bounded counts,
+/// and aggregate payload limits without decoding or mutating archive files.
+pub fn validate_multipart_set(path: &Path) -> Result<MultipartManifest> {
+    let mp = detect_multipart(path).ok_or("Not a recognized multipart archive member")?;
+    if mp.part_number > MAX_ENTRIES as u32 {
+        return Err("Volume number exceeds the 10,000 part limit.".into());
+    }
+    let parent = path
+        .parent()
+        .ok_or("Multipart archive has no parent directory")?;
+    let mut found: BTreeMap<u32, (String, u64)> = BTreeMap::new();
+    let mut total_bytes = 0u64;
+    let rd = fs::read_dir(parent).map_err(|e| format!("Cannot inspect archive folder: {e}"))?;
+    for (seen, entry) in rd.enumerate() {
+        if seen >= MAX_DIR_SCAN {
+            return Err(format!("Directory exceeds safe scan limit ({MAX_DIR_SCAN} entries)"));
+        }
+        let ent = entry.map_err(|e| format!("Cannot read directory entry: {e}"))?;
+        let Some(name) = ent.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Some(num) = match_multipart_member(&name, &mp.stem, &mp.family) else {
+            continue;
+        };
+        if num > MAX_ENTRIES as u32 {
+            return Err("Volume number exceeds the 10,000 part limit.".into());
+        }
+        if found.contains_key(&num) {
+            return Err(format!("Duplicate volume number {num} detected for {}", mp.stem));
+        }
+        let meta = fs::symlink_metadata(ent.path())
+            .map_err(|e| format!("Cannot stat volume {name}: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("Volume {name} is not a regular file (links refused)"));
+        }
+        let len = meta.len();
+        if len == 0 {
+            return Err(format!("Volume {name} is empty"));
+        }
+        total_bytes = total_bytes
+            .checked_add(len)
+            .filter(|&n| n <= MAX_TOTAL_BYTES)
+            .ok_or("Multipart set exceeds 16 GiB safety limit")?;
+        found.insert(num, (name, len));
+    }
+    if found.is_empty() {
+        return Err("No readable multipart volumes found".into());
+    }
+    let max_part = *found.keys().last().unwrap();
+    let missing_parts: Vec<u32> = (1..=max_part).filter(|n| !found.contains_key(n)).collect();
+    let mut complete_names = missing_parts.is_empty();
+    if mp.family == "spanned-zip" {
+        let has_zip = path.with_extension("zip").is_file() || path.with_extension("ZIP").is_file();
+        if !has_zip {
+            complete_names = false;
+        }
+    }
+    let volumes = found.into_iter().map(|(n, (name, len))| (n, name, len)).collect();
+    Ok(MultipartManifest {
+        set_key: format!("{}:{}", mp.family, mp.stem.to_ascii_lowercase()),
+        family: mp.family,
+        stem: mp.stem,
+        volumes,
+        total_bytes,
+        complete_names,
+        missing_parts,
+        note: "Manifest validation confirms filename/size bounds only; it does not authenticate or decode volumes.".into(),
     })
 }
 
@@ -639,6 +728,16 @@ pub fn extract_archive_sync(
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(u64, u64, usize, usize),
 ) -> std::result::Result<(u64, usize), (ExtractState, String)> {
+    extract_archive_with_stage(archive_path, dest_dir, cancel, &mut on_progress, &mut |_| {})
+}
+
+fn extract_archive_with_stage(
+    archive_path: &Path,
+    dest_dir: &Path,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(u64, u64, usize, usize),
+    on_stage: &mut impl FnMut(Option<String>),
+) -> std::result::Result<(u64, usize), (ExtractState, String)> {
     let meta = archive_path
         .symlink_metadata()
         .map_err(|e| (ExtractState::Failed, format!("Cannot access archive: {e}")))?;
@@ -699,7 +798,8 @@ pub fn extract_archive_sync(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let staging = pinned.join(format!(".maglev-extract-{}-{stamp}", std::process::id()));
+    let staging_name = format!(".maglev-extract-{}-{stamp}", std::process::id());
+    let staging = pinned.join(&staging_name);
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -708,6 +808,7 @@ pub fn extract_archive_sync(
     }
     builder.create(&staging)
         .map_err(|e| (ExtractState::Failed, format!("Cannot create staging folder: {e}")))?;
+    on_stage(Some(staging_name));
 
     let files_total = entries.iter().filter(|e| !e.is_dir).count();
     let mut extracted_bytes = 0u64;
@@ -720,7 +821,7 @@ pub fn extract_archive_sync(
     let outcome = (|| -> std::result::Result<(), (ExtractState, String)> {
         if let Some(compressed) = tar {
             extracted_bytes = tar_stream::stage(file.try_clone().map_err(|e| (ExtractState::Failed,e.to_string()))?, compressed, file_len, &staging, cancel,
-                &mut on_progress, &mut dirs, &mut staged_files)?;
+                on_progress, &mut dirs, &mut staged_files)?;
             files_done = staged_files.len();
         }
         for entry in &entries {
@@ -827,6 +928,7 @@ pub fn extract_archive_sync(
     })();
 
     if !moved { remove_staging(&staging); }
+    on_stage(None);
     outcome.map(|()| (extracted_bytes, files_done))
 }
 
@@ -872,40 +974,142 @@ pub struct ArchiveManager {
     state_dir: PathBuf,
     records: Arc<Mutex<BTreeMap<String, ExtractRecord>>>,
     cancels: Arc<Mutex<BTreeMap<String, Arc<AtomicBool>>>>,
+    /// Set when `archives.json` is corrupt, oversized, non-regular, or unreadable.
+    /// While set, mutations refuse to overwrite the existing file (fail closed).
+    history_error: Arc<Mutex<Option<String>>>,
     /// Strictly 1 concurrent extraction worker (conservative for 8 GB RAM laptops).
     gate: Arc<Semaphore>,
     changes: watch::Sender<u64>,
 }
 
+fn load_records_checked(path: &Path) -> (BTreeMap<String, ExtractRecord>, Option<String>) {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return (BTreeMap::new(), None),
+        Err(e) => {
+            return (
+                BTreeMap::new(),
+                Some(format!("Extraction history is inaccessible ({e}); existing file preserved.")),
+            );
+        }
+    };
+    if !meta.is_file() {
+        return (
+            BTreeMap::new(),
+            Some("Extraction history is not a regular file (link or folder); existing path preserved.".into()),
+        );
+    }
+    if meta.len() > MAX_STATE_BYTES {
+        return (
+            BTreeMap::new(),
+            Some("Extraction history exceeds 4 MiB safety limit; existing file preserved.".into()),
+        );
+    }
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            return (
+                BTreeMap::new(),
+                Some(format!("Cannot open extraction history ({e}); existing file preserved.")),
+            );
+        }
+    };
+    let mut bytes = Vec::with_capacity(meta.len().min(65_536) as usize);
+    if let Err(e) = file.take(MAX_STATE_BYTES + 1).read_to_end(&mut bytes) {
+        return (
+            BTreeMap::new(),
+            Some(format!("Cannot read extraction history ({e}); existing file preserved.")),
+        );
+    }
+    if bytes.len() as u64 > MAX_STATE_BYTES {
+        return (
+            BTreeMap::new(),
+            Some("Extraction history grew past 4 MiB safety limit; existing file preserved.".into()),
+        );
+    }
+    let parsed: BTreeMap<String, ExtractRecord> = match serde_json::from_slice(&bytes) {
+        Ok(m) => m,
+        Err(_) => {
+            return (
+                BTreeMap::new(),
+                Some("Extraction history JSON is corrupt; existing file preserved for review.".into()),
+            );
+        }
+    };
+    if parsed.len() > MAX_HISTORY_RECORDS {
+        return (
+            BTreeMap::new(),
+            Some(format!("Extraction history exceeds {MAX_HISTORY_RECORDS} records; existing file preserved.")),
+        );
+    }
+    for (k, r) in &parsed {
+        if k.is_empty()
+            || k != &r.job_id
+            || r.message.as_ref().is_some_and(|m| m.len() > MAX_MESSAGE_BYTES)
+        {
+            return (
+                BTreeMap::new(),
+                Some("Extraction history contains invalid record metadata; existing file preserved.".into()),
+            );
+        }
+    }
+    (parsed, None)
+}
+
+fn persist_map(
+    state_dir: &Path,
+    map: &BTreeMap<String, ExtractRecord>,
+    history_error: &Mutex<Option<String>>,
+) -> io::Result<()> {
+    if let Some(reason) = history_error.lock().as_deref() {
+        return Err(io::Error::other(reason.to_owned()));
+    }
+    let bytes = serde_json::to_vec(map).map_err(|e| io::Error::other(e.to_string()))?;
+    if bytes.len() as u64 > MAX_STATE_BYTES {
+        return Err(io::Error::other(
+            "Extraction history would exceed 4 MiB safety limit; existing history preserved.",
+        ));
+    }
+    write_private_atomic(&state_dir.join("archives.json"), &bytes)
+}
+
 impl ArchiveManager {
     pub fn open(state_dir: &Path) -> Self {
         let path = state_dir.join("archives.json");
-        let mut records: BTreeMap<String, ExtractRecord> = fs::metadata(&path)
-            .ok()
-            .filter(|m| m.is_file() && m.len() <= MAX_STATE_BYTES)
-            .and_then(|_| fs::read(&path).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let (mut records, load_err) = load_records_checked(&path);
         let mut dirty = false;
-        for r in records.values_mut() {
-            if matches!(r.state, ExtractState::Extracting | ExtractState::Ready) {
-                r.state = ExtractState::Interrupted;
-                r.message = Some("Interrupted by shutdown; retry extraction when ready.".into());
-                dirty = true;
+        if load_err.is_none() {
+            for r in records.values_mut() {
+                if matches!(r.state, ExtractState::Extracting | ExtractState::Ready) {
+                    r.state = ExtractState::Interrupted;
+                    r.message = Some(if let Some(stage) = r.staging_dir.as_deref() {
+                        format!("Interrupted by shutdown; private staging folder ({stage}) retained for review before retry.")
+                    } else {
+                        "Interrupted by shutdown; retry extraction when ready.".into()
+                    });
+                    dirty = true;
+                }
             }
         }
         let (changes, _) = watch::channel(0u64);
+        let history_error = Arc::new(Mutex::new(load_err));
         let mgr = Self {
             state_dir: state_dir.to_owned(),
             records: Arc::new(Mutex::new(records)),
             cancels: Default::default(),
+            history_error,
             gate: Arc::new(Semaphore::new(1)),
             changes,
         };
         if dirty {
-            mgr.persist();
+            // Leave Interrupted state in memory even if state_dir is temporarily read-only.
+            let _ = mgr.persist();
         }
         mgr
+    }
+
+    pub fn history_issue(&self) -> Option<String> {
+        self.history_error.lock().clone()
     }
 
     pub fn subscribe(&self) -> watch::Receiver<u64> {
@@ -916,11 +1120,9 @@ impl ArchiveManager {
         tx.send_modify(|n| *n = n.wrapping_add(1));
     }
 
-    fn persist(&self) {
+    fn persist(&self) -> io::Result<()> {
         let map = self.records.lock();
-        if let Ok(bytes) = serde_json::to_vec(&*map) {
-            let _ = write_private_atomic(&self.state_dir.join("archives.json"), &bytes);
-        }
+        persist_map(&self.state_dir, &map, &self.history_error)
     }
 
     pub fn records(&self) -> BTreeMap<String, ExtractRecord> {
@@ -959,6 +1161,9 @@ impl ArchiveManager {
         policy: &ExtractPolicy,
         rt: &tokio::runtime::Handle,
     ) -> Result<ExtractRecord> {
+        if let Some(reason) = self.history_issue() {
+            return Err(reason);
+        }
         if let Some(msg) = classify_unsupported_archive(&archive_path) {
             let state = if detect_multipart(&archive_path).is_some_and(|m| !m.missing_parts.is_empty()) {
                 ExtractState::WaitingForParts
@@ -976,9 +1181,23 @@ impl ArchiveManager {
                 files_total: 0,
                 message: Some(msg),
                 updated_at: now_secs(),
+                staging_dir: None,
             };
-            self.records.lock().insert(job_id, rec.clone());
-            self.persist();
+            let prev = {
+                let mut map = self.records.lock();
+                if !map.contains_key(&job_id) && map.len() >= MAX_HISTORY_RECORDS {
+                    return Err(format!("Extraction history reached {MAX_HISTORY_RECORDS} record limit."));
+                }
+                map.insert(job_id.clone(), rec.clone())
+            };
+            if let Err(e) = self.persist() {
+                let mut map = self.records.lock();
+                match prev {
+                    Some(old) => { map.insert(job_id, old); }
+                    None => { map.remove(&job_id); }
+                }
+                return Err(format!("Cannot save extraction history: {e}"));
+            }
             Self::bump(&self.changes);
             return Ok(rec);
         }
@@ -1005,13 +1224,30 @@ impl ArchiveManager {
             files_total: 0,
             message: None,
             updated_at: now_secs(),
+            staging_dir: None,
         };
-        self.records.lock().insert(job_id.clone(), initial.clone());
-        self.persist();
+        let prev = {
+            let mut map = self.records.lock();
+            if !map.contains_key(&job_id) && map.len() >= MAX_HISTORY_RECORDS {
+                self.cancels.lock().remove(&job_id);
+                return Err(format!("Extraction history reached {MAX_HISTORY_RECORDS} record limit."));
+            }
+            map.insert(job_id.clone(), initial.clone())
+        };
+        if let Err(e) = self.persist() {
+            let mut map = self.records.lock();
+            match prev {
+                Some(old) => { map.insert(job_id.clone(), old); }
+                None => { map.remove(&job_id); }
+            }
+            self.cancels.lock().remove(&job_id);
+            return Err(format!("Cannot save extraction history: {e}"));
+        }
         Self::bump(&self.changes);
 
         let records = self.records.clone();
         let cancels = self.cancels.clone();
+        let history_error = self.history_error.clone();
         let gate = self.gate.clone();
         let state_dir = self.state_dir.clone();
         let changes = self.changes.clone();
@@ -1029,11 +1265,10 @@ impl ArchiveManager {
                     if let Some(r) = map.get_mut(&job_id) {
                         r.state = ExtractState::Cancelled;
                         r.message = Some("Extraction cancelled before starting; archive preserved.".into());
+                        r.staging_dir = None;
                         r.updated_at = now_secs();
                     }
-                    if let Ok(bytes) = serde_json::to_vec(&*map) {
-                        let _ = write_private_atomic(&state_dir.join("archives.json"), &bytes);
-                    }
+                    let _ = persist_map(&state_dir, &map, &history_error);
                 }
                 cancels.lock().remove(&job_id);
                 Self::bump(&changes);
@@ -1045,29 +1280,42 @@ impl ArchiveManager {
                     r.state = ExtractState::Extracting;
                     r.updated_at = now_secs();
                 }
-                if let Ok(bytes) = serde_json::to_vec(&*map) {
-                    let _ = write_private_atomic(&state_dir.join("archives.json"), &bytes);
-                }
+                let _ = persist_map(&state_dir, &map, &history_error);
             }
             Self::bump(&changes);
             let job_key = job_id.clone();
             let recs_p = records.clone();
             let changes_p = changes.clone();
+            let state_dir_s = state_dir.clone();
+            let hist_err_s = history_error.clone();
             let res = tokio::task::spawn_blocking(move || {
                 let mut last_emit = Instant::now() - Duration::from_secs(1);
-                extract_archive_sync(&archive_path, &dest_dir, &cancel, |done, total, fd, ft| {
-                    if let Some(r) = recs_p.lock().get_mut(&job_key) {
-                        r.extracted_bytes = done;
-                        r.total_bytes = total;
-                        r.files_done = fd;
-                        r.files_total = ft;
-                        r.updated_at = now_secs();
-                    }
-                    if last_emit.elapsed() >= Duration::from_millis(250) {
-                        last_emit = Instant::now();
-                        Self::bump(&changes_p);
-                    }
-                })
+                extract_archive_with_stage(
+                    &archive_path,
+                    &dest_dir,
+                    &cancel,
+                    &mut |done, total, fd, ft| {
+                        if let Some(r) = recs_p.lock().get_mut(&job_key) {
+                            r.extracted_bytes = done;
+                            r.total_bytes = total;
+                            r.files_done = fd;
+                            r.files_total = ft;
+                            r.updated_at = now_secs();
+                        }
+                        if last_emit.elapsed() >= Duration::from_millis(250) {
+                            last_emit = Instant::now();
+                            Self::bump(&changes_p);
+                        }
+                    },
+                    &mut |stage_name| {
+                        let mut map = recs_p.lock();
+                        if let Some(r) = map.get_mut(&job_key) {
+                            r.staging_dir = stage_name;
+                            r.updated_at = now_secs();
+                        }
+                        let _ = persist_map(&state_dir_s, &map, &hist_err_s);
+                    },
+                )
             })
             .await;
 
@@ -1082,21 +1330,25 @@ impl ArchiveManager {
                             r.files_done = files;
                             r.files_total = files;
                             r.message = None;
+                            r.staging_dir = None;
                         }
                         Ok(Err((st, msg))) => {
                             r.state = st;
                             r.message = Some(msg);
+                            r.staging_dir = None;
                         }
                         Err(_) => {
                             r.state = ExtractState::Interrupted;
-                            r.message = Some("Extraction worker stopped unexpectedly.".into());
+                            r.message = Some(if let Some(stage) = r.staging_dir.as_deref() {
+                                format!("Extraction worker stopped unexpectedly; private staging folder ({stage}) retained for review.")
+                            } else {
+                                "Extraction worker stopped unexpectedly.".into()
+                            });
                         }
                     }
                     r.updated_at = now_secs();
                 }
-                if let Ok(bytes) = serde_json::to_vec(&*map) {
-                    let _ = write_private_atomic(&state_dir.join("archives.json"), &bytes);
-                }
+                let _ = persist_map(&state_dir, &map, &history_error);
             }
             cancels.lock().remove(&job_id);
             Self::bump(&changes);
@@ -1581,6 +1833,7 @@ mod tests {
             files_total: 1,
             message: None,
             updated_at: 0,
+            staging_dir: None,
         };
         write_private_atomic(
             &state.join("archives.json"),
@@ -1790,6 +2043,253 @@ mod tests {
         );
         assert!(!root.join("out").exists());
         assert!(!dst.join("first").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn history_corrupt_oversized_and_invalid_fail_closed() {
+        let root = temp_root("hist-bad");
+        let z = root.join("ok.zip");
+        fs::write(&z, build_zip(&[("a.txt", b"ok", 0, 0, REG)])).unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+
+        // 1. Corrupt JSON must fail closed and preserve exact original bytes.
+        let corrupt_state = root.join("corrupt");
+        fs::create_dir_all(&corrupt_state).unwrap();
+        let bad_bytes = b"{not-valid-json".to_vec();
+        fs::write(corrupt_state.join("archives.json"), &bad_bytes).unwrap();
+        let mgr = ArchiveManager::open(&corrupt_state);
+        assert!(mgr.history_issue().unwrap().contains("corrupt"));
+        assert!(mgr.records().is_empty());
+        assert!(mgr
+            .start_extract("j1".into(), z.clone(), &ExtractPolicy::default(), rt.handle())
+            .is_err());
+        assert_eq!(fs::read(corrupt_state.join("archives.json")).unwrap(), bad_bytes);
+
+        // 2. Oversized history (> MAX_STATE_BYTES) fails closed and preserves file.
+        let big_state = root.join("big");
+        fs::create_dir_all(&big_state).unwrap();
+        let big_file = big_state.join("archives.json");
+        let f = File::create(&big_file).unwrap();
+        f.set_len(MAX_STATE_BYTES + 1).unwrap();
+        drop(f);
+        let mgr_big = ArchiveManager::open(&big_state);
+        assert!(mgr_big.history_issue().unwrap().contains("4 MiB"));
+        assert!(mgr_big
+            .start_extract("j1".into(), z.clone(), &ExtractPolicy::default(), rt.handle())
+            .is_err());
+        assert_eq!(fs::metadata(&big_file).unwrap().len(), MAX_STATE_BYTES + 1);
+
+        // 3. Key mismatch invalidates history without overwriting it.
+        let mis_state = root.join("mismatch");
+        fs::create_dir_all(&mis_state).unwrap();
+        let mis_bytes = serde_json::to_vec(&BTreeMap::from([(
+            "key-a".to_string(),
+            ExtractRecord {
+                job_id: "key-b".into(),
+                archive_path: z.display().to_string(),
+                dest_dir: root.join("out").display().to_string(),
+                state: ExtractState::Completed,
+                extracted_bytes: 0,
+                total_bytes: 0,
+                files_done: 0,
+                files_total: 0,
+                message: None,
+                updated_at: 0,
+                staging_dir: None,
+            },
+        )]))
+        .unwrap();
+        fs::write(mis_state.join("archives.json"), &mis_bytes).unwrap();
+        let mgr_mis = ArchiveManager::open(&mis_state);
+        assert!(mgr_mis.history_issue().unwrap().contains("invalid record"));
+        assert!(mgr_mis
+            .start_extract("j1".into(), z.clone(), &ExtractPolicy::default(), rt.handle())
+            .is_err());
+        assert_eq!(fs::read(mis_state.join("archives.json")).unwrap(), mis_bytes);
+
+        // 4. Directory or symlink at archives.json fails closed.
+        let dir_state = root.join("dir");
+        fs::create_dir_all(dir_state.join("archives.json")).unwrap();
+        assert!(ArchiveManager::open(&dir_state).history_issue().is_some());
+        #[cfg(unix)]
+        {
+            let sym_state = root.join("sym");
+            fs::create_dir_all(&sym_state).unwrap();
+            let target = root.join("outside.json");
+            fs::write(&target, b"{}").unwrap();
+            std::os::unix::fs::symlink(&target, sym_state.join("archives.json")).unwrap();
+            let mgr_sym = ArchiveManager::open(&sym_state);
+            assert!(mgr_sym.history_issue().unwrap().contains("not a regular file"));
+            assert!(mgr_sym
+                .start_extract("j1".into(), z, &ExtractPolicy::default(), rt.handle())
+                .is_err());
+            assert_eq!(fs::read(&target).unwrap(), b"{}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn history_readonly_state_dir_surfaces_persist_error() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if unsafe { libc::geteuid() } == 0 {
+                return;
+            }
+            let root = temp_root("hist-ro");
+            let state = root.join("state");
+            fs::create_dir_all(&state).unwrap();
+            let z = root.join("ok.zip");
+            fs::write(&z, build_zip(&[("a.txt", b"ok", 0, 0, REG)])).unwrap();
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let mgr = ArchiveManager::open(&state);
+            fs::set_permissions(&state, fs::Permissions::from_mode(0o555)).unwrap();
+            let res = mgr.start_extract("j1".into(), z, &ExtractPolicy::default(), rt.handle());
+            fs::set_permissions(&state, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(res.unwrap_err().contains("Cannot save extraction history"));
+            assert!(mgr.records().is_empty());
+            assert!(mgr.cancels.lock().is_empty());
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn interrupted_promotion_into_existing_folder_rolls_back_and_preserves_unrelated() {
+        let root = temp_root("merge-rollback");
+        let dst = root.join("existing");
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(dst.join("unrelated.txt"), b"keep-unrelated").unwrap();
+        fs::write(dst.join("second.txt"), b"keep-existing-second").unwrap();
+        let src = root.join("merge.zip");
+        fs::write(
+            &src,
+            build_zip(&[
+                ("first.txt", b"new-first", 0, 0, REG),
+                ("second.txt", b"overwrite-attempt", 0, 0, REG),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            extract_archive_sync(&src, &dst, &AtomicBool::new(false), |_, _, _, _| {})
+                .unwrap_err()
+                .0,
+            ExtractState::Failed
+        );
+        assert!(!dst.join("first.txt").exists(), "rolled-back file must be removed");
+        assert_eq!(fs::read(dst.join("second.txt")).unwrap(), b"keep-existing-second");
+        assert_eq!(fs::read(dst.join("unrelated.txt")).unwrap(), b"keep-unrelated");
+        assert!(src.exists(), "source archive must be preserved");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stale_staging_ownership_retained_for_review_and_symlink_safe() {
+        let root = temp_root("stale-stage");
+        let state = root.join("state");
+        let parent = root.join("downloads");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&parent).unwrap();
+        let owned_stage = parent.join(".maglev-extract-1234-99");
+        let other_stage = parent.join(".maglev-extract-other-42");
+        fs::create_dir_all(&owned_stage).unwrap();
+        fs::create_dir_all(&other_stage).unwrap();
+        fs::write(owned_stage.join("partial.bin"), b"partial").unwrap();
+        fs::write(other_stage.join("foreign.bin"), b"foreign").unwrap();
+
+        let rec = ExtractRecord {
+            job_id: "j1".into(),
+            archive_path: parent.join("pack.zip").display().to_string(),
+            dest_dir: parent.join("pack").display().to_string(),
+            state: ExtractState::Extracting,
+            extracted_bytes: 7,
+            total_bytes: 100,
+            files_done: 0,
+            files_total: 1,
+            message: None,
+            updated_at: 0,
+            staging_dir: Some(".maglev-extract-1234-99".into()),
+        };
+        write_private_atomic(
+            &state.join("archives.json"),
+            &serde_json::to_vec(&BTreeMap::from([("j1".to_string(), rec)])).unwrap(),
+        )
+        .unwrap();
+
+        let mgr = ArchiveManager::open(&state);
+        let loaded = &mgr.records()["j1"];
+        assert_eq!(loaded.state, ExtractState::Interrupted);
+        assert!(loaded.message.as_deref().unwrap().contains(".maglev-extract-1234-99"));
+        assert!(owned_stage.join("partial.bin").is_file(), "never auto-delete stale staging");
+        assert!(other_stage.join("foreign.bin").is_file(), "never delete unrelated staging");
+
+        #[cfg(unix)]
+        {
+            let real = root.join("real-target");
+            fs::create_dir_all(&real).unwrap();
+            fs::write(real.join("keep.txt"), b"keep").unwrap();
+            let link = parent.join(".maglev-extract-sym");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            remove_staging(&link);
+            assert!(real.join("keep.txt").is_file(), "remove_staging must never follow symlinks");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn multipart_manifest_validation_bounds_and_dedup() {
+        let root = temp_root("mp-manifest");
+        let p1 = root.join("Bundle.part01.rar");
+        let p2 = root.join("Bundle.part02.rar");
+        fs::write(&p1, b"vol1").unwrap();
+        let m_inc = validate_multipart_set(&p1).unwrap();
+        // Single part alone has no gap in 1..=1 but is honestly noted as unauthenticated.
+        assert_eq!(m_inc.set_key, "rar:bundle");
+        assert_eq!(m_inc.total_bytes, 4);
+        assert!(m_inc.missing_parts.is_empty());
+
+        let p3 = root.join("Bundle.part03.rar");
+        fs::write(&p3, b"vol33").unwrap();
+        let m_gap = validate_multipart_set(&p1).unwrap();
+        assert!(!m_gap.complete_names);
+        assert_eq!(m_gap.missing_parts, vec![2]);
+        assert_eq!(m_gap.total_bytes, 9);
+
+        fs::write(&p2, b"vol22").unwrap();
+        let m_ok = validate_multipart_set(&p3).unwrap();
+        assert!(m_ok.complete_names);
+        assert_eq!(m_ok.set_key, "rar:bundle");
+        assert_eq!(m_ok.volumes.len(), 3);
+        assert_eq!(m_ok.total_bytes, 14);
+
+        // Empty volume is refused.
+        let e1 = root.join("Zero.7z.001");
+        fs::write(&e1, b"").unwrap();
+        assert!(validate_multipart_set(&e1).unwrap_err().contains("empty"));
+
+        // Spanned zip requires final .zip to mark complete_names.
+        let z01 = root.join("Disk.z01");
+        fs::write(&z01, b"abc").unwrap();
+        assert!(!validate_multipart_set(&z01).unwrap().complete_names);
+        fs::write(root.join("Disk.zip"), b"end").unwrap();
+        assert!(validate_multipart_set(&z01).unwrap().complete_names);
+
+        #[cfg(unix)]
+        {
+            let tgt = root.join("real.bin");
+            fs::write(&tgt, b"abc").unwrap();
+            let s1 = root.join("Link.7z.001");
+            std::os::unix::fs::symlink(&tgt, &s1).unwrap();
+            assert!(validate_multipart_set(&s1).unwrap_err().contains("not a regular file"));
+        }
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -159,6 +159,7 @@ impl Session {
             "settings": self.settings,
             "grab_count": self.grabber.count(),
             "extractions": self.archives.records(),
+            "extraction_error": self.archives.history_issue(),
         })
     }
     fn save(&mut self, value: Settings) -> Result<(), String> {

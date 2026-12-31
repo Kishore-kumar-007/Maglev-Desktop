@@ -1,5 +1,11 @@
 # Desktop changelog
 
+## Local development · MD-066 / MD-067 foundation / MD-068 spec
+
+- MD-066: fail-closed `archives.json` validation (`symlink_metadata`, bounded `4 MiB` read, `10,000` record cap, key/message checks, persist error rollback, GUI `extraction_error` alert), `staging_dir` ownership retention without auto-delete, `promote_no_replace` link-cleanup fix, `tar_stream` checked offset/padding math, 5 new deterministic recovery tests, encrypted-ZIP evaluation in `ARCHIVES.md` (deferred offline).
+- MD-067 foundation: bounded `validate_multipart_set()` manifest validator + test (multi-volume/7z/XZ decoding pending).
+- MD-068 spec: added `SCHEDULER.md` (in-process Tokio pump contract; no daemon/power ops).
+
 ## Local development · MD-064 and MD-065
 
 - Added bounded TAR and gzip TAR reading, no-replace folder publication, linked-parent rejection, and extraction draining on shutdown.

@@ -32,7 +32,17 @@ pub(super) fn promote_no_replace(src: &Path, dst: &Path) -> io::Result<()> {
     #[cfg(not(windows))]
     {
         fs::hard_link(src, dst)?;
-        fs::remove_file(src)
+        if let Err(e) = fs::remove_file(src) {
+            if let (Ok(sf), Ok(df)) = (File::open(src), File::open(dst)) {
+                if let (Ok(sid), Ok(did)) = (identity(&sf), identity(&df)) {
+                    if sid == did && !dst.is_symlink() {
+                        let _ = fs::remove_file(dst);
+                    }
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 }
 

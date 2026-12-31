@@ -1,7 +1,13 @@
-# desktop-dev · MD-065 local Linux checkpoint · writer released
+# desktop-dev · MD-066 local Linux verified · writer released
 
-Local application 53d0c1c57, plus docs and reusable scripts/desktop/archive-smoke.sh. Run scripts/desktop/workspace.sh to obtain the final receipt HEAD. Published 74611ebb0 unchanged. External source checkpoints checkpoint-dad32d3d3 and checkpoint-ffe24fb5b independently verified. Check for the final checkpoint named after HEAD before starting. No remote authorization.
+Resumed from `77fb35bb3` (verified `checkpoint-77fb35bb3`). Published `origin/desktop-dev` remains `74611ebb0` (no pushes, releases, or milestone tags). Run `scripts/desktop/workspace.sh` to see the exact local MD-066 commit SHA and verify the matching external checkpoint on the backup volume.
 
-Linux release checks in QA.md passed, including real delayed package activation, crash recovery and byte comparisons. ZIP, TAR, TGZ and TAR.GZ. One worker. No password entry, multipart assembly, 7z, XZ or scheduler. Forced termination leaves private staging for review. D-004, D-005, D-006, D-008 and D-009 remain open. Windows physical testing deferred. Keep R1/R2/R2B unchanged and Windows browsing disabled by default.
+Completed locally:
+- **MD-066:** Fail-closed `archives.json` recovery (corrupt/oversized/symlink/dir/key-mismatch/message bounds), persist error propagation & rollback, `staging_dir` ownership retention without auto-delete, `promote_no_replace` link-cleanup fix, `tar_stream` checked offset/padding math, GUI `extraction_error` alert in `Inspector → Extraction`, 5 new deterministic recovery tests, local `desktop-ci.yml` check expansion, encrypted-ZIP evaluation in [ARCHIVES.md](ARCHIVES.md) (deferred offline).
+- **MD-067 foundation:** bounded `validate_multipart_set()` + unit test (decoding pending).
+- **MD-068 spec:** [SCHEDULER.md](SCHEDULER.md) contract (in-process only, no daemon/power ops).
+- **Verified (Linux, `-j 2`):** `archives::`+`catalog::` `23/23`, `check.sh` (`1,275/1,275` core, `1,324/1,324` `desktop-cli`), Android check exit `0`, CLI `5/5`, `browser::` `17/17`, `model.test.mjs` `9/9`, Vite/TS build, release GUI + `scripts/desktop/archive-smoke.sh` (`202` exact files, `2` stable receipts, `shutdown 109 ms`), `test-backup.py`.
 
-Next MD-066. Read ARCHIVES.md. Start in desktop/engine/archives.rs with deterministic recovery tests for corrupt and oversized archives.json, inaccessible storage and interrupted promotion into an existing folder. Fail closed on uncertain history and preserve all source and unrelated files. Use two Cargo jobs. Verify the GUI workflow in Xvfb and checkpoint externally.
+Open: `D-004`, `D-005`, `D-006`, `D-008`, `D-009` (physical Windows 10 testing deferred; R1/R2/R2B untouched; Windows browsing disabled by default).
+
+Next: implement MD-068 pure-Rust scheduler evaluator + unit tests (or fetch/audit `zip` or `sevenz-rust2` once network/dependency approval is given for encrypted ZIP / MD-067 decoding), then verify via `check.sh`, `archive-smoke.sh`, and external checkpoint.

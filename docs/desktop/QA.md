@@ -589,3 +589,23 @@ MD-065 final Linux regression · implementation 53d0c1c57. Two-job locked script
 Run scripts/desktop/archive-smoke.sh from the checkout after building the release GUI. Second Xvfb trial held back field.tgz until lab.zip had downloaded. No extraction record or ZIP output before release. Verified package policy, expected SHA-256, 202 exact files and unchanged receipts after restart. Separately stopped only a disposable GUI process during staging of 4,096 × 8 KiB ZIP entries. Restart showed Interrupted. Source matched and no final lab folder existed. A private staging remnant remained. No password, real split decoding, simultaneous three-engine load, scheduler, hostile concurrent mutation, physical media or Windows test claimed.
 
 External source-only checkpoints dad32d3d3 and ffe24fb5b each passed creation and a separate archive/bundle restore verification. No milestone qualification.
+
+## MD-066 / MD-067 foundation / MD-068 spec (local Linux, no push)
+
+- **Hardening (`desktop/engine/archives.rs`, `publish.rs`, `tar_stream.rs`, `main.rs`, `model.ts`, `Inspector.tsx`):**
+  - Fail-closed `archives.json` loader (`symlink_metadata`, rejects symlinks/dirs/non-regular paths, bounded `take(MAX_STATE_BYTES + 1)` read, `MAX_HISTORY_RECORDS = 10_000`, non-empty matching `job_id` & `message <= 1,024` B checks). While `history_issue()` is set, `persist_map` and `start_extract` refuse to overwrite the existing file; GUI `Inspector → Extraction` surfaces `extraction_error`.
+  - `persist_map` checks serialized size `<= 4 MiB` and propagates write errors; `start_extract` rolls back in-memory record/cancel state if initial persist fails.
+  - `ExtractRecord.staging_dir` (`#[serde(default)]`) stores the private staging basename while active and clears on move/cleanup; `Interrupted` recovery names it for manual review without auto-deleting stale staging directories by filename alone; `remove_staging` refuses symlinks.
+  - Non-Linux `promote_no_replace` fallback removes newly linked `dst` (after matching identity check) if unlinking `src` fails. `tar_stream.rs` uses checked padding/offset math.
+  - Added bounded `validate_multipart_set()` (`MAX_DIR_SCAN = 20_000`, non-symlink regular files, non-zero sizes, unique sequential numbering, `16 GiB` cap, `spanned-zip` final `.zip` check, canonical dedup key) and expanded `.github/workflows/desktop-ci.yml` locally with the 5 new test names.
+  - Documented password-protected ZIP evaluation in [ARCHIVES.md](ARCHIVES.md) (deferred offline; no crypto crate fetched) and persistent scheduler contract in [SCHEDULER.md](SCHEDULER.md) (planned; zero daemon/power ops).
+- **Local verification (Linux, offline, locked, `-j 2`):**
+  - `archives::` + `catalog::`: **`23/23`** (`0.99s`, incl. corrupt/oversized/key-mismatch/dir/symlink fail-closed history, read-only `state_dir` persist error, interrupted promotion into existing folder rollback preserving unrelated files, stale staging ownership + symlink safety, bounded multipart manifest validation).
+  - `model.test.mjs`: **`9/9`** (`176.7 ms`); `tsc --noEmit && vite build`: exit `0` (`1.94s`).
+  - Release GUI `maglev-desktop` build: exit `0` (`2m32s`, `5` baseline core warnings).
+  - `scripts/desktop/archive-smoke.sh` (release GUI on Xvfb): **passed** (`202 exact files and two stable receipts`, `shutdown ms: 109`).
+  - `scripts/desktop/check.sh`: `cargo check exit 0`, core **`1,275/1,275`** (`48.53s`), `desktop-cli` **`1,324/1,324`** (`52.95s`).
+  - Android/JNI default `cargo check`: exit `0` (`5` baseline warnings).
+  - CLI unit tests (`--bin maglev`): **`5/5`** (`0.00s`); GUI `browser::`: **`17/17`** (`0.01s`).
+  - Workflow YAML valid (`YAML_OK`); `git diff --check` clean; privacy grep clean.
+- **Unverified / deferred:** Windows CI unrun for MD-064..MD-066; physical Windows 10 R2B testing intentionally deferred; encrypted ZIP decryption, multipart/7z/XZ/RAR decoding, and MD-068 runtime scheduler not implemented; `D-004`, `D-005`, `D-006`, `D-008`, `D-009` remain open.

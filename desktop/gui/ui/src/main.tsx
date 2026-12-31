@@ -1041,6 +1041,7 @@ function App() {
                 log={log}
                 comment={selected[0] ? comments[selected[0].id] || "" : ""}
                 extraction={selected[0] ? v?.extractions?.[selected[0].id] : undefined}
+                extractionError={v?.extraction_error}
                 send={send}
               />
             </div>

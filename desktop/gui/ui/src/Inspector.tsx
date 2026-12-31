@@ -18,6 +18,7 @@ export function Inspector({
   log,
   comment,
   extraction,
+  extractionError,
   send,
 }: {
   j?: Job;
@@ -25,6 +26,7 @@ export function Inspector({
   log: string[];
   comment: string;
   extraction?: ExtractRecord;
+  extractionError?: string | null;
   send: Send;
 }) {
   const [tab, set] = useState("Details"),
@@ -105,6 +107,11 @@ export function Inspector({
         </section>
       ) : tab === "Extraction" ? (
         <section>
+          {extractionError && (
+            <div className="note-line" role="alert">
+              <b>History protected:</b> {extractionError}
+            </div>
+          )}
           {extraction ? (
             <>
               <div>

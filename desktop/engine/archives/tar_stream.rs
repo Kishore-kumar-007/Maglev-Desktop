@@ -45,7 +45,13 @@ pub(super) fn stage(
         if size > MAX_SINGLE_FILE_BYTES {
             return Err(bad("Entry exceeds 4 GiB"));
         }
-        end = entry.raw_file_position() + size.next_multiple_of(512);
+        let padded = size
+            .checked_next_multiple_of(512)
+            .ok_or_else(|| bad("Entry size overflow"))?;
+        end = entry
+            .raw_file_position()
+            .checked_add(padded)
+            .ok_or_else(|| bad("Archive offset overflow"))?;
         if end > ceiling {
             return Err(bad("Stream size or compression ratio exceeds limit"));
         }

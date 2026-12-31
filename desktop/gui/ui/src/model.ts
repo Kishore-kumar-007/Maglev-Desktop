@@ -106,6 +106,7 @@ export type View = {
   created?: string;
   grab_count?: number;
   extractions?: Record<string, ExtractRecord>;
+  extraction_error?: string | null;
   stats: Record<string, number>;
   settings: {
     prefs: Prefs;
