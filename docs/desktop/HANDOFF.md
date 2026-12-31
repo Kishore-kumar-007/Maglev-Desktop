@@ -1,3 +1,4 @@
+# MD-058 Codex writing desktop-dev. Reconcile Windows evidence, verify fixes and backup.
 # MD-057 · desktop-dev · writer released
 
 Local harness 292c0ec7f follows 4aa3fc7fb. Published application 44c67511a unchanged. See QA.md. Windows-Live-Test and matching ZIP transferred with checksums. No remote changes.
@@ -13,3 +14,4 @@ Verified on `44c67511a`: `Desktop Rust` `52826033139` (`success`: Linux `1,275/1
 Default Windows browsing remains disabled (`windows-browser-exp` non-default). `D-004`, `D-005`, `D-006` stay open; `D-007` is hosted-verified.
 
 Next: on physical Windows 10/11 (unelevated, no Rust/VS needed), extract `desktop-windows-webview2-test-44c67511a86cfc0d3f79b0d8b283f1846610fa68-1` and run `powershell -ExecutionPolicy Bypass -File .\run-webview2-tests.ps1`, completing `WINDOWS-CHECKLIST.md` before enabling Windows browsing or qualifying `desktop-v0.4.0-alpha`.
+MD-058 local verification complete at 35d78fbd2. Preparing external recovery. Next MD-059.

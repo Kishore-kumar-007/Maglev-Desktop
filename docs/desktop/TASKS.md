@@ -64,3 +64,8 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-055 | Exp compiled, runtime pending | Native Win32/WebView2 host (`browser_windows.rs`, `2,186` lines, zero stubs) behind non-default `windows-browser-exp` compiles cleanly on `windows-2025` MSVC (`44c67511a`, `52826033207`, `15/15` tests, `pe_icon_present=True`, `hosted_webview2_runtime=158.0.4370.61`); zero new crates (`Cargo.lock` `+3` edges); physical Windows 10/11 runtime verification unrun |
 | MD-056 | Hosted verified | Self-contained `desktop-windows-webview2-test-44c67511a86cfc0d3f79b0d8b283f1846610fa68-1` bundle (both normal & experimental `.exe`, `fixture.py`, `verify-windows-webview2.py`, `run-webview2-tests.ps1`, `WINDOWS-CHECKLIST.md`, `build.txt`, `runtime-deps.txt`, `SHA256SUMS` OK); `SELF_TEST_OK`; physical run pending |
 | MD-057 | Kit verified on Linux, physical pending | Windows launcher, embedded interpreter, automatic restarts and loopback QA transferred. Await manual results. |
+| MD-058 | Linux verified | Physical baseline recorded, local changes at 35d78fbd2. Windows retest MD-059 pending. |
+| MD-059 | Pending Windows retest | Build both Windows variants after review. Verify browser launch, isolated lifecycle, clipboard, numeric alignment and maximize restoration at 100% and 125%. |
+| MD-060 | Pending | Measure close and restart transitions and reproduce active torrent recovery with controlled peers on Windows. |
+| MD-061 | Future | Evaluate torrent metadata limits, opt-in discovery and inbound policy under private torrent constraints. |
+| MD-062 | Future | Evaluate exposing existing HTTP transfer rate controls and test aggregate limits across segments. |

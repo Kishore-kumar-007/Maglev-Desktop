@@ -61,3 +61,11 @@ MD-053 reproduced the failure on run 2 of 2 with `MAGLEV_TRACE_EXPIRY=1` instrum
 Fix in `segments.rs`: after `SegEnd::Expired`, arm a one-shot lead probe on the next `run_parts` so the previously refused offset requests alone until its response headers arrive (holding sibling Wi-Fi and mobile spawns). A `206` clears `last_refusal`; a `404`/expiry fails alone with `moved=false`, tripping `part_reads` cleanly without starving working offsets. `MAX_PART_READS`, `last_refusal` cap, `part_reads`, `read_again`, and all existing assertions remain intact. Verified by deterministic tests (`a_segment_losing_concurrent_expiry_races_keeps_the_split` failed before fix, passed after; `a_refused_part_beside_a_working_sibling_still_falls_back_within_the_cap` fell back in 3 reads `<= 4`), `14/14` `share_tests`, `10/10` + `5/5` repeats, `1,275/1,275` core, and `1,298/1,298` desktop-cli.
 
 Hosted follow-up (`Desktop Rust` `52819661654` on `a22daa140`): Windows passed, Linux hit a timing race in the new `PartsExpireLosesRaces` fixture (`30 ms` yield fired `404` before sibling flush on busy runner). Widened the fixture yield in `98249297a` (`150 ms` / `400 ms`, no production or assertion changes). Re-verified on both Ubuntu 24.04 (`1,275/1,275`, `1,298/1,298`) and Windows Server 2025 MSVC (`1,260/1,260`, `1,283/1,283`) in `Desktop Rust` `52826033139` (`44c67511a`).
+
+## D-008 · Open · Experimental Windows browser launch
+
+Five Windows 10 sessions on 44c67511a recorded zero A/B requests. No usable browser window was observed. One profile was still present at an exit check. Local startup scheduling and error visibility changes require a fresh Windows build and physical validation. Normal Windows browsing remains disabled. See MD-059.
+
+## D-009 · Open · Windows interaction and recovery
+
+Retest initial bounds, maximize restoration, animation timing, intermittent clipboard access, inspection errors and active torrent restart. Paused offline metadata restoration was observed. This does not establish recovery of an active transfer. See MD-059 and MD-060.
