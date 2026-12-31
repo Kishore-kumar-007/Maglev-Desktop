@@ -1,0 +1,30 @@
+MAGLEV DESKTOP - WINDOWS LIVE TEST R2B
+=======================================
+
+Important safety rules:
+- Extract the ENTIRE ZIP to a normal local folder (for example C:\Maglev-R2B).
+  Do not run scripts from inside the ZIP viewer.
+- Use a clean Windows standard (non-Administrator) account.
+- Close other Maglev Desktop windows before starting.
+- Windows browsing stays DISABLED by default in the normal executable.
+  Only mode 3 (and automatic mode 2) launches the experimental WebView2 binary.
+- All automated HTTP/torrent/archive fixtures use loopback (127.0.0.1) only.
+  No public torrent swarms, no firewall edits, no registry/policy changes,
+  and no Administrator elevation are required or performed.
+- Each run writes its own timestamped folder inside Results\ so a failure in
+  one mode never overwrites or removes earlier test results.
+
+Recommended order:
+1. Run 1 (Prerequisites & integrity).
+2. Run 2 (Automatic WebView2 startup probe, hands-off up to 95 seconds).
+3. Run 3 (Interactive experimental WebView2 A/B test) even if mode 2 fails.
+4. Run 4 (Normal GUI regression).
+5. Run 5 (HTTP download, pause, resume, restart recovery).
+6. Run 6 (Torrent history restoration & 513-file tree preview).
+7. Run 7 (Bandwidth limits: Unlimited / 100 kB/s / 500 kB/s / 1 MB/s / alt).
+8. Run 8 (Archive extraction: valid, empty, corrupt, encrypted, traversal).
+9. Run 9 (Extended manual UI checklist & notes template).
+10. Run 10 (Collect and export sanitized R2B-*.zip).
+
+Review the exported ZIP and add your sanitized manual observations separately.
+Do not share personal download folders, browsing URLs, or account details.
