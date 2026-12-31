@@ -143,17 +143,19 @@ if [[ $mode == --torrent ]]; then
   trap 'kill "$pid" "$server" "$peer" 2>/dev/null || true' EXIT
   for _ in {1..50}; do [[ -s "$D/torrent" ]] && break; sleep 0.1; done
   click 313 49
-  click 550 18
+  click 580 18
+  sleep 0.5
   shot preferences
-  click 806 529
+  xdotool key Escape
+  sleep 0.3
   click 121 18
   click 681 360
   xdotool type --delay 9 "$(sed -n '2p' "$D/torrent")"
   click 918 440
   sleep 2
   shot preview
-  click 547 586
-  click 933 628
+  click 545 596
+  click 934 637
   sleep 2
   shot active
   click 424 48

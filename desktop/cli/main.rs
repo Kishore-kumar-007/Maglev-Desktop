@@ -1048,6 +1048,7 @@ mod tests {
             folder: ".".into(),
             destination_path: None,
             url_display: "https://example.com/watch".into(),
+            down_limit_bps: 0,
         };
         let line = format_job_line(&web);
         let err = terminal_error_message(&web);
