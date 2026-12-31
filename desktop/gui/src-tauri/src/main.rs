@@ -701,7 +701,7 @@ fn main() {
                                 }
                             }
                             s.grabber.cancel_all();
-                            s.archives.cancel_all();
+                            s.archives.shutdown().await;
                             if let Err(e) = s.engine.shutdown().await {
                                 eprintln!("Shutdown failed: {e}");
                                 code = 1

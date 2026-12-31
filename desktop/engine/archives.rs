@@ -117,7 +117,7 @@ pub fn detect_multipart(path: &Path) -> Option<MultipartInfo> {
         return None;
     }
     let digits = part_str.len();
-    let mut parts_present = vec![];
+    let mut parts_present = std::collections::BTreeSet::new();
     if let Some(parent) = path.parent() {
         if let Ok(rd) = fs::read_dir(parent) {
             for ent in rd.flatten() {
@@ -125,16 +125,15 @@ pub fn detect_multipart(path: &Path) -> Option<MultipartInfo> {
                     continue;
                 };
                 if let Some(num) = match_multipart_member(&en, stem, family) {
-                    parts_present.push(num);
+                    if num <= MAX_ENTRIES as u32 { parts_present.insert(num); }
                 }
             }
         }
     }
-    parts_present.sort_unstable();
-    parts_present.dedup();
+    let parts_present: Vec<_> = parts_present.into_iter().collect();
     let max_part = parts_present.last().copied().unwrap_or(part_number).max(part_number);
-    let missing_parts: Vec<u32> = (1..=max_part)
-        .filter(|n| !parts_present.contains(n))
+    let missing_parts: Vec<u32> = (1..=max_part.min(MAX_ENTRIES as u32))
+        .filter(|n| parts_present.binary_search(n).is_err())
         .collect();
     Some(MultipartInfo {
         family: family.into(),
@@ -181,6 +180,9 @@ pub fn is_supported_zip(path: &Path) -> bool {
 
 pub fn classify_unsupported_archive(path: &Path) -> Option<String> {
     if let Some(mp) = detect_multipart(path) {
+        if mp.part_number > MAX_ENTRIES as u32 {
+            return Some("Volume number exceeds the 10,000 part limit.".into());
+        }
         if !mp.missing_parts.is_empty() {
             return Some(format!(
                 "Waiting for missing volume(s) {:?} ({}). {}",
@@ -555,19 +557,21 @@ fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(format!(".{}.{n}.tmp", std::process::id()));
     let tmp_path = PathBuf::from(tmp);
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    // Only clean up after exclusive creation succeeds.
+    let mut f = opts.open(&tmp_path)?;
     let write_res = (|| -> io::Result<()> {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut f = opts.open(&tmp_path)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         Ok(())
     })();
+    drop(f);
     if let Err(e) = write_res {
         let _ = fs::remove_file(&tmp_path);
         return Err(e);
@@ -952,6 +956,15 @@ impl ArchiveManager {
     }
 
     /// Start (or retry) extraction of a completed archive job on a blocking worker thread.
+    /// Wait until all queued and running jobs persist terminal status before releasing state ownership.
+    pub async fn shutdown(&self) {
+        let mut rx = self.subscribe();
+        self.cancel_all();
+        while !self.cancels.lock().is_empty() {
+            if rx.changed().await.is_err() { break; }
+        }
+    }
+
     pub fn start_extract(
         &self,
         job_id: String,
@@ -1024,7 +1037,6 @@ impl ArchiveManager {
                 }
             };
             if cancel.load(Ordering::Acquire) {
-                cancels.lock().remove(&job_id);
                 {
                     let mut map = records.lock();
                     if let Some(r) = map.get_mut(&job_id) {
@@ -1036,6 +1048,7 @@ impl ArchiveManager {
                         let _ = write_private_atomic(&state_dir.join("archives.json"), &bytes);
                     }
                 }
+                cancels.lock().remove(&job_id);
                 Self::bump(&changes);
                 return;
             }
@@ -1055,7 +1068,6 @@ impl ArchiveManager {
             let changes_p = changes.clone();
             let res = tokio::task::spawn_blocking(move || {
                 let mut last_emit = Instant::now() - Duration::from_secs(1);
-                let mut last_files = usize::MAX;
                 extract_zip_sync(&archive_path, &dest_dir, &cancel, |done, total, fd, ft| {
                     if let Some(r) = recs_p.lock().get_mut(&job_key) {
                         r.extracted_bytes = done;
@@ -1064,8 +1076,7 @@ impl ArchiveManager {
                         r.files_total = ft;
                         r.updated_at = now_secs();
                     }
-                    if fd != last_files || last_emit.elapsed() >= Duration::from_millis(250) {
-                        last_files = fd;
+                    if last_emit.elapsed() >= Duration::from_millis(250) {
                         last_emit = Instant::now();
                         Self::bump(&changes_p);
                     }
@@ -1073,7 +1084,6 @@ impl ArchiveManager {
             })
             .await;
 
-            cancels.lock().remove(&job_id);
             {
                 let mut map = records.lock();
                 if let Some(r) = map.get_mut(&job_id) {
@@ -1101,6 +1111,7 @@ impl ArchiveManager {
                     let _ = write_private_atomic(&state_dir.join("archives.json"), &bytes);
                 }
             }
+            cancels.lock().remove(&job_id);
             Self::bump(&changes);
         });
         Ok(initial)
@@ -1621,6 +1632,13 @@ mod tests {
                 }
             }
             assert!(saw_done, "ArchiveManager subscriber must observe completion");
+            let permit = mgr.gate.acquire().await.unwrap();
+            mgr.start_extract("queued".into(), z.clone(), &ExtractPolicy::default(), rt.handle()).unwrap();
+            mgr.cancel_all();
+            drop(permit);
+            mgr.shutdown().await;
+            assert!(mgr.cancels.lock().is_empty());
+            assert_eq!(ArchiveManager::open(&state).records()["queued"].state, ExtractState::Cancelled);
         });
         fs::remove_dir_all(root).unwrap();
     }
@@ -1664,6 +1682,8 @@ mod tests {
     #[test]
     fn multipart_detection_incomplete_and_unsupported() {
         let root = temp_root("multi");
+        let huge = root.join("set.zip.4294967295");
+        assert!(classify_unsupported_archive(&huge).unwrap().contains("limit"));
         let p1 = root.join("movie.part01.rar");
         fs::write(&p1, b"r").unwrap();
         fs::write(root.join("movie.part03.rar"), b"r").unwrap();

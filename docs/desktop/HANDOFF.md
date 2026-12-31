@@ -1,3 +1,5 @@
+# MD-064 · Codex writing desktop-dev · review archive queue and add bounded TAR streams, verify fixtures and recovery. Windows deferred.
+
 # desktop-dev · MD-063 hosted CI & R2B verified · writer released
 
 Published `origin/desktop-dev` is `74611ebb010dca1e8199727ffc19e0958a012e71` (no tags, releases, or PRs; `main`/`dev` untouched). Latest docs receipt commit and verified external HDD checkpoint are recorded in git log / external backup dir (`--approved-build` includes `Maglev-Windows-Live-Test-R2B-74611ebb0.zip`, distinct from hosted source `74611ebb0`).
