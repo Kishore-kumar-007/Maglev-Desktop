@@ -159,6 +159,7 @@ pub struct LinkGrabber {
     path: PathBuf,
     handle: Handle,
     client: OnceLock<Client>,
+    local_client: OnceLock<Client>,
     sem: Arc<Semaphore>,
     inner: Mutex<Inner>,
     tasks: Mutex<HashMap<String, AbortHandle>>,
@@ -226,8 +227,10 @@ fn is_unsupported_type(ctype: Option<&str>, cdisp: Option<&str>) -> bool {
     ) || rules::is_page(Some(base))
 }
 
-fn build_client() -> Result<Client> {
+fn build_client(scope: rules::LanScope) -> Result<Client> {
     Client::builder()
+        .no_proxy()
+        .dns_resolver(Arc::new(super::super::GuardedResolver { scope }))
         .redirect(Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(PROBE_TIMEOUT)
@@ -631,8 +634,10 @@ impl LinkGrabber {
                 Ok(parsed) => parsed,
                 Err(_) => {
                     let backup = path.with_extension(format!("invalid-{}", std::process::id()));
-                    let _ = fs::hard_link(&path, backup);
-                    let _ = fs::remove_file(&path);
+                    fs::hard_link(&path, backup)
+                        .map_err(|_| "Cannot preserve unreadable LinkGrabber history. Original retained.")?;
+                    fs::remove_file(&path)
+                        .map_err(|_| "Cannot reset unreadable LinkGrabber history. Backup retained.")?;
                     StoreData::default()
                 }
             },
@@ -656,6 +661,7 @@ impl LinkGrabber {
             path,
             handle,
             client: OnceLock::new(),
+            local_client: OnceLock::new(),
             sem: Arc::new(Semaphore::new(MAX_CONCURRENT_CHECKS)),
             inner: Mutex::new(Inner { data, seq: 0 }),
             tasks: Mutex::new(HashMap::new()),
@@ -667,13 +673,18 @@ impl LinkGrabber {
         Ok(grabber)
     }
 
-    fn http_client(&self) -> Result<Client> {
-        if let Some(c) = self.client.get() {
+    fn http_client(&self, url: &str) -> Result<Client> {
+        let scope = rules::LanScope::for_host(&super::super::host_of(url), false, &[]);
+        let pool = match scope {
+            rules::LanScope::LanOrigin => &self.local_client,
+            _ => &self.client,
+        };
+        if let Some(c) = pool.get() {
             return Ok(c.clone());
         }
-        let built = build_client()?;
-        let _ = self.client.set(built.clone());
-        Ok(self.client.get().cloned().unwrap_or(built))
+        let built = build_client(scope)?;
+        let _ = pool.set(built.clone());
+        Ok(pool.get().cloned().unwrap_or(built))
     }
 
     pub fn subscribe(&self) -> watch::Receiver<u64> {
@@ -853,30 +864,20 @@ impl LinkGrabber {
     }
 
     fn spawn_checks(self: &Arc<Self>, jobs: Vec<(String, String, bool)>) {
-        let client = match self.http_client() {
-            Ok(c) => c,
-            Err(detail) => {
-                for (id, url, is_share) in jobs {
-                    self.finish_check(
-                        &id,
-                        ProbeOutcome {
-                            filename: None,
-                            size: None,
-                            content_type: None,
-                            resumable: None,
-                            status: GrabStatus::Failed,
-                            detail: Some(detail.clone()),
-                            expiring_hint: has_expiring_hint(&url, is_share),
-                        },
-                    );
-                }
-                return;
-            }
-        };
         for (id, url, is_share) in jobs {
+            let client = match self.http_client(&url) {
+                Ok(c) => c,
+                Err(detail) => {
+                    self.finish_check(&id, ProbeOutcome {
+                        filename: None, size: None, content_type: None, resumable: None,
+                        status: GrabStatus::Failed, detail: Some(detail),
+                        expiring_hint: has_expiring_hint(&url, is_share),
+                    });
+                    continue;
+                }
+            };
             let me = Arc::clone(self);
             let sem = Arc::clone(&self.sem);
-            let client = client.clone();
             let id_key = id.clone();
             let jh = self.handle.spawn(async move {
                 let Ok(_permit) = sem.acquire_owned().await else {
@@ -1088,6 +1089,26 @@ mod tests {
         ));
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[tokio::test]
+    async fn preserve_unreadable_history_when_backup_is_blocked() {
+        let root = temp_dir("recovery");
+        let path = root.join("linkgrabber.json");
+        let backup = path.with_extension(format!("invalid-{}", std::process::id()));
+        fs::write(&path, b"broken").unwrap();
+        fs::write(&backup, b"existing").unwrap();
+        assert!(LinkGrabber::open(&root, Handle::current()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"broken");
+        assert_eq!(fs::read(&backup).unwrap(), b"existing");
+        fs::remove_file(&backup).unwrap();
+        let grabber = LinkGrabber::open(&root, Handle::current()).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), b"broken");
+        grabber.http_client("https://example.org").unwrap();
+        assert!(grabber.client.get().is_some() && grabber.local_client.get().is_none());
+        grabber.http_client("http://127.0.0.1").unwrap();
+        assert!(grabber.local_client.get().is_some());
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn spawn_probe_server() -> (u16, Arc<AtomicUsize>) {
