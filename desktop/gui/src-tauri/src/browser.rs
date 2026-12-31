@@ -1,5 +1,10 @@
 use tauri::Url;
 
+#[cfg(any(test, all(target_os="windows", feature="windows-browser-exp")))]
+#[allow(dead_code)]
+#[path = "browser_trace.rs"]
+pub mod trace;
+
 #[path = "browser_input.rs"]
 pub mod input;
 
@@ -70,6 +75,8 @@ pub async fn browse(window: tauri::WebviewWindow) -> Result<(), String> {
     {
         // Return from the IPC callback before starting the native controller on the UI thread.
         let (send, recv) = tokio::sync::oneshot::channel();
+        #[cfg(all(target_os="windows", feature="windows-browser-exp"))]
+        trace::stage("open_requested");
         let host = window.clone();
         window.run_on_main_thread(move || {
             let _ = send.send(native::open(host));

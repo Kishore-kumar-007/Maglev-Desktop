@@ -155,6 +155,14 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
         settings,
         seq: 0,
     });
+    #[cfg(all(target_os="windows", feature="windows-browser-exp"))]
+    if browser::trace::probe().is_some() {
+        if let Some(window) = app.get_webview_window("main") {
+            tauri::async_runtime::spawn(async move {
+                let _ = browser::browse(window).await;
+            });
+        }
+    }
     let app_dl = app.clone();
     tauri::async_runtime::spawn(async move {
         // Watch coalesces updates. Always read fresh state, including after event overflow.

@@ -183,7 +183,10 @@ impl TabState {
                 let _ = self.controller.remove_AcceleratorKeyPressed(t.accel_key);
             }
             let _ = w.Stop();
-            let _ = self.controller.Close();
+            match self.controller.Close() {
+                Ok(()) => stage("controller_closed"),
+                Err(e) => record("close_failed", e.code().0),
+            }
             if IsWindow(Some(self.hwnd)).as_bool() {
                 let _ = DestroyWindow(self.hwnd);
             }
@@ -261,7 +264,7 @@ fn ensure_runtime_version() -> Result<(), String> {
     let mut version_pwstr = PWSTR::null();
     unsafe {
         GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version_pwstr)
-            .map_err(|_| "Microsoft Edge WebView2 Runtime (Evergreen) is required for isolated browsing")?;
+            .inspect_err(|e| record("runtime_error", e.code().0)).map_err(|_| "Microsoft Edge WebView2 Runtime (Evergreen) is required for isolated browsing")?;
     }
     let version = take_pwstr(version_pwstr);
     let parsed = parse_wv2_version(&version)
@@ -293,10 +296,53 @@ fn remove_temp_udf_best_effort(dir: &Path) {
         return;
     }
     for _ in 0..5 {
-        if std::fs::remove_dir_all(dir).is_ok() || !dir.exists() {
+        if std::fs::remove_dir_all(dir).is_ok() || matches!(dir.try_exists(), Ok(false)) {
+            stage("profile_removed");
             return;
         }
         std::thread::sleep(Duration::from_millis(60));
+    }
+    record("profile_pending", E_FAIL.0);
+}
+
+use super::trace::{stage, record};
+thread_local! {
+    static OPENING: Cell<bool> = const { Cell::new(false) };
+    static CANCEL: Cell<bool> = const { Cell::new(false) };
+}
+
+// The window and both completion callbacks belong to this STA. Keep dispatching
+// messages even while waiting, but never block indefinitely in GetMessage.
+fn pump<T>(rx: mpsc::Receiver<windows::core::Result<T>>, timeout: &'static str) -> Result<T,String> {
+    let start = std::time::Instant::now();
+    loop {
+        if CANCEL.get() {
+            record("cancelled", E_ABORT.0);
+            return Err("Browser closed during startup".into());
+        }
+        match rx.try_recv() {
+            Ok(result) => return result.map_err(|e| format!("WebView2 callback failed ({:?})", e.code())),
+            Err(mpsc::TryRecvError::Disconnected) => return Err("WebView2 callback disconnected".into()),
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        if start.elapsed() >= Duration::from_secs(25) {
+            record(timeout, 0x800705b4u32 as i32);
+            return Err(format!("{timeout}. Check Evergreen Runtime and retry."));
+        }
+        unsafe {
+            let mut msg = MSG::default();
+            if PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    PostQuitMessage(msg.wParam.0 as i32);
+                    return Err("Application exiting".into());
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            } else if MsgWaitForMultipleObjectsEx(None, 50, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED {
+                record("pump_failed", windows::core::Error::from_thread().code().0);
+                return Err("Browser message dispatch failed".into());
+            }
+        }
     }
 }
 
@@ -305,6 +351,7 @@ fn create_isolated_env(udf_dir: &Path) -> Result<ICoreWebView2Environment, Strin
     let options = CoreWebView2EnvironmentOptions::default();
     unsafe {
         options.set_are_browser_extensions_enabled(false);
+        stage("environment_requested");
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
             &HSTRING::from(udf_dir.as_os_str()),
@@ -315,16 +362,15 @@ fn create_isolated_env(udf_dir: &Path) -> Result<ICoreWebView2Environment, Strin
                         hr?;
                         env.ok_or_else(|| windows::core::Error::from(E_POINTER))
                     })();
+                    record("environment_callback", res.as_ref().err().map_or(0, |e| e.code().0));
                     tx.send(res)
                         .map_err(|_| windows::core::Error::from(E_UNEXPECTED))
                 },
             )),
         )
-        .map_err(|e| format!("WebView2 environment failed: {e}"))?;
+        .inspect_err(|e| record("request_failed", e.code().0)).map_err(|e| format!("WebView2 environment failed: {e}"))?;
     }
-    webview2_com::wait_with_pump(rx)
-        .map_err(|e| format!("WebView2 wait failed: {e}"))?
-        .map_err(|e| format!("WebView2 environment error: {e}"))
+    pump(rx, "environment_timeout")
 }
 
 fn create_inprivate_controller(
@@ -334,14 +380,14 @@ fn create_inprivate_controller(
     // FAIL CLOSED: never fall back to non-private CreateCoreWebView2Controller.
     let env10: ICoreWebView2Environment10 = env
         .cast()
-        .map_err(|_| "WebView2 Runtime lacks ICoreWebView2Environment10 InPrivate support")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "WebView2 Runtime lacks ICoreWebView2Environment10 InPrivate support")?;
     let opts = unsafe { env10.CreateCoreWebView2ControllerOptions() }
-        .map_err(|_| "Cannot create WebView2 controller options")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot create WebView2 controller options")?;
     unsafe {
         opts.SetIsInPrivateModeEnabled(true)
-            .map_err(|_| "Cannot enable InPrivate mode")?;
+            .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot enable InPrivate mode")?;
         opts.SetProfileName(&HSTRING::from("maglev-ephemeral"))
-            .map_err(|_| "Cannot set isolated profile name")?;
+            .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot set isolated profile name")?;
     }
     let (tx, rx) = mpsc::channel();
     let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
@@ -350,18 +396,20 @@ fn create_inprivate_controller(
                 hr?;
                 ctrl.ok_or_else(|| windows::core::Error::from(E_POINTER))
             })();
-            tx.send(res)
-                .map_err(|_| windows::core::Error::from(E_UNEXPECTED))
+            record("controller_callback", res.as_ref().err().map_or(0, |e| e.code().0));
+            if let Err(mpsc::SendError(Ok(late))) = tx.send(res) {
+                unsafe { let _ = late.Close(); }
+            }
+            Ok(())
         },
     ));
     unsafe {
+        stage("controller_requested");
         env10
             .CreateCoreWebView2ControllerWithOptions(tab_hwnd, &opts, &handler)
-            .map_err(|e| format!("Cannot create InPrivate WebView2 controller ({:?})", e.code()))?;
+            .inspect_err(|e| record("request_failed", e.code().0)).map_err(|e| format!("Cannot create InPrivate WebView2 controller ({:?})", e.code()))?;
     }
-    webview2_com::wait_with_pump(rx)
-        .map_err(|_| "InPrivate controller wait failed")?
-        .map_err(|e| format!("InPrivate controller creation failed ({:?})", e.code()))
+    pump(rx, "controller_timeout")
 }
 
 fn get_window_text(hwnd: HWND) -> String {
@@ -674,7 +722,8 @@ impl BrowserWindow {
             InputAction::Navigate(u) => {
                 self.set_status(&tab, "");
                 unsafe {
-                    let _ = tab.webview.Navigate(&HSTRING::from(u.as_str()));
+                    stage("navigation_requested");
+                let _ = tab.webview.Navigate(&HSTRING::from(u.as_str())).inspect_err(|e| record("navigate_error",e.code().0));
                     let _ = tab.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 }
             }
@@ -778,8 +827,9 @@ impl BrowserWindow {
                 None,
             )
         }
-        .map_err(|e| format!("Cannot create browser tab host: {e}"))?;
+        .inspect_err(|e| record("request_failed", e.code().0)).map_err(|e| format!("Cannot create browser tab host: {e}"))?;
 
+        stage("tab_hwnd_created");
         let controller = match create_inprivate_controller(tab_hwnd, &env) {
             Ok(c) => c,
             Err(e) => {
@@ -816,11 +866,13 @@ impl BrowserWindow {
             status_text: RefCell::new(self.filter_status.borrow().clone()),
         });
 
+        stage("isolation_configuring");
         if let Err(e) = harden_and_wire_tab(&tab, self, &env) {
             tab.revoke_all();
             return Err(e);
         }
 
+        stage("handlers_ready");
         let idx = {
             let mut list = self.tabs.borrow_mut();
             list.push(tab.clone());
@@ -1001,13 +1053,13 @@ fn harden_and_wire_tab(
 ) -> Result<(), String> {
     let wv = &tab.webview;
     unsafe {
-        let settings = wv.Settings().map_err(|_| "Cannot read WebView2 settings")?;
-        settings.SetIsStatusBarEnabled(false).map_err(|_| "Settings failed")?;
-        settings.SetAreDefaultContextMenusEnabled(false).map_err(|_| "Settings failed")?;
-        settings.SetAreDevToolsEnabled(false).map_err(|_| "Settings failed")?;
-        settings.SetAreHostObjectsAllowed(false).map_err(|_| "Settings failed")?;
-        settings.SetIsWebMessageEnabled(false).map_err(|_| "Settings failed")?;
-        settings.SetAreDefaultScriptDialogsEnabled(false).map_err(|_| "Settings failed")?;
+        let settings = wv.Settings().inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot read WebView2 settings")?;
+        settings.SetIsStatusBarEnabled(false).inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Settings failed")?;
+        settings.SetAreDefaultContextMenusEnabled(false).inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Settings failed")?;
+        settings.SetAreDevToolsEnabled(false).inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Settings failed")?;
+        settings.SetAreHostObjectsAllowed(false).inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Settings failed")?;
+        settings.SetIsWebMessageEnabled(false).inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Settings failed")?;
+        settings.SetAreDefaultScriptDialogsEnabled(false).inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Settings failed")?;
         if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
             let _ = s3.SetAreBrowserAcceleratorKeysEnabled(false);
         }
@@ -1019,6 +1071,7 @@ fn harden_and_wire_tab(
             let _ = ctrl4.SetAllowExternalDrop(false);
         }
 
+        stage("register_handlers");
         let mut tokens = tab.tokens.borrow_mut();
 
         // 1. Default-deny ALL permission kinds (including unknown future kinds).
@@ -1031,7 +1084,7 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.permission,
         )
-        .map_err(|_| "Cannot install PermissionRequested handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install PermissionRequested handler")?;
 
         // 2. Block popups / window.open synchronously.
         wv.add_NewWindowRequested(
@@ -1043,19 +1096,19 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.new_window,
         )
-        .map_err(|_| "Cannot install NewWindowRequested handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install NewWindowRequested handler")?;
 
         // 3. Suppress JS dialogs (alert/confirm/prompt/beforeunload).
         wv.add_ScriptDialogOpening(
             &ScriptDialogOpeningEventHandler::create(Box::new(|_, _| Ok(()))),
             &mut tokens.script_dialog,
         )
-        .map_err(|_| "Cannot install ScriptDialogOpening handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install ScriptDialogOpening handler")?;
 
         // 4. Cancel HTTP authentication prompts (Basic/Digest/NTLM/Proxy).
         let w10: ICoreWebView2_10 = wv
             .cast()
-            .map_err(|_| "WebView2 Runtime lacks ICoreWebView2_10")?;
+            .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "WebView2 Runtime lacks ICoreWebView2_10")?;
         w10.add_BasicAuthenticationRequested(
             &BasicAuthenticationRequestedEventHandler::create(Box::new(|_, args| {
                 if let Some(args) = args {
@@ -1065,12 +1118,12 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.basic_auth,
         )
-        .map_err(|_| "Cannot install BasicAuthenticationRequested handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install BasicAuthenticationRequested handler")?;
 
         // 5. Preserve TLS verification — fail closed on certificate errors.
         let w14: ICoreWebView2_14 = wv
             .cast()
-            .map_err(|_| "WebView2 Runtime lacks ICoreWebView2_14")?;
+            .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "WebView2 Runtime lacks ICoreWebView2_14")?;
         w14.add_ServerCertificateErrorDetected(
             &ServerCertificateErrorDetectedEventHandler::create(Box::new(|_, args| {
                 if let Some(args) = args {
@@ -1080,7 +1133,7 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.cert_error,
         )
-        .map_err(|_| "Cannot install ServerCertificateErrorDetected handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install ServerCertificateErrorDetected handler")?;
 
         // 6. Block external OS protocol launches when runtime supports _18.
         if let Ok(w18) = wv.cast::<ICoreWebView2_18>() {
@@ -1151,7 +1204,7 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.nav_starting,
         )
-        .map_err(|_| "Cannot install NavigationStarting handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install NavigationStarting handler")?;
 
         // 9. Network content filtering (adblock-rust) + per-tab image block + request provenance.
         let filter_all = HSTRING::from("*");
@@ -1161,10 +1214,10 @@ fn harden_and_wire_tab(
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
                 COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT,
             )
-            .map_err(|_| "Cannot install resource filter")?;
+            .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install resource filter")?;
         } else {
             wv.AddWebResourceRequestedFilter(&filter_all, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
-                .map_err(|_| "Cannot install resource filter")?;
+                .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install resource filter")?;
         }
         let tab_req = Rc::downgrade(tab);
         let win_req = Rc::downgrade(win);
@@ -1215,13 +1268,13 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.web_res_requested,
         )
-        .map_err(|_| "Cannot install WebResourceRequested handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install WebResourceRequested handler")?;
 
         // 10. Response provenance (no Cookie or Authorization headers read or stored).
         let tab_resp = Rc::downgrade(tab);
         let w2: ICoreWebView2_2 = wv
             .cast()
-            .map_err(|_| "WebView2 Runtime lacks ICoreWebView2_2")?;
+            .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "WebView2 Runtime lacks ICoreWebView2_2")?;
         w2.add_WebResourceResponseReceived(
             &WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
                 let (Some(args), Some(t)) = (args, tab_resp.upgrade()) else {
@@ -1267,14 +1320,14 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.web_res_response,
         )
-        .map_err(|_| "Cannot install WebResourceResponseReceived handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install WebResourceResponseReceived handler")?;
 
         // 11. DownloadStarting: ALWAYS cancel & suppress Edge UI; only offer review on verified GET doc.
         let tab_dl = Rc::downgrade(tab);
         let win_dl = Rc::downgrade(win);
         let w4: ICoreWebView2_4 = wv
             .cast()
-            .map_err(|_| "WebView2 Runtime lacks ICoreWebView2_4")?;
+            .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "WebView2 Runtime lacks ICoreWebView2_4")?;
         w4.add_DownloadStarting(
             &DownloadStartingEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
@@ -1301,7 +1354,7 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.download_starting,
         )
-        .map_err(|_| "Cannot install DownloadStarting handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install DownloadStarting handler")?;
 
         // 12. Title, loading, completion, crash recovery.
         let tab_title = Rc::downgrade(tab);
@@ -1320,7 +1373,7 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.title_changed,
         )
-        .map_err(|_| "Cannot install DocumentTitleChanged handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install DocumentTitleChanged handler")?;
 
         let tab_load = Rc::downgrade(tab);
         let win_load = Rc::downgrade(win);
@@ -1348,12 +1401,18 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.content_loading,
         )
-        .map_err(|_| "Cannot install ContentLoading handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install ContentLoading handler")?;
 
         let tab_done = Rc::downgrade(tab);
         let win_done = Rc::downgrade(win);
         wv.add_NavigationCompleted(
-            &NavigationCompletedEventHandler::create(Box::new(move |webview, _| {
+            &NavigationCompletedEventHandler::create(Box::new(move |webview, args| {
+                let mut ok = BOOL(0);
+                if args.is_some_and(|a| a.IsSuccess(&mut ok).is_ok()) && ok.as_bool() {
+                    stage("navigation_ok");
+                } else {
+                    record("navigation_failed", E_FAIL.0);
+                }
                 let (Some(wv), Some(t), Some(w)) = (webview, tab_done.upgrade(), win_done.upgrade()) else {
                     return Ok(());
                 };
@@ -1393,7 +1452,7 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.nav_completed,
         )
-        .map_err(|_| "Cannot install NavigationCompleted handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install NavigationCompleted handler")?;
 
         let tab_pf = Rc::downgrade(tab);
         let win_pf = Rc::downgrade(win);
@@ -1409,7 +1468,7 @@ fn harden_and_wire_tab(
             })),
             &mut tokens.process_failed,
         )
-        .map_err(|_| "Cannot install ProcessFailed handler")?;
+        .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install ProcessFailed handler")?;
 
         // 13. Accelerator keys from inside WebView2 posted safely out of the COM callback stack.
         let win_hwnd = win.hwnd;
@@ -1434,7 +1493,7 @@ fn harden_and_wire_tab(
                 })),
                 &mut tokens.accel_key,
             )
-            .map_err(|_| "Cannot install AcceleratorKeyPressed handler")?;
+            .inspect_err(|e| record("api_error", e.code().0)).map_err(|_| "Cannot install AcceleratorKeyPressed handler")?;
     }
     Ok(())
 }
@@ -1544,7 +1603,7 @@ fn create_ctrl(
             None,
         )
     }
-    .map_err(|e| format!("Cannot create control: {e}"))?;
+    .inspect_err(|e| record("control_error", e.code().0)).map_err(|e| format!("Cannot create control: {e}"))?;
     unsafe {
         let _ = SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
     }
@@ -1958,15 +2017,15 @@ unsafe extern "system" fn browser_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
         }
         WM_COMMAND => {
             let cmd = wparam.0 & 0xFFFF;
-            if let Some(win) = ACTIVE.with(|a| a.borrow().clone()).filter(|w| w.hwnd == hwnd) {
+            if !OPENING.get() { if let Some(win) = ACTIVE.with(|a| a.borrow().clone()).filter(|w| w.hwnd == hwnd) {
                 win.handle_cmd(cmd);
-            }
+            }}
             LRESULT(0)
         }
         WM_MAGLEV_CMD => {
-            if let Some(win) = ACTIVE.with(|a| a.borrow().clone()).filter(|w| w.hwnd == hwnd) {
+            if !OPENING.get() { if let Some(win) = ACTIVE.with(|a| a.borrow().clone()).filter(|w| w.hwnd == hwnd) {
                 win.handle_cmd(wparam.0);
-            }
+            }}
             LRESULT(0)
         }
         WM_CLOSE => {
@@ -2016,12 +2075,17 @@ fn ensure_window_classes(hinst: HINSTANCE) {
                 lpszClassName: class,
                 ..Default::default()
             };
-            let _ = RegisterClassExW(&wc);
+            if RegisterClassExW(&wc) == 0 {
+                record("class_error", windows::core::Error::from_thread().code().0);
+            } else {
+                stage("class_registered");
+            }
         }
     });
 }
 
 pub(super) fn close_if_open() {
+    CANCEL.set(true);
     if let Some(win) = ACTIVE.with(|a| a.borrow().clone()) {
         if !win.closing.replace(true) {
             unsafe {
@@ -2032,6 +2096,8 @@ pub(super) fn close_if_open() {
 }
 
 fn teardown(win: &BrowserWindow) {
+    stage("shutdown");
+    CANCEL.set(true);
     win.closing.set(true);
     win.closed_urls.borrow_mut().clear();
     for tab in win.tabs.borrow_mut().drain(..) {
@@ -2053,6 +2119,20 @@ fn teardown(win: &BrowserWindow) {
 }
 
 pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
+    if OPENING.replace(true) { return Err("Startup already in progress".into()); }
+    CANCEL.set(false);
+    stage("ui_dispatch");
+    let result = start(host);
+    if result.is_err() { record("open_failed", E_FAIL.0); }
+    if result.is_err() && !CANCEL.get() && super::trace::probe().is_none() {
+        let msg = format!("Check WebView2 Evergreen and profile access. Last stage: {}. See wv2-{}.jsonl if diagnostics are enabled.", super::trace::last(), std::process::id());
+        unsafe { let _ = MessageBoxW(None, &HSTRING::from(msg), w!("Maglev browser startup failed"), MB_ICONERROR); }
+    }
+    OPENING.set(false);
+    result
+}
+
+fn start(host: WebviewWindow) -> Result<(), String> {
     if let Some(existing) = ACTIVE.with(|a| a.borrow().clone()) {
         unsafe {
             let _ = ShowWindow(existing.hwnd, SW_RESTORE);
@@ -2060,12 +2140,21 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
         }
         return Ok(());
     }
+    stage("environment_policy");
     check_safe_env()?;
+    stage("runtime_discovery");
     ensure_runtime_version()?;
     let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-    if hr.is_err() && hr != S_FALSE {
+    record("com_sta", hr.0);
+    if hr.is_err() {
         return Err("WebView2 requires a single-threaded COM apartment (STA)".into());
     }
+    // Tauri owns this existing STA. Balance our additional COM reference.
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) { unsafe { windows::Win32::System::Com::CoUninitialize() } }
+    }
+    let _apartment = Apartment;
     let parent_hwnd = host
         .hwnd()
         .map_err(|_| "No application window")?;
@@ -2075,7 +2164,9 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
         .into();
     ensure_window_classes(hinst);
 
+    stage("profile_prepare");
     let udf_dir = create_temp_udf()?;
+    stage("profile_ready");
     let env = match create_isolated_env(&udf_dir) {
         Ok(e) => e,
         Err(e) => {
@@ -2112,11 +2203,13 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
     } {
         Ok(h) => h,
         Err(e) => {
+            record("hwnd_error", e.code().0);
             drop(env);
             remove_temp_udf_best_effort(&udf_dir);
             return Err(format!("Cannot create browser window: {e}"));
         }
     };
+    stage("hwnd_created");
     apply_window_icon_and_id(hwnd);
 
     let controls = match build_controls(hwnd, hinst) {
@@ -2172,8 +2265,11 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
         a.borrow_mut().replace(win.clone());
     });
 
-    if let Err(e) = win.open_tab(None) {
+    if let Err(e) = win.open_tab(super::trace::probe().as_deref()) {
+        if win.closing.get() { return Err(e); }
+        record("startup_failed", E_FAIL.0);
         teardown(&win);
+        CANCEL.set(false);
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
@@ -2185,5 +2281,6 @@ pub(super) fn open(host: WebviewWindow) -> Result<(), String> {
         let _ = SetForegroundWindow(hwnd);
     }
     win.layout();
+    stage("visible");
     Ok(())
 }
