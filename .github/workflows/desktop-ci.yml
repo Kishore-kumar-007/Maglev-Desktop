@@ -70,10 +70,32 @@ jobs:
           else
             bash scripts/desktop/check.sh
           fi 2>&1 | tee desktop-test.log
-      - name: Require local torrent coverage on each host
+      - name: Require local torrent, bandwidth, and archive coverage on each host
         run: |
           tr -d '\r' < desktop-test.log > desktop-native.log
-          for case in tests::torrent_lifecycle tests::torrent_loopback_with_http tests::torrent_selected_magnet_and_staging tests::torrent_saved_history_visible_before_session_init torrents::storage::refuse_aliases_replacements_and_collisions torrents::policy::rate_bounds_fit_peer_chunks; do
+          for case in \
+            tests::torrent_lifecycle \
+            tests::torrent_loopback_with_http \
+            tests::torrent_selected_magnet_and_staging \
+            tests::torrent_saved_history_visible_before_session_init \
+            tests::global_http_limit_throttles_aggregate_and_updates_live \
+            torrents::storage::refuse_aliases_replacements_and_collisions \
+            torrents::storage::scalable_validation_and_receipts \
+            torrents::policy::rate_bounds_fit_peer_chunks \
+            torrents::policy::policy_defaults_and_tracker_validation \
+            archives::tests::zip_stored_and_deflate_match_reference \
+            archives::tests::zip_empty_archive \
+            archives::tests::zip_zip64_end_and_extra_field \
+            archives::tests::zip_data_descriptor_entries \
+            archives::tests::zip_large_single_file_and_many_small_files \
+            archives::tests::zip_corrupt_crc_truncated_and_missing_eocd \
+            archives::tests::zip_password_required_and_unsupported_method \
+            archives::tests::zip_forged_size_mismatch_and_zip_bomb_rejected \
+            archives::tests::zip_path_traversal_symlinks_collisions_and_reserved_names \
+            archives::tests::zip_readonly_dest_and_promotion_guards \
+            archives::tests::zip_cancellation_queued_cancel_and_restart_recovery \
+            archives::tests::zip_dest_blocks_state_dir_and_parent_traversal \
+            archives::tests::multipart_detection_incomplete_and_unsupported; do
             grep -Fx "test http_dl::driver::desktop::$case ... ok" desktop-native.log
           done
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7

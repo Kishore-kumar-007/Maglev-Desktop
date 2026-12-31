@@ -242,6 +242,11 @@ export function TreeView({
           );
         })}
         <div style={{ height: Math.max(0, (flat.length - end) * TREE_ROW_PX) }} />
+        {flat.length === 0 && (
+          <div style={{ padding: "8px 6px", color: "var(--muted)" }}>
+            No matching files.
+          </div>
+        )}
       </div>
     </div>
   );

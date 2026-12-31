@@ -216,6 +216,9 @@ export function Torrents({
   const chosen = rows.filter((r) => sel.includes(r.id)),
     r = chosen[0];
   useEffect(() => {
+    setTrackerUrl("");
+  }, [r?.id]);
+  useEffect(() => {
     detail(undefined);
     if (!active || !visible || !r) return;
     let live = true;
@@ -607,6 +610,7 @@ export function Torrents({
                           {!r.private && (
                             <button
                               type="button"
+                              title="Remove all trackers on this host"
                               onClick={() => {
                                 error("");
                                 call<string[]>("tracker_remove", { id: r.id, host: t })

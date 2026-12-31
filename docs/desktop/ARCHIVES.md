@@ -44,11 +44,14 @@ Persisted atomically in `<state_dir>/archives.json` (private mode `0o600` on Uni
   - Max entry count: `10_000` files/directories
   - Max single entry uncompressed size: `4 GiB`
   - Max total extracted bytes: `16 GiB`
-  - Max compression ratio (zip-bomb guard, checked on declared AND actual streamed bytes): `200:1` for entries `>= 1 MiB`
+  - Max compression ratio (zip-bomb guard, checked on declared AND actual streamed bytes, plus hard cap at declared `uncompressed_size`): `200:1` for entries `>= 1 MiB` (note: extremely repetitive >= 1 MiB logs or sparse payloads compressing beyond 200:1 are intentionally rejected to protect 8 GB laptops)
   - Free-space check via existing `free_space()` helper (reserve margin preserved)
 - No recursive extraction (nested `.zip` files remain ordinary files).
-- Atomic staging: extract into `.maglev-extract-<id>` inside the destination parent, check every final path for collisions (never overwrite unrelated files!), promote with no-replace move/link, and clean up staging on failure/cancel/completion.
-- Password hygiene: never log, never write to `archives.json` or `desktop.json`.
+- Atomic staging: extract into `.maglev-extract-<id>` inside the destination parent, check every final path for collisions (never overwrite unrelated files!), promote with no-replace hard-link or `create_new` copy (removing partial files and rolling back newly created files/folders on failure or cancellation), and clean up staging on failure/cancel/completion.
+- Live UI updates: `ArchiveManager::subscribe()` pushes a `watch` notification on every state transition and throttled (~4 Hz) during active progress ticks so extraction stays live even when downloads are idle.
+- Restart safety: both `extracting` and queued `ready` records become `interrupted` on restart so nothing stays stuck silently.
+- Password hygiene: never log, never write to `archives.json` (written atomically with mode `0o600` on Unix) or `desktop.json`.
+- Custom ZIP reader vs `zip` crate tradeoff: the custom reader covers Stored/Deflate, Zip64, data descriptors, UTF-8 filenames, CRC-32, cancellation, and staging with zero new crates (reusing locked `flate2` and `crc32fast`), keeping Android's dependency graph unchanged and offline Cargo builds reproducible. Tradeoff: legacy non-UTF-8 CP437 filenames, ZipCrypto/AES decryption, BZip2/Zstd/LZMA methods, and multi-disk spanning are rejected rather than supported. Re-evaluate adopting the `zip` crate (with default features off, pure-Rust backends) when encrypted ZIP decryption or non-UTF-8 legacy archives become required.
 
 ## 5. Destination Policies
 

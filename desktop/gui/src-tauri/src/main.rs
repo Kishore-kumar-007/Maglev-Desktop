@@ -186,6 +186,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
     let archives = Arc::new(ArchiveManager::open(engine.state_dir()));
     let mut sub = engine.subscribe();
     let mut grab_sub = grabber.subscribe();
+    let mut archive_sub = archives.subscribe();
     let mut previous = sub.snapshot.borrow_and_update().clone();
     engine.start_pump()?;
     let s = slot.insert(Session {
@@ -255,13 +256,22 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
             }
         }
     });
+    let app_gr = app.clone();
     tauri::async_runtime::spawn(async move {
         while grab_sub.changed().await.is_ok() {
-            let h = app.state::<Host>();
+            let h = app_gr.state::<Host>();
             let guard = h.session.lock().await;
             let Some(s) = guard.as_ref() else { break };
             let existing = s.engine.existing_urls();
-            let _ = app.emit_to("main", "grab-update", s.grabber.snapshot(&existing));
+            let _ = app_gr.emit_to("main", "grab-update", s.grabber.snapshot(&existing));
+        }
+    });
+    tauri::async_runtime::spawn(async move {
+        while archive_sub.changed().await.is_ok() {
+            let h = app.state::<Host>();
+            let mut guard = h.session.lock().await;
+            let Some(s) = guard.as_mut() else { break };
+            let _ = app.emit_to("main", "desktop-update", s.view());
         }
     });
     Ok(s.view())
@@ -406,6 +416,9 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
             d.pause_all().await?;
         }
         Action::ToggleAltSpeed => {
+            if !settings.prefs.bandwidth.alt_enabled && settings.prefs.bandwidth.alt_http_down_bps == 0 {
+                return Err("Set a temporary HTTP speed limit in Settings → Bandwidth first.".into());
+            }
             settings.prefs.bandwidth.alt_enabled = !settings.prefs.bandwidth.alt_enabled;
             s.save(settings)?;
         }

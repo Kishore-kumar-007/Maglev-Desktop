@@ -126,7 +126,15 @@ impl Anchor {
             let fd = OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-                .open(&p)?;
+                .open(&p)
+                .map_err(|e| {
+                    if e.raw_os_error() == Some(libc::EMFILE) {
+                        return Error::other(
+                            "Open-file limit reached while pinning torrent files. Raise ulimit -n or choose a smaller torrent.",
+                        );
+                    }
+                    e
+                })?;
             self.path = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
             self.pins.push(fd);
         }
@@ -277,7 +285,15 @@ pub(super) fn open(
             use std::os::windows::fs::OpenOptionsExt;
             opts.share_mode(1).custom_flags(0x00200000);
         }
-        let f = opts.open(dir_path.join(rel.file_name().unwrap()))?;
+        let f = opts.open(dir_path.join(rel.file_name().unwrap())).map_err(|e| {
+            #[cfg(unix)]
+            if e.raw_os_error() == Some(libc::EMFILE) {
+                return Error::other(
+                    "Open-file limit reached while pinning torrent files. Raise ulimit -n or choose a smaller torrent.",
+                );
+            }
+            e
+        })?;
         let id = identity(&f)?;
         rels.push(rel);
         ids.push(id);
@@ -309,13 +325,22 @@ pub(super) fn open(
             return Err(Error::other("Torrent files were replaced"));
         }
     } else {
-        crate::meta::write_atomic(&receipt, &bytes)?
+        crate::meta::write_atomic(&receipt, &bytes).map_err(|e| {
+            #[cfg(unix)]
+            if e.raw_os_error() == Some(libc::EMFILE) {
+                return Error::other(
+                    "Open-file limit reached while pinning torrent files. Raise ulimit -n or choose a smaller torrent.",
+                );
+            }
+            e
+        })?
     }
     Ok(handles)
 }
 
 #[test]
 fn scalable_validation_and_receipts() {
+    let _ = librqbit::try_increase_nofile_limit();
     let make = |n: usize| -> Vec<PathBuf> {
         (0..n)
             .map(|i| PathBuf::from(format!("dir_{}/item_{i:05}.bin", i / 100)))

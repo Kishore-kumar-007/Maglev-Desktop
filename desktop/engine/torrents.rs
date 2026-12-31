@@ -68,7 +68,7 @@ impl Desktop {
         self.torrents.0.get().is_some()
     }
 
-    /// Explicit opt-in. No DHT, port mapping, inbound listener or LAN discovery.
+    /// Explicit opt-in. DHT and inbound TCP listener off by default; no port mapping or LAN discovery.
     pub async fn initialize_torrents(&self) -> Result<()> {
         self.torrent_session().await.map(|_| ())
     }

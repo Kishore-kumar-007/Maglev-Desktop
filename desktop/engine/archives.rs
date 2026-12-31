@@ -330,6 +330,9 @@ fn parse_zip_central_dir(file: &mut File, file_len: u64) -> Result<(Vec<ZipEntry
             return Err("Invalid Zip64 locator signature".into());
         }
         let z64_off = read_u64(&loc, 8)?;
+        if z64_off.checked_add(56).is_none_or(|end| end > file_len) {
+            return Err("Corrupt Zip64 EOCD offset".into());
+        }
         let mut z64 = [0u8; 56];
         file.seek(SeekFrom::Start(z64_off))
             .map_err(|e| format!("Cannot seek Zip64 EOCD: {e}"))?;
@@ -343,7 +346,7 @@ fn parse_zip_central_dir(file: &mut File, file_len: u64) -> Result<(Vec<ZipEntry
         cd_offset = read_u64(&z64, 48)?;
     }
 
-    if total_entries as usize > MAX_ENTRIES {
+    if total_entries > MAX_ENTRIES as u64 {
         return Err(format!("Archive exceeds safe entry limit ({MAX_ENTRIES})"));
     }
     if cd_size > 64 * 1024 * 1024 || cd_offset.saturating_add(cd_size) > file_len {
@@ -399,15 +402,24 @@ fn parse_zip_central_dir(file: &mut File, file_len: u64) -> Result<(Vec<ZipEntry
             }
             if tag == 0x0001 {
                 let mut zpos = body_start;
-                if uncomp_size == 0xFFFF_FFFF && zpos + 8 <= body_end {
+                if uncomp_size == 0xFFFF_FFFF {
+                    if zpos + 8 > body_end {
+                        return Err("Truncated Zip64 uncompressed size".into());
+                    }
                     uncomp_size = read_u64(extra, zpos)?;
                     zpos += 8;
                 }
-                if comp_size == 0xFFFF_FFFF && zpos + 8 <= body_end {
+                if comp_size == 0xFFFF_FFFF {
+                    if zpos + 8 > body_end {
+                        return Err("Truncated Zip64 compressed size".into());
+                    }
                     comp_size = read_u64(extra, zpos)?;
                     zpos += 8;
                 }
-                if local_off == 0xFFFF_FFFF && zpos + 8 <= body_end {
+                if local_off == 0xFFFF_FFFF {
+                    if zpos + 8 > body_end {
+                        return Err("Truncated Zip64 local header offset".into());
+                    }
                     local_off = read_u64(extra, zpos)?;
                 }
             }
@@ -514,15 +526,57 @@ fn resolve_dest(archive: &Path, policy: &ExtractPolicy, state_dir: &Path) -> Res
         }
     };
     if let Ok(canon_state) = state_dir.canonicalize() {
-        if let Ok(canon_dest) = dest.canonicalize() {
-            if canon_dest.starts_with(&canon_state) {
-                return Err("Choose an extraction destination outside application state".into());
+        if dest.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err("Extraction directory cannot contain '..' segments".into());
+        }
+        let mut probe = dest.as_path();
+        let inside = loop {
+            if let Ok(canon) = probe.canonicalize() {
+                break canon.starts_with(&canon_state);
             }
-        } else if dest.starts_with(state_dir) {
+            match probe.parent() {
+                Some(p) if p != probe => probe = p,
+                _ => break dest.starts_with(state_dir),
+            }
+        };
+        if inside {
             return Err("Choose an extraction destination outside application state".into());
         }
     }
     Ok(dest)
+}
+
+fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.{n}.tmp", std::process::id()));
+    let tmp_path = PathBuf::from(tmp);
+    let write_res = (|| -> io::Result<()> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp_path)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
 }
 
 fn promote_no_replace(src: &Path, dst: &Path) -> io::Result<()> {
@@ -541,11 +595,18 @@ fn promote_no_replace(src: &Path, dst: &Path) -> io::Result<()> {
         return Ok(());
     }
     // Fallback strictly using create_new so existing unrelated files are never overwritten.
+    // Remove the partial destination if copying or syncing fails.
     let mut reader = File::open(src)?;
     let mut writer = OpenOptions::new().write(true).create_new(true).open(dst)?;
-    io::copy(&mut reader, &mut writer)?;
-    writer.sync_all()?;
+    let res = (|| -> io::Result<()> {
+        io::copy(&mut reader, &mut writer)?;
+        writer.sync_all()
+    })();
     drop(writer);
+    if let Err(e) = res {
+        let _ = fs::remove_file(dst);
+        return Err(e);
+    }
     let _ = fs::remove_file(src);
     Ok(())
 }
@@ -645,6 +706,9 @@ pub fn extract_zip_sync(
                 fs::create_dir_all(p)
                     .map_err(|e| (ExtractState::Failed, format!("Cannot create directory: {e}")))?;
             }
+            if entry.local_header_offset.checked_add(30).is_none_or(|end| end > file_len) {
+                return Err((ExtractState::Failed, "Corrupt ZIP local header offset".into()));
+            }
             // Read local file header to find exact data offset.
             file.seek(SeekFrom::Start(entry.local_header_offset))
                 .map_err(|e| (ExtractState::Failed, format!("Cannot seek entry: {e}")))?;
@@ -673,11 +737,12 @@ pub fn extract_zip_sync(
             let mut hasher = crc32fast::Hasher::new();
             let mut written_entry = 0u64;
 
-            let max_entry_allowed = if entry.compressed_size > 0 && entry.uncompressed_size >= RATIO_CHECK_MIN_BYTES {
-                entry.compressed_size.saturating_mul(MAX_COMPRESSION_RATIO).min(MAX_SINGLE_FILE_BYTES)
-            } else {
-                MAX_SINGLE_FILE_BYTES
-            };
+            // Never decompress beyond the declared uncompressed size (prevents forged small-header bombs).
+            let mut max_entry_allowed = entry.uncompressed_size.min(MAX_SINGLE_FILE_BYTES);
+            if entry.compressed_size > 0 && entry.uncompressed_size >= RATIO_CHECK_MIN_BYTES {
+                max_entry_allowed = max_entry_allowed
+                    .min(entry.compressed_size.saturating_mul(MAX_COMPRESSION_RATIO));
+            }
 
             let read_res = match entry.method {
                 0 => copy_checked(
@@ -729,20 +794,43 @@ pub fn extract_zip_sync(
                 ));
             }
         }
+        let mut created_dirs: Vec<PathBuf> = Vec::new();
+        let dest_existed = dest_dir.exists();
         fs::create_dir_all(dest_dir)
             .map_err(|e| (ExtractState::Failed, format!("Cannot create destination folder: {e}")))?;
+        if !dest_existed {
+            created_dirs.push(dest_dir.to_path_buf());
+        }
         for entry in &entries {
             if entry.is_dir {
-                fs::create_dir_all(dest_dir.join(&entry.path))
+                let d = dest_dir.join(&entry.path);
+                let existed = d.exists();
+                fs::create_dir_all(&d)
                     .map_err(|e| (ExtractState::Failed, format!("Cannot create folder: {e}")))?;
+                if !existed {
+                    created_dirs.push(d);
+                }
             }
         }
+        let mut promoted: Vec<PathBuf> = Vec::with_capacity(staged_files.len());
+        let rollback = |files: &[PathBuf], dirs: &[PathBuf]| {
+            for f in files.iter().rev() {
+                let _ = fs::remove_file(f);
+            }
+            for d in dirs.iter().rev() {
+                let _ = fs::remove_dir(d);
+            }
+        };
         for (src, dst) in staged_files {
             if cancel.load(Ordering::Acquire) {
+                rollback(&promoted, &created_dirs);
                 return Err((ExtractState::Cancelled, "Extraction cancelled before promotion.".into()));
             }
-            promote_no_replace(&src, &dst)
-                .map_err(|e| (ExtractState::Failed, format!("Cannot finalize extracted file: {e}")))?;
+            if let Err(e) = promote_no_replace(&src, &dst) {
+                rollback(&promoted, &created_dirs);
+                return Err((ExtractState::Failed, format!("Cannot finalize extracted file: {e}")));
+            }
+            promoted.push(dst);
         }
         Ok(())
     })();
@@ -795,6 +883,7 @@ pub struct ArchiveManager {
     cancels: Arc<Mutex<BTreeMap<String, Arc<AtomicBool>>>>,
     /// Strictly 1 concurrent extraction worker (conservative for 8 GB RAM laptops).
     gate: Arc<Semaphore>,
+    changes: watch::Sender<u64>,
 }
 
 impl ArchiveManager {
@@ -808,17 +897,19 @@ impl ArchiveManager {
             .unwrap_or_default();
         let mut dirty = false;
         for r in records.values_mut() {
-            if r.state == ExtractState::Extracting {
+            if matches!(r.state, ExtractState::Extracting | ExtractState::Ready) {
                 r.state = ExtractState::Interrupted;
                 r.message = Some("Interrupted by shutdown; retry extraction when ready.".into());
                 dirty = true;
             }
         }
+        let (changes, _) = watch::channel(0u64);
         let mgr = Self {
             state_dir: state_dir.to_owned(),
             records: Arc::new(Mutex::new(records)),
             cancels: Default::default(),
             gate: Arc::new(Semaphore::new(1)),
+            changes,
         };
         if dirty {
             mgr.persist();
@@ -826,10 +917,18 @@ impl ArchiveManager {
         mgr
     }
 
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    fn bump(tx: &watch::Sender<u64>) {
+        tx.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
     fn persist(&self) {
         let map = self.records.lock();
         if let Ok(bytes) = serde_json::to_vec(&*map) {
-            let _ = crate::meta::write_atomic(&self.state_dir.join("archives.json"), &bytes);
+            let _ = write_private_atomic(&self.state_dir.join("archives.json"), &bytes);
         }
     }
 
@@ -880,6 +979,7 @@ impl ArchiveManager {
             };
             self.records.lock().insert(job_id, rec.clone());
             self.persist();
+            Self::bump(&self.changes);
             return Ok(rec);
         }
         if !is_supported_zip(&archive_path) {
@@ -908,11 +1008,13 @@ impl ArchiveManager {
         };
         self.records.lock().insert(job_id.clone(), initial.clone());
         self.persist();
+        Self::bump(&self.changes);
 
         let records = self.records.clone();
         let cancels = self.cancels.clone();
         let gate = self.gate.clone();
         let state_dir = self.state_dir.clone();
+        let changes = self.changes.clone();
         rt.spawn(async move {
             let _permit = match gate.acquire_owned().await {
                 Ok(p) => p,
@@ -921,18 +1023,39 @@ impl ArchiveManager {
                     return;
                 }
             };
+            if cancel.load(Ordering::Acquire) {
+                cancels.lock().remove(&job_id);
+                {
+                    let mut map = records.lock();
+                    if let Some(r) = map.get_mut(&job_id) {
+                        r.state = ExtractState::Cancelled;
+                        r.message = Some("Extraction cancelled before starting; archive preserved.".into());
+                        r.updated_at = now_secs();
+                    }
+                    if let Ok(bytes) = serde_json::to_vec(&*map) {
+                        let _ = write_private_atomic(&state_dir.join("archives.json"), &bytes);
+                    }
+                }
+                Self::bump(&changes);
+                return;
+            }
             {
-                if let Some(r) = records.lock().get_mut(&job_id) {
+                let mut map = records.lock();
+                if let Some(r) = map.get_mut(&job_id) {
                     r.state = ExtractState::Extracting;
                     r.updated_at = now_secs();
                 }
-                if let Ok(bytes) = serde_json::to_vec(&*records.lock()) {
-                    let _ = crate::meta::write_atomic(&state_dir.join("archives.json"), &bytes);
+                if let Ok(bytes) = serde_json::to_vec(&*map) {
+                    let _ = write_private_atomic(&state_dir.join("archives.json"), &bytes);
                 }
             }
+            Self::bump(&changes);
             let job_key = job_id.clone();
             let recs_p = records.clone();
+            let changes_p = changes.clone();
             let res = tokio::task::spawn_blocking(move || {
+                let mut last_emit = Instant::now() - Duration::from_secs(1);
+                let mut last_files = usize::MAX;
                 extract_zip_sync(&archive_path, &dest_dir, &cancel, |done, total, fd, ft| {
                     if let Some(r) = recs_p.lock().get_mut(&job_key) {
                         r.extracted_bytes = done;
@@ -940,6 +1063,11 @@ impl ArchiveManager {
                         r.files_done = fd;
                         r.files_total = ft;
                         r.updated_at = now_secs();
+                    }
+                    if fd != last_files || last_emit.elapsed() >= Duration::from_millis(250) {
+                        last_files = fd;
+                        last_emit = Instant::now();
+                        Self::bump(&changes_p);
                     }
                 })
             })
@@ -970,9 +1098,10 @@ impl ArchiveManager {
                     r.updated_at = now_secs();
                 }
                 if let Ok(bytes) = serde_json::to_vec(&*map) {
-                    let _ = crate::meta::write_atomic(&state_dir.join("archives.json"), &bytes);
+                    let _ = write_private_atomic(&state_dir.join("archives.json"), &bytes);
                 }
             }
+            Self::bump(&changes);
         });
         Ok(initial)
     }
@@ -983,11 +1112,16 @@ mod tests {
     use super::*;
     use flate2::{write::DeflateEncoder, Compression};
 
-    fn build_zip(entries: &[(&str, &[u8], u16, u16, u32)]) -> Vec<u8> {
+    fn build_zip_opts(
+        entries: &[(&str, &[u8], u16, u16, u32)],
+        data_desc: bool,
+        zip64: bool,
+    ) -> Vec<u8> {
         let mut out = Vec::new();
         let mut cd = Vec::new();
-        for &(name, data, method, flags, ext_attrs) in entries {
-            let local_off = out.len() as u32;
+        for &(name, data, method, base_flags, ext_attrs) in entries {
+            let local_off = out.len() as u64;
+            let flags = if data_desc { base_flags | (1 << 3) } else { base_flags };
             let mut crc = crc32fast::Hasher::new();
             crc.update(data);
             let crc32 = crc.finalize();
@@ -999,50 +1133,107 @@ mod tests {
                 data.to_vec()
             };
             let nb = name.as_bytes();
-            // Local file header
+            // Local file header (zeroed crc/sizes when data descriptor bit is set).
             out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&(if zip64 { 45u16 } else { 20u16 }).to_le_bytes());
             out.extend_from_slice(&flags.to_le_bytes());
             out.extend_from_slice(&method.to_le_bytes());
-            out.extend_from_slice(&0u32.to_le_bytes()); // time/date
-            out.extend_from_slice(&crc32.to_le_bytes());
-            out.extend_from_slice(&(comp.len() as u32).to_le_bytes());
-            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            let (lf_crc, lf_comp, lf_uncomp) = if data_desc {
+                (0u32, 0u32, 0u32)
+            } else {
+                (crc32, comp.len() as u32, data.len() as u32)
+            };
+            out.extend_from_slice(&lf_crc.to_le_bytes());
+            out.extend_from_slice(&lf_comp.to_le_bytes());
+            out.extend_from_slice(&lf_uncomp.to_le_bytes());
             out.extend_from_slice(&(nb.len() as u16).to_le_bytes());
             out.extend_from_slice(&0u16.to_le_bytes());
             out.extend_from_slice(nb);
             out.extend_from_slice(&comp);
+            if data_desc {
+                out.extend_from_slice(&0x0807_4b50u32.to_le_bytes());
+                out.extend_from_slice(&crc32.to_le_bytes());
+                out.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+                out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            }
+
+            let mut extra = Vec::new();
+            let (cd_comp, cd_uncomp, cd_off) = if zip64 {
+                extra.extend_from_slice(&0x0001u16.to_le_bytes());
+                extra.extend_from_slice(&24u16.to_le_bytes());
+                extra.extend_from_slice(&(data.len() as u64).to_le_bytes());
+                extra.extend_from_slice(&(comp.len() as u64).to_le_bytes());
+                extra.extend_from_slice(&local_off.to_le_bytes());
+                (0xFFFF_FFFFu32, 0xFFFF_FFFFu32, 0xFFFF_FFFFu32)
+            } else {
+                (comp.len() as u32, data.len() as u32, local_off as u32)
+            };
 
             // Central dir header
             cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-            cd.extend_from_slice(&((3u16 << 8) | 20).to_le_bytes()); // Unix
-            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&((3u16 << 8) | 45).to_le_bytes());
+            cd.extend_from_slice(&(if zip64 { 45u16 } else { 20u16 }).to_le_bytes());
             cd.extend_from_slice(&flags.to_le_bytes());
             cd.extend_from_slice(&method.to_le_bytes());
             cd.extend_from_slice(&0u32.to_le_bytes());
             cd.extend_from_slice(&crc32.to_le_bytes());
-            cd.extend_from_slice(&(comp.len() as u32).to_le_bytes());
-            cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            cd.extend_from_slice(&cd_comp.to_le_bytes());
+            cd.extend_from_slice(&cd_uncomp.to_le_bytes());
             cd.extend_from_slice(&(nb.len() as u16).to_le_bytes());
-            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&(extra.len() as u16).to_le_bytes());
             cd.extend_from_slice(&0u16.to_le_bytes());
             cd.extend_from_slice(&0u16.to_le_bytes());
             cd.extend_from_slice(&0u16.to_le_bytes());
             cd.extend_from_slice(&ext_attrs.to_le_bytes());
-            cd.extend_from_slice(&local_off.to_le_bytes());
+            cd.extend_from_slice(&cd_off.to_le_bytes());
             cd.extend_from_slice(nb);
+            cd.extend_from_slice(&extra);
         }
-        let cd_off = out.len() as u32;
+        let cd_off = out.len() as u64;
+        let cd_len = cd.len() as u64;
         out.extend_from_slice(&cd);
-        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-        out.extend_from_slice(&(cd.len() as u32).to_le_bytes());
-        out.extend_from_slice(&cd_off.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
+        if zip64 {
+            let z64_off = out.len() as u64;
+            out.extend_from_slice(&0x0606_4b50u32.to_le_bytes());
+            out.extend_from_slice(&44u64.to_le_bytes());
+            out.extend_from_slice(&45u16.to_le_bytes());
+            out.extend_from_slice(&45u16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&(entries.len() as u64).to_le_bytes());
+            out.extend_from_slice(&(entries.len() as u64).to_le_bytes());
+            out.extend_from_slice(&cd_len.to_le_bytes());
+            out.extend_from_slice(&cd_off.to_le_bytes());
+            // Zip64 EOCD Locator
+            out.extend_from_slice(&0x0706_4b50u32.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&z64_off.to_le_bytes());
+            out.extend_from_slice(&1u32.to_le_bytes());
+            // EOCD with sentinels
+            out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0xFFFFu16.to_le_bytes());
+            out.extend_from_slice(&0xFFFFu16.to_le_bytes());
+            out.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+            out.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+        } else {
+            out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+            out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+            out.extend_from_slice(&(cd_len as u32).to_le_bytes());
+            out.extend_from_slice(&(cd_off as u32).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+        }
         out
+    }
+
+    fn build_zip(entries: &[(&str, &[u8], u16, u16, u32)]) -> Vec<u8> {
+        build_zip_opts(entries, false, false)
     }
 
     fn temp_root(tag: &str) -> PathBuf {
@@ -1058,58 +1249,261 @@ mod tests {
         p
     }
 
-    #[test]
-    fn zip_valid_empty_unicode_collision_corruption_and_guards() {
-        let root = temp_root("all");
-        let reg = 0o100644u32 << 16;
-        let dir_mode = 0o040755u32 << 16;
-        let sym_mode = 0o120777u32 << 16;
+    const REG: u32 = 0o100644u32 << 16;
+    const DIR_MODE: u32 = 0o040755u32 << 16;
+    const SYM_MODE: u32 = 0o120777u32 << 16;
 
-        // 1. Valid stored + deflate + nested + unicode + empty dir.
+    #[test]
+    fn zip_stored_and_deflate_match_reference() {
+        let root = temp_root("valid");
         let z = root.join("ok.zip");
         let big = b"maglev-archive-data-".repeat(200);
         fs::write(
             &z,
             build_zip(&[
-                ("docs/", b"", 0, 0, dir_mode),
-                ("docs/héllo.txt", b"bonjour", 0, 1 << 11, reg),
-                ("nested/big.bin", &big, 8, 0, reg),
+                ("empty_dir/", b"", 0, 0, DIR_MODE),
+                ("docs/", b"", 0, 0, DIR_MODE),
+                ("docs/héllo world.txt", b"bonjour", 0, 1 << 11, REG),
+                ("docs/日本語.txt", b"utf8-content", 8, 1 << 11, REG),
+                ("nested/big.bin", &big, 8, 0, REG),
             ]),
         )
         .unwrap();
         let out = root.join("ok");
         let cancel = AtomicBool::new(false);
         let (n, files) = extract_zip_sync(&z, &out, &cancel, |_, _, _, _| {}).unwrap();
-        assert_eq!(files, 2);
-        assert_eq!(n, 7 + big.len() as u64);
-        assert_eq!(fs::read(out.join("docs/héllo.txt")).unwrap(), b"bonjour");
+        assert_eq!(files, 3);
+        assert_eq!(n, 7 + 12 + big.len() as u64);
+        assert!(out.join("empty_dir").is_dir());
+        assert_eq!(fs::read(out.join("docs/héllo world.txt")).unwrap(), b"bonjour");
+        assert_eq!(fs::read(out.join("docs/日本語.txt")).unwrap(), b"utf8-content");
         assert_eq!(fs::read(out.join("nested/big.bin")).unwrap(), big);
         assert!(z.exists(), "source archive must be preserved");
+        fs::remove_dir_all(root).unwrap();
+    }
 
-        // 2. Collision refuses overwrite and leaves unrelated file untouched.
-        fs::write(out.join("docs/héllo.txt"), b"keep-me").unwrap();
-        assert!(extract_zip_sync(&z, &out, &cancel, |_, _, _, _| {}).is_err());
-        assert_eq!(fs::read(out.join("docs/héllo.txt")).unwrap(), b"keep-me");
+    #[test]
+    fn zip_empty_archive() {
+        let root = temp_root("empty");
+        let z = root.join("empty.zip");
+        fs::write(&z, build_zip(&[])).unwrap();
+        let (n, files) =
+            extract_zip_sync(&z, &root.join("out"), &AtomicBool::new(false), |_, _, _, _| {})
+                .unwrap();
+        assert_eq!((n, files), (0, 0));
+        assert!(root.join("out").is_dir());
+        fs::remove_dir_all(root).unwrap();
+    }
 
-        // 3. Empty archive succeeds cleanly.
-        let empty = root.join("empty.zip");
-        fs::write(&empty, build_zip(&[])).unwrap();
+    #[test]
+    fn zip_zip64_end_and_extra_field() {
+        let root = temp_root("zip64");
+        let payload = b"zip64-payload-".repeat(128);
+        let z = root.join("z64.zip");
+        fs::write(
+            &z,
+            build_zip_opts(&[("dir/data.bin", &payload, 8, 0, REG)], false, true),
+        )
+        .unwrap();
+        let out = root.join("out");
+        let (n, files) =
+            extract_zip_sync(&z, &out, &AtomicBool::new(false), |_, _, _, _| {}).unwrap();
+        assert_eq!((n, files), (payload.len() as u64, 1));
+        assert_eq!(fs::read(out.join("dir/data.bin")).unwrap(), payload);
+
+        // Truncated Zip64 EOCD offset must fail cleanly.
+        let mut bad = build_zip_opts(&[("a.bin", b"123", 0, 0, REG)], false, true);
+        let loc_pos = bad.windows(4).rposition(|w| w == 0x0706_4b50u32.to_le_bytes()).unwrap();
+        bad[loc_pos + 8..loc_pos + 16].copy_from_slice(&999_999u64.to_le_bytes());
+        let bz = root.join("bad64.zip");
+        fs::write(&bz, bad).unwrap();
+        assert!(extract_zip_sync(&bz, &root.join("badout"), &AtomicBool::new(false), |_, _, _, _| {}).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn zip_data_descriptor_entries() {
+        let root = temp_root("dd");
+        let content = b"streamed-with-data-descriptor-".repeat(50);
+        let z = root.join("dd.zip");
+        fs::write(
+            &z,
+            build_zip_opts(
+                &[
+                    ("a.txt", b"stored-dd", 0, 0, REG),
+                    ("b.bin", &content, 8, 0, REG),
+                ],
+                true,
+                false,
+            ),
+        )
+        .unwrap();
+        let out = root.join("out");
+        let (n, files) =
+            extract_zip_sync(&z, &out, &AtomicBool::new(false), |_, _, _, _| {}).unwrap();
+        assert_eq!(files, 2);
+        assert_eq!(n, 9 + content.len() as u64);
+        assert_eq!(fs::read(out.join("a.txt")).unwrap(), b"stored-dd");
+        assert_eq!(fs::read(out.join("b.bin")).unwrap(), content);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn zip_large_single_file_and_many_small_files() {
+        let root = temp_root("scale");
+        // Deterministic pseudo-random payload (xorshift64) avoids artificial >200:1 deflate ratio.
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let big_data: Vec<u8> = (0..(4 * 1024 * 1024))
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 56) as u8
+            })
+            .collect();
+        let z_big = root.join("big.zip");
+        fs::write(&z_big, build_zip(&[("large.bin", &big_data, 8, 0, REG)])).unwrap();
+        let out_big = root.join("big");
+        let (n, files) =
+            extract_zip_sync(&z_big, &out_big, &AtomicBool::new(false), |_, _, _, _| {}).unwrap();
+        assert_eq!((n, files), (big_data.len() as u64, 1));
+        assert_eq!(fs::read(out_big.join("large.bin")).unwrap(), big_data);
+
+        let names: Vec<String> = (0..500).map(|i| format!("sub_{}/f_{i:04}.txt", i / 50)).collect();
+        let body = b"small-file-body";
+        let entries: Vec<_> = names
+            .iter()
+            .map(|n| (n.as_str(), body.as_slice(), 8u16, 0u16, REG))
+            .collect();
+        let z_many = root.join("many.zip");
+        fs::write(&z_many, build_zip(&entries)).unwrap();
+        let out_many = root.join("many");
+        let (n2, files2) =
+            extract_zip_sync(&z_many, &out_many, &AtomicBool::new(false), |_, _, _, _| {}).unwrap();
+        assert_eq!((n2, files2), ((500 * body.len()) as u64, 500));
+        assert_eq!(fs::read(out_many.join("sub_9/f_0499.txt")).unwrap(), body);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn zip_corrupt_crc_truncated_and_missing_eocd() {
+        let root = temp_root("corrupt");
+        let cancel = AtomicBool::new(false);
+
+        let mut corrupt_bytes = build_zip(&[("a.txt", b"hello-world", 0, 0, REG)]);
+        let idx = corrupt_bytes.windows(11).position(|w| w == b"hello-world").unwrap();
+        corrupt_bytes[idx] ^= 0xFF;
+        let corrupt = root.join("corrupt.zip");
+        fs::write(&corrupt, &corrupt_bytes).unwrap();
         assert_eq!(
-            extract_zip_sync(&empty, &root.join("empty"), &cancel, |_, _, _, _| {}).unwrap(),
-            (0, 0)
+            extract_zip_sync(&corrupt, &root.join("c1"), &cancel, |_, _, _, _| {})
+                .unwrap_err()
+                .0,
+            ExtractState::Failed
         );
 
-        // 4. Rejects traversal, absolute path, symlink, Windows device name, duplicate names.
+        let trunc = root.join("trunc.zip");
+        fs::write(&trunc, &corrupt_bytes[..corrupt_bytes.len() / 2]).unwrap();
+        assert_eq!(
+            extract_zip_sync(&trunc, &root.join("c2"), &cancel, |_, _, _, _| {})
+                .unwrap_err()
+                .0,
+            ExtractState::Failed
+        );
+
+        let no_eocd = root.join("none.zip");
+        fs::write(&no_eocd, b"not-a-zip-file-at-all-just-bytes").unwrap();
+        assert_eq!(
+            extract_zip_sync(&no_eocd, &root.join("c3"), &cancel, |_, _, _, _| {})
+                .unwrap_err()
+                .0,
+            ExtractState::Failed
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn zip_password_required_and_unsupported_method() {
+        let root = temp_root("enc");
+        let cancel = AtomicBool::new(false);
+
+        let enc = root.join("enc.zip");
+        fs::write(&enc, build_zip(&[("secret.txt", b"abc", 0, 1, REG)])).unwrap();
+        assert_eq!(
+            extract_zip_sync(&enc, &root.join("enc"), &cancel, |_, _, _, _| {})
+                .unwrap_err()
+                .0,
+            ExtractState::PasswordRequired
+        );
+
+        let mut bzip = build_zip(&[("x.txt", b"abc", 0, 0, REG)]);
+        // Patch compression method to 12 (BZip2) in both local header and central dir.
+        bzip[8..10].copy_from_slice(&12u16.to_le_bytes());
+        let cd_pos = bzip.windows(4).position(|w| w == 0x0201_4b50u32.to_le_bytes()).unwrap();
+        bzip[cd_pos + 10..cd_pos + 12].copy_from_slice(&12u16.to_le_bytes());
+        let bz = root.join("bzip.zip");
+        fs::write(&bz, bzip).unwrap();
+        let err = extract_zip_sync(&bz, &root.join("bz"), &cancel, |_, _, _, _| {}).unwrap_err();
+        assert_eq!(err.0, ExtractState::Failed);
+        assert!(err.1.contains("Unsupported ZIP compression method"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn zip_forged_size_mismatch_and_zip_bomb_rejected() {
+        let root = temp_root("bomb");
+        let cancel = AtomicBool::new(false);
+
+        // Declared ratio > 200:1 on >= 1 MiB.
+        let bomb_data = vec![0u8; 2 * 1024 * 1024];
+        let bomb = root.join("bomb.zip");
+        fs::write(&bomb, build_zip(&[("zeros.bin", &bomb_data, 8, 0, REG)])).unwrap();
+        assert_eq!(
+            extract_zip_sync(&bomb, &root.join("bomb"), &cancel, |_, _, _, _| {})
+                .unwrap_err()
+                .0,
+            ExtractState::Failed
+        );
+
+        // Forged header claiming uncompressed_size = 100 bytes when stream expands to 64 KiB.
+        let expanding = vec![0u8; 64 * 1024];
+        let mut forged = build_zip(&[("lie.bin", &expanding, 8, 0, REG)]);
+        let cd_pos = forged.windows(4).position(|w| w == 0x0201_4b50u32.to_le_bytes()).unwrap();
+        forged[cd_pos + 24..cd_pos + 28].copy_from_slice(&100u32.to_le_bytes());
+        let fz = root.join("forged.zip");
+        fs::write(&fz, forged).unwrap();
+        let err = extract_zip_sync(&fz, &root.join("forged"), &cancel, |_, _, _, _| {}).unwrap_err();
+        assert_eq!(err.0, ExtractState::Failed);
+        assert!(err.1.contains("size/ratio limit") || err.1.contains("mismatch"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn zip_path_traversal_symlinks_collisions_and_reserved_names() {
+        let root = temp_root("guards");
+        let cancel = AtomicBool::new(false);
         for (label, entries) in [
-            ("dotdot", vec![("../evil.txt", b"x".as_slice(), 0, 0, reg)]),
-            ("abs", vec![("/etc/evil", b"x".as_slice(), 0, 0, reg)]),
-            ("symlink", vec![("link", b"/etc/passwd".as_slice(), 0, 0, sym_mode)]),
-            ("device", vec![("CON.txt", b"x".as_slice(), 0, 0, reg)]),
+            ("dotdot", vec![("../evil.txt", b"x".as_slice(), 0, 0, REG)]),
+            ("abs", vec![("/etc/evil", b"x".as_slice(), 0, 0, REG)]),
+            ("bslash", vec![(r"a\b.txt", b"x".as_slice(), 0, 0, REG)]),
+            ("symlink", vec![("link", b"/etc/passwd".as_slice(), 0, 0, SYM_MODE)]),
+            ("device_con", vec![("CON.txt", b"x".as_slice(), 0, 0, REG)]),
+            ("device_com1", vec![("COM1.bin", b"x".as_slice(), 0, 0, REG)]),
+            ("device_nul", vec![("dir/nul", b"x".as_slice(), 0, 0, REG)]),
+            ("trailing_dot", vec![("bad.", b"x".as_slice(), 0, 0, REG)]),
+            ("trailing_space", vec![("bad ", b"x".as_slice(), 0, 0, REG)]),
             (
-                "dup",
+                "dup_case",
                 vec![
-                    ("a/File.txt", b"1".as_slice(), 0, 0, reg),
-                    ("A/file.txt", b"2".as_slice(), 0, 0, reg),
+                    ("a/File.txt", b"1".as_slice(), 0, 0, REG),
+                    ("A/file.txt", b"2".as_slice(), 0, 0, REG),
+                ],
+            ),
+            (
+                "dup_exact",
+                vec![
+                    ("dup.txt", b"1".as_slice(), 0, 0, REG),
+                    ("dup.txt", b"2".as_slice(), 0, 0, REG),
                 ],
             ),
         ] {
@@ -1121,41 +1515,52 @@ mod tests {
             );
         }
 
-        // 5. Encrypted entry reports PasswordRequired.
-        let enc = root.join("enc.zip");
-        fs::write(&enc, build_zip(&[("secret.txt", b"abc", 0, 1, reg)])).unwrap();
-        assert_eq!(
-            extract_zip_sync(&enc, &root.join("enc"), &cancel, |_, _, _, _| {})
-                .unwrap_err()
-                .0,
-            ExtractState::PasswordRequired
-        );
+        // Pre-existing file collision leaves existing data untouched.
+        let z = root.join("ok.zip");
+        fs::write(&z, build_zip(&[("keep.txt", b"new", 0, 0, REG)])).unwrap();
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        fs::write(out.join("keep.txt"), b"keep-me").unwrap();
+        assert!(extract_zip_sync(&z, &out, &cancel, |_, _, _, _| {}).is_err());
+        assert_eq!(fs::read(out.join("keep.txt")).unwrap(), b"keep-me");
+        fs::remove_dir_all(root).unwrap();
+    }
 
-        // 6. Corrupted payload fails CRC-32 check.
-        let mut corrupt_bytes = build_zip(&[("a.txt", b"hello-world", 0, 0, reg)]);
-        let idx = corrupt_bytes.windows(11).position(|w| w == b"hello-world").unwrap();
-        corrupt_bytes[idx] ^= 0xFF;
-        let corrupt = root.join("corrupt.zip");
-        fs::write(&corrupt, corrupt_bytes).unwrap();
-        assert_eq!(
-            extract_zip_sync(&corrupt, &root.join("corrupt"), &cancel, |_, _, _, _| {})
-                .unwrap_err()
-                .0,
-            ExtractState::Failed
-        );
+    #[test]
+    fn zip_readonly_dest_and_promotion_guards() {
+        let root = temp_root("perm");
+        let z = root.join("ok.zip");
+        fs::write(&z, build_zip(&[("a.txt", b"alpha", 0, 0, REG)])).unwrap();
+        let src = root.join("src.bin");
+        let dst = root.join("dst.bin");
+        fs::write(&src, b"new-data").unwrap();
+        fs::write(&dst, b"existing-data").unwrap();
+        assert!(promote_no_replace(&src, &dst).is_err());
+        assert_eq!(fs::read(&dst).unwrap(), b"existing-data");
+        assert!(src.exists());
 
-        // 7. Zip bomb (ratio > 200:1 on >= 1 MiB) is rejected.
-        let bomb_data = vec![0u8; 2 * 1024 * 1024];
-        let bomb = root.join("bomb.zip");
-        fs::write(&bomb, build_zip(&[("zeros.bin", &bomb_data, 8, 0, reg)])).unwrap();
-        assert_eq!(
-            extract_zip_sync(&bomb, &root.join("bomb"), &cancel, |_, _, _, _| {})
-                .unwrap_err()
-                .0,
-            ExtractState::Failed
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let is_root = unsafe { libc::geteuid() } == 0;
+            if !is_root {
+                let ro = root.join("ro");
+                fs::create_dir_all(&ro).unwrap();
+                fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
+                let res = extract_zip_sync(&z, &ro.join("sub"), &AtomicBool::new(false), |_, _, _, _| {});
+                fs::set_permissions(&ro, fs::Permissions::from_mode(0o755)).unwrap();
+                assert!(res.is_err());
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
-        // 8. Cancellation stops cleanly before promotion.
+    #[test]
+    fn zip_cancellation_queued_cancel_and_restart_recovery() {
+        let root = temp_root("cancel");
+        let z = root.join("ok.zip");
+        fs::write(&z, build_zip(&[("a.txt", b"data", 0, 0, REG)])).unwrap();
+
         let cancelled = AtomicBool::new(true);
         assert_eq!(
             extract_zip_sync(&z, &root.join("cancelled"), &cancelled, |_, _, _, _| {})
@@ -1165,7 +1570,100 @@ mod tests {
         );
         assert!(!root.join("cancelled").exists());
 
-        // 9. Multipart detection (incomplete -> waiting, honest unsupported).
+        let state = root.join("state");
+        fs::create_dir_all(&state).unwrap();
+        let rec = |id: &str, st: ExtractState| ExtractRecord {
+            job_id: id.into(),
+            archive_path: z.display().to_string(),
+            dest_dir: root.join(id).display().to_string(),
+            state: st,
+            extracted_bytes: 10,
+            total_bytes: 100,
+            files_done: 0,
+            files_total: 1,
+            message: None,
+            updated_at: 0,
+        };
+        write_private_atomic(
+            &state.join("archives.json"),
+            &serde_json::to_vec(&BTreeMap::from([
+                ("j1".to_string(), rec("j1", ExtractState::Extracting)),
+                ("j2".to_string(), rec("j2", ExtractState::Ready)),
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(state.join("archives.json")).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let mgr = ArchiveManager::open(&state);
+        assert_eq!(mgr.records()["j1"].state, ExtractState::Interrupted);
+        assert_eq!(mgr.records()["j2"].state, ExtractState::Interrupted);
+
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut rx = mgr.subscribe();
+        rt.block_on(async {
+            mgr.start_extract("live".into(), z.clone(), &ExtractPolicy::default(), rt.handle())
+                .unwrap();
+            let mut saw_done = false;
+            for _ in 0..20 {
+                let _ = tokio::time::timeout(Duration::from_secs(2), rx.changed()).await;
+                if mgr.records().get("live").is_some_and(|r| r.state == ExtractState::Completed) {
+                    saw_done = true;
+                    break;
+                }
+            }
+            assert!(saw_done, "ArchiveManager subscriber must observe completion");
+        });
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn zip_dest_blocks_state_dir_and_parent_traversal() {
+        let root = temp_root("dest");
+        let state = root.join("state");
+        fs::create_dir_all(&state).unwrap();
+        let archive = root.join("a.zip");
+        let inside_existing = ExtractPolicy {
+            auto_extract: false,
+            mode: DestMode::Custom,
+            custom_dir: Some(state.display().to_string()),
+        };
+        assert!(resolve_dest(&archive, &inside_existing, &state).is_err());
+
+        let inside_new = ExtractPolicy {
+            auto_extract: false,
+            mode: DestMode::Custom,
+            custom_dir: Some(state.join("new/nested").display().to_string()),
+        };
+        assert!(resolve_dest(&archive, &inside_new, &state).is_err());
+
+        let traversal = ExtractPolicy {
+            auto_extract: false,
+            mode: DestMode::Custom,
+            custom_dir: Some(root.join("out/../state/escape").display().to_string()),
+        };
+        assert!(resolve_dest(&archive, &traversal, &state).is_err());
+
+        let outside = ExtractPolicy {
+            auto_extract: false,
+            mode: DestMode::Custom,
+            custom_dir: Some(root.join("clean_out").display().to_string()),
+        };
+        assert!(resolve_dest(&archive, &outside, &state).is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn multipart_detection_incomplete_and_unsupported() {
+        let root = temp_root("multi");
         let p1 = root.join("movie.part01.rar");
         fs::write(&p1, b"r").unwrap();
         fs::write(root.join("movie.part03.rar"), b"r").unwrap();
@@ -1181,32 +1679,11 @@ mod tests {
         assert!(mp7.missing_parts.is_empty());
         assert!(classify_unsupported_archive(&s1).unwrap().contains("not yet supported"));
 
-        // 10. Shutdown interruption recovery via ArchiveManager.
-        let state = root.join("state");
-        fs::create_dir_all(&state).unwrap();
-        fs::write(
-            state.join("archives.json"),
-            serde_json::to_vec(&BTreeMap::from([(
-                "j1".to_string(),
-                ExtractRecord {
-                    job_id: "j1".into(),
-                    archive_path: z.display().to_string(),
-                    dest_dir: out.display().to_string(),
-                    state: ExtractState::Extracting,
-                    extracted_bytes: 10,
-                    total_bytes: 100,
-                    files_done: 0,
-                    files_total: 1,
-                    message: None,
-                    updated_at: 0,
-                },
-            )]))
-            .unwrap(),
-        )
-        .unwrap();
-        let mgr = ArchiveManager::open(&state);
-        assert_eq!(mgr.records()["j1"].state, ExtractState::Interrupted);
-
+        let z1 = root.join("pack.zip.001");
+        fs::write(&z1, b"z").unwrap();
+        let mpz = detect_multipart(&z1).unwrap();
+        assert_eq!(mpz.family, "zip");
+        assert!(classify_unsupported_archive(&z1).unwrap().contains("ZIP"));
         fs::remove_dir_all(root).unwrap();
     }
 }
