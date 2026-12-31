@@ -1,8 +1,11 @@
 # Desktop changelog
 
-## Unreleased · desktop-dev (`95c940aaa`)
+## Unreleased · desktop-dev (local Phases 1–8 above `95c940aaa`)
 
-- MD-059 adds opt-in Windows startup diagnostics, bounded callback waits, a loopback probe and process-aware profile cleanup. Physical qualification remains pending.
+- MD-061 (`a7749567b`, `ee2f9e1fe`): raised torrent safe file limit from `512` to `16,384` (compact v2 ownership receipts with v1 restore compatibility, `DirCache`, `16 TiB` cap, virtualized searchable `TreeView` with extension filter and `Invert`), added opt-in DHT & incoming TCP port (default OFF, zero UPnP), seeding duration limit, rate-limited manual reannounce, and tracker add/remove (refused on private torrents).
+- MD-062 (`992581cc1`): added standalone aggregate global HTTP download limiter (`http_only`, zero torrent networking), decimal SI `Settings → Bandwidth`, footer alt-speed toggle, and per-job HTTP limit API.
+- MD-032 (`a4cd3a1ff`, `2e501ae49`, `ef32d6050`): added [ARCHIVES.md](ARCHIVES.md) and pure-Rust ZIP extractor (Stored/Deflate/Zip64/CRC-32, safety guards, staging + no-replace promotion, 9-state `archives.json`, multipart detector) gated behind `desktop-cli` (Android unaffected), plus `Settings → Extraction` (default OFF) and `Inspector → Extraction`.
+- MD-059 adds opt-in Windows startup diagnostics, bounded callback waits, a loopback probe and process-aware profile cleanup. Hosted `95c940aaa` and R2 package verified; physical Windows 10 retest pending.
 - MD-053 (D-007): fixed intermittent split fallback after share-link expiry with a one-shot lead probe in `segments.rs` (hosted verified on Linux and Windows MSVC).
 - MD-054: extracted shared cross-platform `browser_sites.rs`, `browser_provenance.rs`, `maglev_core::filters::NetworkEngine`, and shared `browser_filters.rs` network-rule compilation + WebView2 env guards.
 - MD-055 / MD-056: added opt-in experimental native Windows WebView2 host (`browser_windows.rs`, feature `windows-browser-exp`, disabled by default) and downloadable hosted `desktop-windows-webview2-test` bundle (`run-webview2-tests.ps1`, `WINDOWS-CHECKLIST.md`, `verify-windows-webview2.py --self-test`). Hosted MSVC compile and policy tests passed; physical Windows 10/11 runtime testing pending.

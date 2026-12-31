@@ -528,3 +528,29 @@ MD-059 hosted verification on exact source `95c940aaa120e8d2568ef85f0f1fdfdf1ca5
 - Windows Server 2025 startup probe (`startup-report-95c940aaa120e8d2568ef85f0f1fdfdf1ca5b16c-1`): **`status: passed`**, `fixture: true`, `exit: 0`, `profile_remaining: false`, `2,737 ms` total (`com_sta S_FALSE`, `environment_callback`, `controller_callback`, `handlers_ready`, `visible`, `navigation_ok` `799 ms`, `controller_closed` `1,009 ms`, `waiting_for_browser_exit` `1,010 ms`, `browser_exited` `2,669 ms`, `profile_removed` `2,737 ms`). Does NOT prove physical Windows 10 runtime behavior.
 - All 5 hosted `SHA256SUMS` manifests verified (`startup.py`/`fixture.py` identical after CRLF normalization from Windows checkout); duplicate normal Windows EXEs matched byte-for-byte (`55184c26d8460b23dd7e904d94086cff57a219650a80499f6f0d03ba78607dec`); experimental EXE `50d31abdec9b2bb3dc4e126b0a7f1fd2be1ac015a79209dd15977bd35de50b5a`; Windows CLI `d92c5273239efd21477daba758c0069235c6db8714f390649ea1fddf8f1f4ef3`; Linux CLI `11594a2c090b68094eb1f227c7cff913bdcf8fd76997ab5551e073e68cf84780`.
 - R2 package `Maglev-Windows-Live-Test-R2-95c940aaa.zip`: `32,732,448` B, SHA-256 `24c84011cdd5099ae42f68613054d30c63eaabb3cc04c0785f1045bce898abb2` (`63` entries). Note: helper `r2-verify.py` resolved `kit` one directory too high and compared raw CRLF vs LF bytes; corrected in a disposable copy without altering `kit/` or relaxing any hash check. `pwsh` parse, `phase59.py` (`MOCK_PHASES_OK`), `startmock59.py`, extraction under spaces, `SELF_TEST_OK`, Windows-only guard, and tamper rejection passed. Mocks are not Windows evidence. Physical Windows 10 standard-account retest remains pending; Windows browsing stays disabled by default.
+- MD-059 external checkpoint `checkpoint-f4fd87b82` (receipt commit `f4fd87b827446a9caa66045c48e2943f5b1a56bd`, distinct from hosted source `95c940aaa`) created with `--approved-build` R2 ZIP and independently verified (`53,886/53,886` objects).
+
+## MD-061 / MD-062 / MD-032 · Local Phases 1–8 (`a7749567b..eccf61219`, unpushed)
+
+- **Commits (all local, zero pushes/tags):**
+  - `a7749567b`: torrent scalability (`512 → 16,384` files, compact v2 ownership receipt + v1 compat, `DirCache`, `16 TiB` cap, virtualized searchable `TreeView`).
+  - `ee2f9e1fe`: opt-in DHT/listen/port (default off, zero UPnP), `seed_minutes`, rate-limited `reannounce_torrent`, `update_torrent_trackers` (refused on private torrents).
+  - `992581cc1`: standalone aggregate `http_limiter`, decimal SI `Settings → Bandwidth`, footer alt-speed toggle, per-job `set_job_http_limit`.
+  - `a4cd3a1ff`: `docs/desktop/ARCHIVES.md`.
+  - `2e501ae49`: `desktop/engine/archives.rs` (pure-Rust ZIP via already-locked `flate2`/`crc32fast` under `desktop-cli` only; Android unchanged).
+  - `ef32d6050`: GUI wiring (`Settings → Extraction`, `Torrents & Browser` section, `Inspector → Extraction`, context menu `Extract archive`, `Cargo.lock` `+2` lines only).
+  - `eccf61219`: `desktop/cli/main.rs` test struct initializer (`down_limit_bps: 0`) & updated `scripts/desktop/browser/smoke.sh` torrent coordinates.
+- **Linux verification results (offline, locked, `-j 2`):**
+  - `storage::` **`2/2`** (`0.40s`, incl. `1/512/513/1,000/5,000/10,000` validation, `16,385`/depth-33 rejection, `1,000`-file v2 open/restore + v1 legacy compat).
+  - `policy::` **`2/2`** (`0.00s`); `torrent_*` **`4/4`** (`8.47s`, incl. live tracker add/remove & reannounce rate limit).
+  - `global_http_limit_throttles_aggregate_and_updates_live` **`1/1`** (`3.01s` for `1,228,800` B at `400,000` B/s aggregate, live limit change & removal).
+  - `archives::` **`1/1`** (`0.04s`, valid stored/deflate/nested/unicode/empty, collision refusal, traversal/abs/symlink/device/dup rejection, encrypted `PasswordRequired`, CRC-32 corruption, zip-bomb ratio guard, cancel cleanup, multipart `.rar`/`.7z` detection, shutdown `Interrupted` recovery).
+  - `scripts/desktop/check.sh`: `cargo check exit 0`, standalone core **`1,275/1,275`** (`51.06s`), `desktop-cli` **`1,303/1,303`** (`55.70s`).
+  - Default Android/JNI `cargo check`: exit `0` (**5** baseline warnings, zero new deps).
+  - CLI: unit tests **`5/5`** (`0.00s`), `test-cli.py` debug acceptance **passed** (`6,553,600` B split pause, batch `4`).
+  - `test-backup.py`: **`OK`** (`0.463s`).
+  - Frontend: `model.test.mjs` **`9/9`** (incl. `10,000`-file filter/ext/invert & SI rate formatting), `tsc --noEmit && vite build` (`2.13s`).
+  - `maglev-desktop` debug build: `0` warnings in `maglev-desktop`; `browser::` **`17/17`** (`0.01s`).
+  - Xvfb `smoke.sh`: `--blocking` **`BLOCKING_SMOKE_OK`**, HTTP **`HTTP_SMOKE_OK`** (`main 3 / 174.1 MiB`, `tabs 18 / 254.5 MiB`), `--torrent` **`TORRENT_SMOKE_OK`** (`alongside 12 / 242.6 MiB / 13.36% CPU`, verified `Field survey` downloading while isolated browser reported `Native bridge: absent`).
+  - Xvfb `Settings` visual checks: captured and reviewed `1366×768` (top + scrolled) and `960×600` minimum window; zero clipping or overlap across all categories and `Cap: Unlimited` footer toggle.
+- **Implemented vs unsupported matrix:** Implemented = scalable ZIP Stored/Deflate/Zip64/CRC-32, `16,384`-file torrent validation/virtualized tree, opt-in DHT/listen/port (restart required), `seed_minutes`, rate-limited reannounce, non-private tracker edits, aggregate global HTTP limiter + alt-speed toggle. Unsupported / deferred = post-add torrent file selection (handle remap needed), encrypted ZIP decryption (`PasswordRequired`), multipart volume extraction (`WaitingForParts`/honest message), 7z, TAR/GZ/XZ, RAR (GPL-incompatible). Open defects unchanged: `D-004`, `D-005`, `D-006`, `D-008`, `D-009` (physical Windows 10 R2 retest pending). Linux-only local verification; Windows CI unrun for `a7749567b..eccf61219`.
