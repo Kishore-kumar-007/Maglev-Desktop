@@ -172,7 +172,6 @@ function App() {
     invoke<View>("snapshot")
       .then((x) => {
         accept(x);
-        warn("");
       })
       .catch((e) => warn(String(e)));
 
@@ -208,6 +207,8 @@ function App() {
     return () => ro.disconnect();
   }, [v != null, workspace]);
 
+  const [opening, setOpening] = useState(false);
+  const [launchError, setLaunchError] = useState("");
   const [canBrowse, enableBrowser] = useState(false);
   const [candidate, receive] = useState<{url:string}>();
   useEffect(() => {
@@ -788,8 +789,14 @@ function App() {
           <Network />
           Torrents<small>{torrentSummary.count}</small>
         </button>
-        {canBrowse && <button onClick={() => invoke("browse").catch(e => warn(String(e)))}>
-          <Globe /> Browser
+        {canBrowse && <button disabled={opening} onClick={() => {
+          setOpening(true);
+          setLaunchError("");
+          invoke("browse")
+            .catch(e => setLaunchError("Browser startup failed: " + String(e)))
+            .finally(() => setOpening(false));
+        }}>
+          <Globe /> {opening ? "Opening…" : "Browser"}
         </button>}
         <button
           aria-pressed={workspace === "settings"}
@@ -800,9 +807,9 @@ function App() {
         </button>
       </nav>
 
-      {error && (
-        <div role="alert" onClick={() => warn("")}>
-          {error} ×
+      {(launchError || error) && (
+        <div role="alert" onClick={() => launchError ? setLaunchError("") : warn("")}>
+          {launchError || error} ×
         </div>
       )}
 
@@ -859,6 +866,7 @@ function App() {
                 <tr>
                   {safeCols.map((k) => (
                     <th
+                      className={k}
                       key={k}
                       onContextMenu={(e) => pop(e, "cols")}
                       onClick={() =>

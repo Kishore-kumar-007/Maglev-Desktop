@@ -1,0 +1,15 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Maglev Desktop",
+        "center": true,
+        "width": 1080,
+        "height": 630,
+        "minWidth": 960,
+        "minHeight": 600
+      }
+    ]
+  }
+}

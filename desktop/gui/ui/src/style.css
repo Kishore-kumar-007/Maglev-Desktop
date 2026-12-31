@@ -422,12 +422,17 @@ tbody tr {
 .error {
   --fill: var(--bad);
 }
+.grid th:is(.size, .downloaded, .down_bps, .eta, .segments_active, .priority, .progress),
+.segments_active .cell,
 .size .cell,
 .downloaded .cell,
 .down_bps .cell,
 .eta .cell,
 .members .cell,
-.priority .cell,
+.priority .cell {
+  justify-content: center;
+  text-align: center;
+}
 .num {
   justify-content: flex-end;
   text-align: right;

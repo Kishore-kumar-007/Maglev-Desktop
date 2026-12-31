@@ -61,6 +61,8 @@ impl Preferences {
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
+    #[serde(default)]
+    maximized: bool,
     prefs: Preferences,
     packages: Packages,
     comments: BTreeMap<String, String>,
@@ -73,6 +75,8 @@ struct Session {
 }
 #[derive(Default)]
 struct Host {
+    #[cfg(windows)]
+    maximize_on_exit: AtomicBool,
     torrent: torrent::Bridge,
     session: Mutex<Option<Session>>,
     closing: AtomicBool,
@@ -130,6 +134,12 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
         Err(e) => return Err(e.to_string()),
     };
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window("main") {
+        if settings.maximized {
+            let _ = window.maximize();
+        }
+    }
     engine.set_limits(settings.prefs.limits)?;
     let grabber = Arc::new(LinkGrabber::open(
         engine.state_dir(),
@@ -371,10 +381,18 @@ async fn pick(app: tauri::AppHandle) -> Option<String> {
         .map(|p| p.display().to_string())
 }
 #[tauri::command]
-fn paste(app: tauri::AppHandle) -> Result<String, String> {
-    app.clipboard()
-        .read_text()
-        .map_err(|_| "Clipboard has no text".into())
+async fn paste(app: tauri::AppHandle) -> Result<String, String> {
+    // Windows clipboard access can be temporarily locked by another process.
+    for attempt in 0..3 {
+        match app.clipboard().read_text() {
+            Ok(text) if !text.trim().is_empty() => return Ok(text),
+            Err(_) if cfg!(windows) && attempt < 2 => {
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            }
+            _ => break,
+        }
+    }
+    Err("Clipboard text unavailable. Copy the link again or use Ctrl+V in the text field.".into())
 }
 
 #[tauri::command]
@@ -512,6 +530,10 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                #[cfg(windows)]
+                if let Ok(maximized) = window.is_maximized() {
+                    window.state::<Host>().maximize_on_exit.store(maximized, Ordering::Release);
+                }
                 browser::close_if_open(window.app_handle());
             }
         })
@@ -546,6 +568,17 @@ fn main() {
                         let h = app.state::<Host>();
                         let mut code = 0;
                         if let Some(s) = h.session.lock().await.take() {
+                            #[cfg(windows)]
+                            {
+                                let maximized = h.maximize_on_exit.load(Ordering::Acquire);
+                                if maximized != s.settings.maximized {
+                                    let mut settings = s.settings.clone();
+                                    settings.maximized = maximized;
+                                    if s.engine.save_preferences(&settings).is_err() {
+                                        code = 1;
+                                    }
+                                }
+                            }
                             s.grabber.cancel_all();
                             if let Err(e) = s.engine.shutdown().await {
                                 eprintln!("Shutdown failed: {e}");
