@@ -31,6 +31,48 @@ export type Bandwidth = {
   alt_enabled: boolean;
 };
 
+export type ExtractState =
+  | "waiting_for_download"
+  | "waiting_for_parts"
+  | "ready"
+  | "extracting"
+  | "password_required"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export type ExtractPolicy = {
+  auto_extract: boolean;
+  mode: "subfolder" | "beside" | "custom";
+  custom_dir: string | null;
+};
+
+export type ExtractRecord = {
+  job_id: string;
+  archive_path: string;
+  dest_dir: string;
+  state: ExtractState;
+  extracted_bytes: number;
+  total_bytes: number;
+  files_done: number;
+  files_total: number;
+  message: string | null;
+  updated_at: number;
+};
+
+export const extractLabels: Record<ExtractState, string> = {
+  waiting_for_download: "Waiting for download",
+  waiting_for_parts: "Waiting for parts",
+  ready: "Ready to extract",
+  extracting: "Extracting",
+  password_required: "Password required",
+  completed: "Extraction complete",
+  failed: "Extraction failed",
+  cancelled: "Extraction cancelled",
+  interrupted: "Extraction interrupted",
+};
+
 export type Limits = {
   max_active: number;
   default_connections: number;
@@ -45,6 +87,7 @@ export type Prefs = {
   automatic: boolean;
   limits: Limits;
   bandwidth?: Bandwidth;
+  extraction?: ExtractPolicy;
 };
 
 export type Groups = Record<string, { name: string; folder: string }>;
@@ -54,6 +97,7 @@ export type View = {
   jobs: Job[];
   created?: string;
   grab_count?: number;
+  extractions?: Record<string, ExtractRecord>;
   stats: Record<string, number>;
   settings: {
     prefs: Prefs;

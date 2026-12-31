@@ -2,6 +2,7 @@
 mod torrent;
 mod browser;
 use maglev_core::http_dl::driver::desktop::{
+    archives::{ArchiveManager, ExtractPolicy},
     catalog::Packages, linkgrabber::LinkGrabber, AddRequest, ConcurrencyLimits, Desktop, QueueMove,
 };
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,7 @@ struct Preferences {
     confirm: bool,
     limits: ConcurrencyLimits,
     bandwidth: Bandwidth,
+    extraction: ExtractPolicy,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -64,6 +66,7 @@ impl Default for Preferences {
             confirm: true,
             limits: Default::default(),
             bandwidth: Default::default(),
+            extraction: Default::default(),
         }
     }
 }
@@ -75,6 +78,11 @@ impl Preferences {
         ) || !Path::new(&self.folder).is_absolute()
         {
             return Err("Choose a theme and absolute folder".into());
+        }
+        if let Some(dir) = self.extraction.custom_dir.as_deref() {
+            if !dir.trim().is_empty() && !Path::new(dir).is_absolute() {
+                return Err("Extraction directory must be absolute".into());
+            }
         }
         Desktop::validate_http_bps(self.bandwidth.http_down_bps)?;
         Desktop::validate_http_bps(self.bandwidth.alt_http_down_bps)?;
@@ -93,6 +101,7 @@ struct Settings {
 struct Session {
     engine: Arc<Desktop>,
     grabber: Arc<LinkGrabber>,
+    archives: Arc<ArchiveManager>,
     settings: Settings,
     seq: u64,
 }
@@ -121,6 +130,7 @@ impl Session {
             "stats": snap.stats,
             "settings": self.settings,
             "grab_count": self.grabber.count(),
+            "extractions": self.archives.records(),
         })
     }
     fn save(&mut self, value: Settings) -> Result<(), String> {
@@ -173,6 +183,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
         engine.state_dir(),
         tokio::runtime::Handle::current(),
     )?);
+    let archives = Arc::new(ArchiveManager::open(engine.state_dir()));
     let mut sub = engine.subscribe();
     let mut grab_sub = grabber.subscribe();
     let mut previous = sub.snapshot.borrow_and_update().clone();
@@ -180,6 +191,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
     let s = slot.insert(Session {
         engine,
         grabber,
+        archives,
         settings,
         seq: 0,
     });
@@ -209,6 +221,36 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
                 let h = app_dl.state::<Host>();
                 let mut guard = h.session.lock().await;
                 let Some(s) = guard.as_mut() else { break };
+                if s.settings.prefs.extraction.auto_extract {
+                    let existing = s.archives.records();
+                    let finished_jobs: Vec<_> = s
+                        .engine
+                        .snapshot()
+                        .jobs
+                        .into_iter()
+                        .filter(|j| {
+                            j.state == "finished"
+                                && (!j.checked || j.verified)
+                                && !existing.contains_key(&j.id)
+                        })
+                        .collect();
+                    for j in finished_jobs {
+                        let p = j
+                            .destination_path
+                            .map(PathBuf::from)
+                            .unwrap_or_else(|| PathBuf::from(&j.folder).join(&j.name));
+                        if maglev_core::http_dl::driver::desktop::archives::is_supported_zip(&p)
+                            || maglev_core::http_dl::driver::desktop::archives::classify_unsupported_archive(&p).is_some()
+                        {
+                            let _ = s.archives.start_extract(
+                                j.id,
+                                p,
+                                &s.settings.prefs.extraction,
+                                &tokio::runtime::Handle::current(),
+                            );
+                        }
+                    }
+                }
                 let _ = app_dl.emit_to("main", "desktop-update", s.view());
             }
         }
@@ -278,6 +320,8 @@ enum Op {
     Reveal,
     Priority(i32),
     Limit(u64),
+    Extract,
+    CancelExtract,
 }
 #[tauri::command]
 async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
@@ -379,6 +423,25 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
             }
             Op::Limit(bps) => {
                 d.set_job_http_limit(&id, bps)?;
+            }
+            Op::Extract => {
+                let j = d.info(&id)?;
+                if j.state != "finished" || (j.checked && !j.verified) {
+                    return Err("Wait until the download finishes and verifies before extracting.".into());
+                }
+                let path = j
+                    .destination_path
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(&j.folder).join(&j.name));
+                s.archives.start_extract(
+                    id,
+                    path,
+                    &settings.prefs.extraction,
+                    &tokio::runtime::Handle::current(),
+                )?;
+            }
+            Op::CancelExtract => {
+                let _ = s.archives.cancel(&id);
             }
             Op::Reveal => {
                 let folder = PathBuf::from(d.info(&id)?.folder);
@@ -625,6 +688,7 @@ fn main() {
                                 }
                             }
                             s.grabber.cancel_all();
+                            s.archives.cancel_all();
                             if let Err(e) = s.engine.shutdown().await {
                                 eprintln!("Shutdown failed: {e}");
                                 code = 1

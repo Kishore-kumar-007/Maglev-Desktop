@@ -1,18 +1,30 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Job, Send, bytes, date, labels, duration, availability } from "./model";
+import {
+  ExtractRecord,
+  Job,
+  Send,
+  availability,
+  bytes,
+  date,
+  duration,
+  extractLabels,
+  labels,
+} from "./model";
 
 export function Inspector({
   j,
   total,
   log,
   comment,
+  extraction,
   send,
 }: {
   j?: Job;
   total: number;
   log: string[];
   comment: string;
+  extraction?: ExtractRecord;
   send: Send;
 }) {
   const [tab, set] = useState("Details"),
@@ -47,7 +59,7 @@ export function Inspector({
   return (
     <aside>
       <nav>
-        {["Details", "Speed", "Connections", "Integrity", "Activity"].map(
+        {["Details", "Speed", "Connections", "Integrity", "Extraction", "Activity"].map(
           (t) => (
             <button key={t} aria-pressed={tab === t} onClick={() => set(t)}>
               {t}
@@ -90,6 +102,48 @@ export function Inspector({
           </p>
           Actual &nbsp; <code>{j.verified ? expected : "Not recorded"}</code>{" "}
           {j.error?.message}
+        </section>
+      ) : tab === "Extraction" ? (
+        <section>
+          {extraction ? (
+            <>
+              <div>
+                <b>{extractLabels[extraction.state] || extraction.state}</b>
+                {extraction.files_total > 0 &&
+                  ` · ${extraction.files_done}/${extraction.files_total} files · ${bytes(extraction.extracted_bytes)} / ${bytes(extraction.total_bytes)}`}
+              </div>
+              {extraction.dest_dir && (
+                <div>
+                  <small>Destination </small>
+                  {extraction.dest_dir}
+                </div>
+              )}
+              {extraction.message && <div className="note-line">{extraction.message}</div>}
+            </>
+          ) : (
+            <div>No extraction recorded for this download.</div>
+          )}
+          <div className="inline" style={{ marginTop: 6 }}>
+            {extraction?.state === "extracting" ? (
+              <button
+                type="button"
+                onClick={() => void send({ type: "job", id: j.id, op: "cancel_extract" })}
+              >
+                Cancel extraction
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={j.state !== "finished" || (j.checked && !j.verified)}
+                onClick={() => void send({ type: "job", id: j.id, op: "extract" })}
+              >
+                {extraction ? "Retry extraction" : "Extract archive"}
+              </button>
+            )}
+          </div>
+          <small>
+            Download completion stays independent from extraction status. Source archives are kept.
+          </small>
         </section>
       ) : tab === "Connections" ? (
         <section>

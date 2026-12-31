@@ -1040,6 +1040,7 @@ function App() {
                 total={stats.total_down_bps}
                 log={log}
                 comment={selected[0] ? comments[selected[0].id] || "" : ""}
+                extraction={selected[0] ? v?.extractions?.[selected[0].id] : undefined}
                 send={send}
               />
             </div>
@@ -1272,6 +1273,13 @@ function App() {
               >
                 <ListMinus />
                 Remove from history
+              </button>
+              <button
+                disabled={context.length !== 1 || context[0].state !== "finished" || (context[0].checked && !context[0].verified)}
+                onClick={() => void send({ type: "job", id: context[0].id, op: "extract" }).catch((e) => warn(String(e)))}
+              >
+                <FolderOpen />
+                Extract archive
               </button>
               <button
                 disabled={context.length !== 1}

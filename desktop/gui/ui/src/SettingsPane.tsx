@@ -3,6 +3,7 @@ import { FolderOpen } from "lucide-react";
 import {
   Bandwidth,
   Density,
+  ExtractPolicy,
   Limits,
   Prefs,
   Send,
@@ -16,6 +17,12 @@ const emptyBw: Bandwidth = {
   http_down_bps: 0,
   alt_http_down_bps: 0,
   alt_enabled: false,
+};
+
+const emptyExtract: ExtractPolicy = {
+  auto_extract: false,
+  mode: "subfolder",
+  custom_dir: null,
 };
 
 export function SettingsPane({
@@ -202,6 +209,93 @@ export function SettingsPane({
             </label>
           ))}
           <small>Zero means unlimited for active downloads and budgets.</small>
+        </fieldset>
+
+        <fieldset>
+          <legend>Extraction (MD-032 · ZIP Slice 1)</legend>
+          {(() => {
+            const ex = p.extraction ?? emptyExtract;
+            return (
+              <>
+                <label>
+                  Automatically extract completed archives
+                  <input
+                    type="checkbox"
+                    checked={ex.auto_extract}
+                    onChange={() =>
+                      setP({ ...p, extraction: { ...ex, auto_extract: !ex.auto_extract } })
+                    }
+                  />
+                </label>
+                <label>
+                  Destination mode
+                  <select
+                    value={ex.mode}
+                    onChange={(e) =>
+                      setP({
+                        ...p,
+                        extraction: {
+                          ...ex,
+                          mode: e.target.value as ExtractPolicy["mode"],
+                        },
+                      })
+                    }
+                  >
+                    <option value="subfolder">Subfolder named after archive</option>
+                    <option value="beside">Beside archive</option>
+                    <option value="custom">Custom folder</option>
+                  </select>
+                </label>
+                {ex.mode === "custom" && (
+                  <label>
+                    Custom extraction folder
+                    <span className="inline">
+                      <input
+                        required
+                        value={ex.custom_dir ?? ""}
+                        onChange={(e) =>
+                          setP({
+                            ...p,
+                            extraction: { ...ex, custom_dir: e.target.value || null },
+                          })
+                        }
+                      />
+                      <button
+                        type="button"
+                        title="Browse folders"
+                        onClick={() =>
+                          pick()
+                            .then(
+                              (x) =>
+                                x &&
+                                setP((prev) => ({
+                                  ...prev,
+                                  extraction: { ...(prev.extraction ?? emptyExtract), custom_dir: x },
+                                })),
+                            )
+                            .catch((e) => setErr(String(e)))
+                        }
+                      >
+                        <FolderOpen />
+                      </button>
+                    </span>
+                  </label>
+                )}
+                <small>
+                  Off by default. Supports unencrypted ZIP (Stored/Deflate/Zip64, CRC-32 verified). Source archives are never deleted or executed. Existing files are never overwritten. Encrypted ZIP, multipart sets, 7z, and RAR report status honestly without corrupting downloads.
+                </small>
+              </>
+            );
+          })()}
+        </fieldset>
+
+        <fieldset>
+          <legend>Torrents &amp; Browser</legend>
+          <small>
+            Torrent discovery (PEX, opt-in DHT/incoming port, rate limits, seeding ratio/duration) lives in <b>Torrents → Preferences</b> so networking stays lazy.
+            <br />
+            Isolated browser settings (search engine, bookmarks, content blocking, exceptions) live in <b>Browser → Sites (Ctrl+,)</b>.
+          </small>
         </fieldset>
 
         <fieldset>
