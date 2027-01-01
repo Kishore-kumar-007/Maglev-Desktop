@@ -76,7 +76,8 @@ export function Dialog({
       if (mode === "move")
         await send({ type: "move", ids, package: group || null });
       if (mode === "priority" || mode === "confirm") {
-        if (op === "dissolve") await send({ type: "dissolve", id });
+        if (op === "remove") await send({type:"clean_history",ids});
+        else if (op === "dissolve") await send({ type: "dissolve", id });
         else
           for (const id of ids)
             await send({

@@ -11,6 +11,7 @@ import {
   bytes,
   formatRateBps,
   can,
+  toggleMembers, removable,
   compareJobs,
   computeOverview,
   availability,
@@ -153,4 +154,22 @@ test("bandwidth rate formatting uses decimal SI units", () => {
   assert.equal(formatRateBps(null), "Unlimited");
   assert.equal(formatRateBps(500_000), "500.0 kB/s");
   assert.equal(formatRateBps(2_500_000), "2.5 MB/s");
+});
+
+test("package selection preserves other rows and removes overlap", () => {
+  const members = Array.from({length:5000}, (_, i) => String(i));
+  const expanded = toggleMembers(["outside", "17"], members);
+  assert.equal(expanded.length, 5001);
+  assert.deepEqual(toggleMembers(expanded, members), ["outside"]);
+});
+
+test("cleanup preserves unfinished, undated, and pending extraction records", () => {
+  const job = {id:"a", state:"finished", finished_at:12};
+  assert.ok(removable(job, {}, 13));
+  assert.ok(!removable(job, {}, 12));
+  assert.ok(!removable({...job, finished_at:null}, {}, 13));
+  assert.ok(!removable({...job, state:"paused"}, {}));
+  assert.ok(!removable(job, {extraction_error:"unreadable"}));
+  for (const state of ["waiting_for_parts","extracting","interrupted","failed"])
+    assert.ok(!removable(job, {extractions:{a:{state}}}));
 });

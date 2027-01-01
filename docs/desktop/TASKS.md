@@ -77,3 +77,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-068 | Spec written, planned | Added [SCHEDULER.md](SCHEDULER.md) contract (in-process Tokio pump only, midnight wrap, DST handling, manual pause authority, zero daemon/power ops). Runtime adapter not yet implemented. |
 | MD-069 | Adapter verified, GUI testing | Codex desktop-dev, persistent HTTP queue gates and batched GUI controls, loopback tests and verified recovery |
 | MD-070 | Adapter verified, GUI testing | LinkGrabber eligible-only bulk promotion and context actions, test mixed entries and duplicate attempts |
+| MD-071 | Active | Codex desktop-dev, mixed package selection and guarded history cleanup, model tests and Xvfb |

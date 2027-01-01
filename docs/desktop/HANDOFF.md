@@ -1,3 +1,7 @@
+# MD-071 · Codex writing desktop-dev · mixed selection and guarded cleanup, model and Xvfb tests
+
+External checkpoint-93fcf1be8 independently verified at 93fcf1be86ec6a667964db2dc9921e0ec592d2e0 (source only).
+
 # MD-069 / MD-070 · Codex writing desktop-dev · through fa9b8663e
 
 Queue, toolbar and LinkGrabber implemented. See QUEUE.md and QA.md. Next verify release layout in Xvfb and full regressions, then review remaining queue operations before MD-068. No remote writes.

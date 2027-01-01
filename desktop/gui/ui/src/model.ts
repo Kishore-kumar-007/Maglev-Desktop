@@ -514,3 +514,20 @@ export function invertTorrentSelection(
   }
   return [...set];
 }
+
+// A collapsed package still represents every member, independent of search filters.
+export function toggleMembers(selected: string[], members: string[]) {
+  const set = new Set(selected);
+  const clear = members.every(id => set.has(id));
+  for (const id of members) {
+    if (clear) set.delete(id);
+    else set.add(id);
+  }
+  return Array.from(set);
+}
+
+export function removable(j: Job, v: View, before?: number) {
+  return j.state === "finished" && !v.extraction_error &&
+    (!v.extractions?.[j.id] || v.extractions[j.id].state === "completed") &&
+    (before === undefined || (!!j.finished_at && j.finished_at < before));
+}

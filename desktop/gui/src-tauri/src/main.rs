@@ -295,6 +295,7 @@ enum Action {
         op: Op,
     },
     Queue { op: QueueAction, ids: Option<Vec<String>> },
+    CleanHistory { ids: Vec<String> },
     ToggleAltSpeed,
     Preferences {
         prefs: Preferences,
@@ -328,7 +329,6 @@ enum Op {
     Resume,
     Retry,
     Cancel,
-    Remove,
     Reveal,
     Priority(i32),
     Limit(u64),
@@ -423,6 +423,27 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
         Action::Queue { op, ids } => {
             outcome = Some(d.control_queue(op, ids).await?);
         }
+        Action::CleanHistory { ids } => {
+            use maglev_core::http_dl::driver::desktop::archives::ExtractState;
+            let ids: std::collections::HashSet<_> = ids.into_iter().collect();
+            let records = s.archives.records();
+            if s.archives.history_issue().is_some() || ids.iter().any(|id| {
+                records.get(id).is_some_and(|r| r.state != ExtractState::Completed)
+            }) {
+                return Err("Check extraction history before removing these rows.".into());
+            }
+            let done: std::collections::HashSet<_> = d.snapshot().jobs.into_iter()
+                .filter(|j| j.state == "finished").map(|j| j.id).collect();
+            if !ids.is_subset(&done) {
+                return Err("Selection changed. Refresh and confirm the completed rows again.".into());
+            }
+            for id in &ids {
+                d.remove_completed(id)?;
+                settings.packages.membership.remove(id);
+                settings.comments.remove(id);
+            }
+            s.save(settings)?;
+        }
         Action::ToggleAltSpeed => {
             if !settings.prefs.bandwidth.alt_enabled && settings.prefs.bandwidth.alt_http_down_bps == 0 {
                 return Err("Set a temporary HTTP speed limit in Settings → Bandwidth first.".into());
@@ -472,12 +493,8 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
                 }
                 tauri_plugin_opener::open_path(folder, None::<&str>).map_err(|e| e.to_string())?;
             }
-            Op::Cancel | Op::Remove => {
-                if matches!(op, Op::Remove) {
-                    d.remove_completed(&id)?
-                } else {
-                    d.cancel(&id, false).await?
-                }
+            Op::Cancel => {
+                d.cancel(&id, false).await?;
                 let removed_pkg = settings.packages.membership.remove(&id).is_some();
                 let removed_note = settings.comments.remove(&id).is_some();
                 if removed_pkg || removed_note {

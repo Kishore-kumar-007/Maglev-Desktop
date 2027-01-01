@@ -52,7 +52,7 @@ import {
   fields,
   load,
   active,
-  can,
+  can, toggleMembers, removable,
   reorderCols,
 } from "./model";
 import { Row, Meter } from "./Rows";
@@ -335,7 +335,7 @@ function App() {
   function action(op: string, items = selected) {
     if (["pause", "resume", "stop", "retry"].includes(op))
       return queue(op === "resume" ? "start" : op, items.map(j => j.id));
-    const ids = items.filter((j) => can(op, j)).map((j) => j.id);
+    const ids = items.filter((j) => op === "remove" ? v && removable(j, v) : can(op, j)).map((j) => j.id);
     if (!ids.length) return;
     if (op === "remove" || (op === "cancel" && prefs?.confirm))
       return dialog({ mode: "confirm", op, ids });
@@ -376,6 +376,17 @@ function App() {
   const groupRowPx = Math.max(22, rowPx);
 
   // Flatten visible package headers + member rows for O(viewport) DOM windowing.
+  const members = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const j of jobs) {
+      const k = membership[j.id];
+      if (!k) continue;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k)!.push(j.id);
+    }
+    return groups;
+  }, [jobs, membership]);
+
   const pkgStats = useMemo(() => {
     const m = new Map<
       string,
@@ -687,7 +698,7 @@ function App() {
           className="remove"
           title="Remove completed from history (Delete)"
           aria-label="Remove completed from history"
-          disabled={!selected.some((j) => can("remove", j))}
+          disabled={!selected.some(j => removable(j,v))}
           onClick={() => action("remove")}
         >
           <ListMinus />
@@ -957,6 +968,8 @@ function App() {
                 {flatRows.items.slice(winStart, winEnd).map((entry) => {
                   if (entry.kind === "group") {
                     const k = entry.k;
+                    const groupIds = members.get(k) ?? [];
+                    const picked = groupIds.filter(id => chosen.has(id)).length;
                     const closed = collapsed.includes(k);
                     const C = closed ? ChevronRight : ChevronDown;
                     const st = pkgStats.get(k) || {
@@ -983,13 +996,18 @@ function App() {
                                     ? collapsed.filter((x) => x !== k)
                                     : [...collapsed, k],
                                 );
-                                select([]);
                               }}
                             >
                               <C />
                               <Folder />
                               {groups[k].name}
                             </button>
+                            <input type="checkbox" title="Select all package members including hidden rows"
+                              aria-label={"Select " + groups[k].name}
+                              disabled={!groupIds.length}
+                              checked={picked > 0 && picked === groupIds.length}
+                              ref={el => { if (el) el.indeterminate = picked > 0 && picked < groupIds.length; }}
+                              onChange={() => select(toggleMembers(sel, groupIds))} />
                             <small>
                               {st.finished}/{st.count}
                             </small>
@@ -1275,6 +1293,7 @@ function App() {
             </>
           ) : (
             <>
+              <div className="menu-title">{menu.id ? "Entire package" : "Selection"} · {context.length} HTTP jobs</div>
               <button
                 disabled={v.queue === "paused" || !context.some(j => j.state === "paused")}
                 onClick={() => action("resume", context)}
@@ -1307,7 +1326,7 @@ function App() {
                 Cancel download
               </button>
               <button
-                disabled={!context.some((j) => can("remove", j))}
+                disabled={!context.some(j => removable(j,v))}
                 onClick={() => action("remove", context)}
               >
                 <ListMinus />
@@ -1397,6 +1416,18 @@ function App() {
               >
                 Show inspector
               </button>
+              <div className="menu-title">All packages</div>
+              <button onClick={() => fold([])}>Expand all</button>
+              <button onClick={() => fold(Object.keys(groups))}>Collapse all</button>
+              {!menu.id && <>
+                <div className="menu-title">Clean up · all HTTP history</div>
+                <button disabled={!jobs.some(j => removable(j,v))}
+                  onClick={() => action("remove",jobs)}>Remove completed history…</button>
+                <button disabled={!jobs.some(j => removable(j,v,Date.now()/1000-30*86400))}
+                  onClick={() => action("remove",jobs.filter(j => removable(j,v,Date.now()/1000-30*86400)))}>
+                  Remove completed over 30 days ago…
+                </button>
+              </>}
             </>
           )}
         </nav>
