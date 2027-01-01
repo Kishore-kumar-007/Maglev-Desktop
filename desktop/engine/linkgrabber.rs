@@ -689,6 +689,37 @@ impl LinkGrabber {
         Ok(pool.get().cloned().unwrap_or(built))
     }
 
+    /// Explicit transient inspection. No staging, share resolver or browser credentials.
+    pub async fn inspect_resource(&self, url: &str) -> Result<String> {
+        Desktop::validate_url(url)?;
+        let _permit = self.sem.acquire().await.map_err(|_| "Inspection closed")?;
+        let client = self.http_client(url)?;
+        let info = tokio::time::timeout(
+            PROBE_TIMEOUT + Duration::from_secs(2),
+            probe_target(&client, url, None, has_expiring_hint(url, false)),
+        )
+        .await
+        .map_err(|_| "Inspection timed out")?;
+        let status = match info.status {
+            GrabStatus::Available => "Available",
+            GrabStatus::Unavailable => "Unavailable",
+            GrabStatus::AuthRequired => "Authentication required",
+            GrabStatus::UnsupportedWebpage => "Unsupported page or stream",
+            _ => "Unable to verify",
+        };
+        let mime = info.content_type.as_deref().filter(|m| {
+            m.len() <= 96 && m.chars().all(|c| c.is_ascii_alphanumeric() || "/-+.".contains(c))
+        }).unwrap_or("Type unknown");
+        let resume = match info.resumable {
+            Some(true) => "Resume supported",
+            Some(false) => "No range support",
+            None => "Resume unknown",
+        };
+        let size = info.size.map(|n| format!("{n} B")).unwrap_or_else(|| "Size unknown".into());
+        let expiry = if info.expiring_hint { " · May expire" } else { "" };
+        Ok(format!("{status} · {mime} · {size} · {resume}{expiry}"))
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.tx.subscribe()
     }
@@ -1298,6 +1329,22 @@ mod tests {
         assert_eq!(desktop.snapshot().stats.total_jobs, 3);
         desktop.shutdown().await.unwrap();
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn transient_resource_inspection_does_not_stage_or_echo_query() {
+        let (port, _) = spawn_probe_server();
+        let root = temp_dir("inspect");
+        fs::create_dir_all(&root).unwrap();
+        let lg = LinkGrabber::open(&root, Handle::current()).unwrap();
+        let url = format!("http://127.0.0.1:{port}/ok.bin?token=fixture-private");
+        let summary = lg.inspect_resource(&url).await.unwrap();
+        assert!(summary.contains("Available"), "{summary}");
+        assert!(!summary.contains("fixture-private"));
+        assert!(lg.inspect_resource("file:///invalid").await.is_err());
+        assert_eq!(lg.count(), 0);
+        drop(lg);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
