@@ -40,6 +40,7 @@ pub(crate) fn publication_error(e: std::io::Error) -> String {
 
 pub(super) fn notice(r: &DlRecord) -> Option<String> {
     match (r.state, r.paused_tag.as_deref()) {
+        (State::Paused(_), Some("desktop_queue")) => Some("Held by the HTTP queue. Use Start All or Resume All.".into()),
         (State::Paused(PauseReason::Storage), Some("storage_unavailable")) => Some(GONE.into()),
         (State::Paused(PauseReason::Storage), _) => Some(FULL.into()),
         _ => r.notice.clone(),

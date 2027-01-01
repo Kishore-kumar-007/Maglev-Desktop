@@ -1,0 +1,154 @@
+//! Admission control for the existing HTTP queue. The driver persists per-job
+//! holds itself. Only the policy for future admissions needs separate storage.
+use super::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueMode {
+    Running,
+    Paused,
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueAction {
+    Start,
+    Pause,
+    Resume,
+    Stop,
+    Retry,
+}
+
+impl QueueMode {
+    pub(super) fn load(state: &Path) -> Result<Self> {
+        let path = state.join("http-queue.json");
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::Running),
+            Ok(m) if m.is_file() && m.len() <= 64 => {
+                serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+                    .map_err(|_| "Invalid HTTP queue policy".into())
+            }
+            _ => Err("Cannot safely read HTTP queue policy".into()),
+        }
+    }
+
+    pub(super) fn tags(self) -> Vec<String> {
+        if self == Self::Running {
+            vec![]
+        } else {
+            vec!["desktop_queue".into()]
+        }
+    }
+}
+
+impl Desktop {
+    pub fn queue_mode(&self) -> QueueMode {
+        *self.queue_mode.lock()
+    }
+
+    // Hold the admission barrier before taking a snapshot of workers to drain.
+    // No lock protecting driver records may span an await.
+    pub async fn control_queue(
+        &self,
+        op: QueueAction,
+        selection: Option<Vec<String>>,
+    ) -> Result<(usize, usize)> {
+        let _command = self.shutdown_lock.lock().await;
+        self.ensure_open()?;
+        use QueueAction::*;
+        let current = self.queue_mode();
+        let global = selection.is_none();
+        if global {
+            let mode = match op {
+                Start => QueueMode::Running,
+                Resume if current == QueueMode::Paused => QueueMode::Running,
+                Pause if current != QueueMode::Stopped => QueueMode::Paused,
+                Stop => QueueMode::Stopped,
+                _ => return Err("Use Start All to release a stopped queue".into()),
+            };
+            crate::meta::write_atomic(
+                &self.state.join("http-queue.json"),
+                &serde_json::to_vec(&mode).unwrap(),
+            )
+            .map_err(|e| format!("Cannot save HTTP queue policy: {e}"))?;
+            {
+                let _start = self.jobs.start_lock.lock();
+                *self.jobs.blocked.lock() = mode.tags();
+                for r in self.jobs.inner.lock().records.values_mut() {
+                    r.allowed_anyway = false;
+                }
+                *self.queue_mode.lock() = mode;
+            }
+        } else if current != QueueMode::Running
+            && matches!(op, Retry | Resume | Start)
+            && !(op == Start && current == QueueMode::Stopped)
+        {
+            return Err("Release the HTTP queue first".into());
+        }
+        let filter = selection.map(|ids| ids.into_iter().collect::<std::collections::HashSet<_>>());
+        let mut rows: Vec<_> = self
+            .jobs
+            .inner
+            .lock()
+            .records
+            .values()
+            .filter(|r| filter.as_ref().is_none_or(|s| s.contains(&r.id)))
+            .map(|r| {
+                (
+                    std::cmp::Reverse(r.priority),
+                    r.added_at,
+                    r.id.clone(),
+                    r.state,
+                    r.paused_tag.as_deref() == Some("desktop_queue"),
+                )
+            })
+            .collect();
+        rows.sort_by(|a, b| (&a.0, a.1, &a.2).cmp(&(&b.0, b.1, &b.2)));
+        let total = filter.as_ref().map_or(rows.len(), |s| s.len());
+        let mut changed = 0;
+        let mut turns = Vec::new();
+        if global {
+            self.jobs.govern();
+        }
+        for (_, _, id, state, held) in rows {
+            match op {
+                Pause | Stop
+                    if matches!(state, State::Resolving | State::Downloading | State::Queued)
+                        || (!global && held) =>
+                {
+                    if !global {
+                        self.jobs.pause(&id).map_err(failure)?;
+                    }
+                    if let Some(turn) = self.jobs.update(&id, |_, l| l.turn.clone()) {
+                        turns.push((id, turn));
+                    }
+                }
+                Start | Resume if global && held => {}
+                Start | Resume if !global && matches!(state, State::Paused(_)) => {
+                    if current == QueueMode::Stopped {
+                        self.jobs.resume_anyway(&id).map_err(failure)?;
+                    } else {
+                        self.jobs.resume(&id).map_err(failure)?;
+                    }
+                }
+                Retry if !global && matches!(state, State::Error(_)) => {
+                    self.jobs.retry(&id).map_err(failure)?;
+                }
+                _ => continue,
+            }
+            changed += 1;
+        }
+        for (id, turn) in turns {
+            let _idle = turn.lock().await;
+            self.sync_sidecar_held(&id);
+        }
+        self.jobs.govern();
+        if !self.jobs.save() {
+            return Err("Cannot save HTTP queue state".into());
+        }
+        self.publish(true);
+        Ok((changed, total - changed))
+    }
+}

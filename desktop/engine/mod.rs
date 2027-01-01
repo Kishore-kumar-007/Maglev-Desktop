@@ -11,6 +11,8 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 
 pub mod archives;
 pub mod events;
+mod queue;
+pub use queue::{QueueAction, QueueMode};
 pub(crate) mod failures;
 pub mod format;
 pub mod linkgrabber;
@@ -211,6 +213,7 @@ pub struct Desktop {
     shutting_down: AtomicBool,
     closed: AtomicBool,
     shutdown_lock: AsyncMutex<()>,
+    queue_mode: Mutex<QueueMode>,
     last_tick: Mutex<Instant>,
     pump_task: Mutex<Option<JoinHandle<()>>>,
     _owner: File,
@@ -251,7 +254,11 @@ impl Desktop {
             format!("Cannot lock state directory (another maglev process owns it): {e}")
         })?;
         let limits = Self::sanitize_limits(config.limits)?;
-        let jobs = Downloads::http_only(handle.clone(), &state, &state, None, vec![]);
+        let mode = QueueMode::load(&state)?;
+        let jobs = Downloads::http_only(handle.clone(), &state, &state, None, mode.tags());
+        for rec in jobs.inner.lock().records.values_mut() {
+            rec.allowed_anyway = false; // Individual starts during Stop last one session only.
+        }
         jobs.max_active.store(limits.max_active, Ordering::Relaxed);
         *jobs.conn_budget.lock() = Some(ConnBudget {
             max_global: limits.max_global_connections,
@@ -277,6 +284,7 @@ impl Desktop {
             shutting_down: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             shutdown_lock: AsyncMutex::new(()),
+            queue_mode: Mutex::new(mode),
             last_tick: Mutex::new(Instant::now()),
             pump_task: Mutex::new(None),
             _owner: owner,

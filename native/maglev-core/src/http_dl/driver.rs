@@ -399,6 +399,7 @@ fn blocks_network(tags: &[String]) -> bool {
 fn effective_blocked(allowed_anyway: bool, blocked: &[String]) -> Vec<String> {
     blocked
         .iter()
+        .filter(|t| !(cfg!(feature = "desktop-cli") && allowed_anyway && t.as_str() == "desktop_queue"))
         .filter(|t| !(allowed_anyway && crate::scheduler::is_exemptable(t)))
         .cloned()
         .collect()

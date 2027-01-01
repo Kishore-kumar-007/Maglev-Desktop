@@ -1,6 +1,6 @@
 use maglev_core::http_dl::driver::desktop::{
     format::{format_bytes, format_duration, format_percent, format_speed},
-    AddRequest, ConcurrencyLimits, Desktop, DesktopConfig, DesktopSnapshot, JobSnapshot,
+    AddRequest, ConcurrencyLimits, Desktop, DesktopConfig, DesktopSnapshot, JobSnapshot, QueueAction, QueueMode,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -701,6 +701,18 @@ async fn run(cmd: Command) -> Result<u8, String> {
         _ => {}
     }
     let db = Desktop::open_with_config(tokio::runtime::Handle::current(), cfg)?;
+    if db.queue_mode() != QueueMode::Running {
+        match &cmd {
+            Command::QueueRun { .. } => {
+                db.control_queue(QueueAction::Start, None).await?;
+            }
+            Command::ResumeAll { .. } | Command::Retry { .. } | Command::Resume { .. }
+            | Command::AddRun { paused: false, .. } => {
+                return Err("HTTP queue held. Use maglev queue to start eligible jobs first.".into());
+            }
+            _ => {}
+        }
+    }
     let out = match cmd {
         Command::List { json } => {
             let snap = db.snapshot();

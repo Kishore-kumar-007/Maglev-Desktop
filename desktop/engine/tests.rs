@@ -1861,3 +1861,101 @@ async fn global_http_limit_throttles_aggregate_and_updates_live() {
     server.abort();
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desktop_queue_gate() {
+    use QueueAction::*;
+    let data = fixture_bytes(512 * 1024, 32);
+    let srv = start_server(data.clone(), 8192, Duration::from_millis(8), false).await;
+    let (root, state, out) = temp_pair("queue_gate");
+    let open = || {
+        Desktop::open_with_config(
+            Handle::current(),
+            cfg(
+                &state,
+                ConcurrencyLimits {
+                    max_active: 3,
+                    default_connections: 1,
+                    max_global_connections: 3,
+                    max_per_host_connections: 3,
+                },
+            ),
+        )
+        .unwrap()
+    };
+    let db = open();
+    db.control_queue(Pause, None).await.unwrap();
+    let mut ids = vec![];
+    for i in 0..10 {
+        ids.push(
+            db.add_request(AddRequest {
+                url: format!("http://127.0.0.1:{}/q{i}.bin", srv.port),
+                folder: out.clone(),
+                connections: Some(1),
+                sha256: Some(hex_sha256(&data)),
+                priority: 0,
+                start_paused: i == 9,
+            })
+            .await
+            .unwrap(),
+        );
+    }
+    assert_eq!(db.tick().unwrap().stats.paused_jobs, 10);
+    db.control_queue(Pause, Some(vec![ids[8].clone(); 2]))
+        .await
+        .unwrap();
+    assert_eq!(db.control_queue(Resume, None).await.unwrap(), (8, 2));
+    wait_until(Duration::from_secs(10), || {
+        db.tick()
+            .unwrap()
+            .jobs
+            .iter()
+            .filter(|j| j.downloaded > 0)
+            .count()
+            >= 3
+    })
+    .await;
+    db.control_queue(Pause, None).await.unwrap();
+    let snap = db.tick().unwrap();
+    assert_eq!(snap.stats.paused_jobs, 10);
+    let job = snap.jobs.iter().find(|j| j.downloaded > 0).unwrap();
+    db.control_queue(Stop, None).await.unwrap();
+    db.shutdown().await.unwrap();
+    drop(db);
+    let db = open();
+    assert_eq!(db.queue_mode(), QueueMode::Stopped);
+    assert!(db.control_queue(Resume, None).await.is_err());
+    assert_eq!(db.tick().unwrap().stats.paused_jobs, 10);
+    assert_eq!(db.info(&job.id).unwrap().downloaded, job.downloaded);
+    db.control_queue(Start, Some(vec![job.id.clone()]))
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(10), || {
+        db.tick().unwrap().stats.finished_jobs == 1
+    })
+    .await;
+    assert_eq!(db.tick().unwrap().stats.paused_jobs, 9);
+    db.control_queue(Start, None).await.unwrap();
+    wait_until(Duration::from_secs(20), || {
+        db.tick().unwrap().stats.finished_jobs == 8
+    })
+    .await;
+    for id in &ids[8..] {
+        assert_eq!(db.info(id).unwrap().paused_by.as_deref(), Some("user"));
+    }
+    for id in &ids[..8] {
+        assert_eq!(
+            fs::read(db.info(id).unwrap().destination_path.unwrap()).unwrap(),
+            data
+        );
+    }
+    db.shutdown().await.unwrap();
+    drop(db);
+    fs::write(state.join("http-queue.json"), b"invalid").unwrap();
+    assert!(Desktop::open_with_config(
+        Handle::current(),
+        cfg(&state, ConcurrencyLimits::default())
+    )
+    .is_err());
+    fs::remove_dir_all(root).unwrap();
+}

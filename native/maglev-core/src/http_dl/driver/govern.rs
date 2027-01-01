@@ -209,7 +209,7 @@ impl Downloads {
                     // Per-host cap only blocked this host; let other queued hosts run.
                     continue;
                 }
-                if self.state_of(&id) == Some(State::Queued) {
+                if self.state_of(&id) == Some(State::Queued) && self.gov_allows_for(&id) {
                     self.update(&id, |_, live| live.reserved_conns = reserved);
                     self.dispatch(&id, Event::SlotFree { gov_allows: true });
                 }
