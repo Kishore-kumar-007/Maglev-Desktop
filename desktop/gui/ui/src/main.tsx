@@ -325,9 +325,9 @@ function App() {
   const handle = (p: Promise<unknown>) => p.catch((e) => warn(String(e)));
 
   const [receipt, setReceipt] = useState("");
-  function queue(op: string, ids?: string[]) {
-    handle(send({ type: "queue", op, ids }).then(({ outcome }) => {
-      if (outcome) setReceipt(("HTTP " + op + (ids ? " selection" : " all")) +
+  function queue(op: string, ids?: string[], scope = "http") {
+    handle(send({ type: "queue", op, ids, scope }).then(({ outcome }) => {
+      if (outcome) setReceipt(((scope === "http" ? "HTTP " : scope === "all" ? "Transfers " : "Torrents ") + op + (ids ? " selection" : " all")) +
         " · " + outcome[0] + " eligible · " + outcome[1] + " skipped");
     }).catch(e => { refresh(); throw e; }));
   }
@@ -622,6 +622,8 @@ function App() {
           <button title="Stop all HTTP downloads and hold the queue until Start All"
             aria-label="Stop all HTTP downloads" aria-pressed={v.queue === "stopped"}
             onClick={() => queue("stop")}><StopCircle /></button>
+          <button title="More scopes · live torrents or all transfers" aria-label="Choose transfer scope"
+            onClick={e => pop(e,"scope")}><ChevronDown /></button>
         </div>
         <em />
         <button
@@ -1233,7 +1235,22 @@ function App() {
             if (menu.type === "cols") e.stopPropagation();
           }}
         >
-          {menu.type === "cols" ? (
+          {menu.type === "scope" ? (
+            <>
+              {["all","torrents"].map(scope => <React.Fragment key={scope}>
+                <div className="menu-title">{scope === "all" ? "HTTP + live torrents" : "Live torrent session only"}</div>
+                {["start","pause","resume","stop"].map(op =>
+                  <button key={op} disabled={scope === "all" &&
+                      ((op === "resume" && v.queue !== "paused") || (op === "pause" && v.queue === "stopped"))}
+                    onClick={() => queue(op, undefined, scope)}>
+                    {op === "start" ? "Start group-held downloads" :
+                      op === "resume" ? "Resume group pauses" :
+                      op === "pause" ? "Pause transfers and seeding" : "Stop transfers and seeding"}
+                  </button>)}
+              </React.Fragment>)}
+              <div className="menu-title">Seeding and restored torrents require individual starts.</div>
+            </>
+          ) : menu.type === "cols" ? (
             <>
               <div className="menu-title">Visible columns &amp; order</div>
               {[...safeCols, ...allCols.filter((k) => !safeCols.includes(k))].map(

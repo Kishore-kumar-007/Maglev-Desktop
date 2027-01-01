@@ -1,3 +1,5 @@
+# MD-073 · Codex writing desktop-dev · scoped pause, resume and stop. Verify manual and seeding isolation, loopback and Xvfb.
+
 # MD-072 · Codex writing desktop-dev · fresh replacement, separate destination, integrity checks and GUI verification.
 
 # MD-071 · Codex writing desktop-dev · mixed selection and guarded cleanup, model and Xvfb tests

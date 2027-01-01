@@ -67,6 +67,9 @@ impl Desktop {
     fn torrent_policy_blocked(&self) -> bool {
         self.jobs.blocked.lock().iter().any(|tag| tag != "desktop_queue")
     }
+    pub(super) fn loaded_session(&self) -> Option<&Arc<Session>> {
+        self.torrents.0.get()
+    }
     pub fn torrents_initialized(&self) -> bool {
         self.torrents.0.get().is_some()
     }
@@ -132,6 +135,11 @@ impl Desktop {
     pub async fn start_torrent(&self, id: usize) -> Result<()> {
         self.initialize_torrents().await?;
         let _gate = self.shutdown_lock.lock().await;
+        self.torrent_holds.lock().remove(&id);
+        self.start_torrent_locked(id).await
+    }
+
+    pub(super) async fn start_torrent_locked(&self, id: usize) -> Result<()> {
         if self.shutting_down.load(Ordering::SeqCst)
             || self.torrents.2.lock().offline
             || self.torrent_policy_blocked()
@@ -439,6 +447,9 @@ impl Desktop {
             return Err("Closing".into());
         }
         let h = s.get(TorrentIdOrHash::Id(id)).ok_or("Unknown torrent")?;
+        if self.torrent_holds.lock().remove(&id).is_some() && h.is_paused() {
+            return Ok(());
+        }
         s.pause(&h)
             .await
             .map_err(|_| "Could not pause torrent".to_string())?;
@@ -532,6 +543,7 @@ impl Desktop {
         }
         // A new add of the same hash must not silently inherit seeding consent.
         let hash = self.managed(id)?.info_hash().as_string();
+        self.torrent_holds.lock().remove(&id);
         self.torrents.4.lock().remove(&id);
         self.torrents.5.lock().remove(&hash);
         let mut policy = self.torrent_policy();

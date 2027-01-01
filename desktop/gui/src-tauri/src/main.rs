@@ -294,7 +294,7 @@ enum Action {
         id: String,
         op: Op,
     },
-    Queue { op: QueueAction, ids: Option<Vec<String>> },
+    Queue { op: QueueAction, ids: Option<Vec<String>>, scope: Option<TransferScope> },
     CleanHistory { ids: Vec<String> },
     RestartFromLink { id: String, url: String, folder: PathBuf },
     ToggleAltSpeed,
@@ -325,6 +325,10 @@ enum Action {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
+enum TransferScope { Http, Torrents, All }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Op {
     Pause,
     Resume,
@@ -337,7 +341,7 @@ enum Op {
     CancelExtract,
 }
 #[tauri::command]
-async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
+async fn apply(action: Action, app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value, String> {
     let mut slot = host.session.lock().await;
     let s = slot.as_mut().ok_or("Not running")?;
     let d = s.engine.clone();
@@ -421,8 +425,30 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
                 s.save(settings)?
             }
         }
-        Action::Queue { op, ids } => {
-            outcome = Some(d.control_queue(op, ids).await?);
+        Action::Queue { op, ids, scope } => {
+            let scope = scope.unwrap_or(TransferScope::Http);
+            if !matches!(scope, TransferScope::Http) && (ids.is_some() || op == QueueAction::Retry) {
+                return Err("Use a global transfer command.".into());
+            }
+            let (mut eligible, mut skipped) = if matches!(scope, TransferScope::Torrents) {
+                (0, 0)
+            } else {
+                d.control_queue(op, ids).await?
+            };
+            if !matches!(scope, TransferScope::Http) {
+                let result = d.control_live_torrents(op).await;
+                if d.torrents_initialized() {
+                    host.torrent.notify(app, &d);
+                }
+                let (changed, untouched) = result.map_err(|e| {
+                    if matches!(scope, TransferScope::All) {
+                        format!("HTTP action applied. {e}")
+                    } else { e }
+                })?;
+                eligible += changed;
+                skipped += untouched;
+            }
+            outcome = Some((eligible, skipped));
         }
         Action::RestartFromLink { id, url, folder } => {
             if url.len() > 16384 {

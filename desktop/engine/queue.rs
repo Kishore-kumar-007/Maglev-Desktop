@@ -198,3 +198,70 @@ impl Desktop {
         .await
     }
 }
+
+impl Desktop {
+    /// Session-local tickets refer to a particular handle, never just a reusable
+    /// numeric ID. Seeding stops with the group but always needs explicit restart.
+    pub async fn control_live_torrents(&self, op: QueueAction) -> Result<(usize, usize)> {
+        use QueueAction::*;
+        let _gate = self.shutdown_lock.lock().await;
+        self.ensure_open()?;
+        let Some(session) = self.loaded_session() else {
+            return Ok((0, 0));
+        };
+        let handles = session.with_torrents(|all| all.map(|(_, h)| h.clone()).collect::<Vec<_>>());
+        let total = handles.len();
+        let mut changed = 0;
+        let mut failed = 0;
+        for h in handles {
+            let id = h.id();
+            let stats = h.stats();
+            match op {
+                Pause | Stop if stats.live.is_some() => {
+                    if session.pause(&h).await.is_err() {
+                        failed += 1;
+                        continue;
+                    }
+                    if !h.stats().finished && !stats.finished {
+                        self.torrent_holds
+                            .lock()
+                            .insert(id, (Arc::downgrade(&h), op == Stop));
+                    }
+                    changed += 1;
+                }
+                Stop => {
+                    if let Some((_, stopped)) = self.torrent_holds.lock().get_mut(&id) {
+                        *stopped = true;
+                    }
+                }
+                Start | Resume if h.is_paused() && !stats.finished => {
+                    let ours =
+                        self.torrent_holds
+                            .lock()
+                            .get(&id)
+                            .is_some_and(|(owner, stopped)| {
+                                (!stopped || op == Start)
+                                    && owner.upgrade().is_some_and(|x| Arc::ptr_eq(&x, &h))
+                            });
+                    if !ours {
+                        continue;
+                    }
+                    if self.start_torrent_locked(id).await.is_err() {
+                        failed += 1;
+                        continue;
+                    }
+                    self.torrent_holds.lock().remove(&id);
+                    changed += 1;
+                }
+                _ => {}
+            }
+        }
+        if changed > 0 {
+            self.save_torrent_history();
+        }
+        if failed > 0 {
+            return Err(format!("Torrent action changed {changed}, failed on {failed}. Check networking, storage and torrent state."));
+        }
+        Ok((changed, total - changed))
+    }
+}

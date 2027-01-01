@@ -853,7 +853,7 @@ button svg {
 
 .http-controls { display: flex; align-items: center; }
 .http-controls button:first-child { color: var(--good); }
-.http-controls button:last-child { color: var(--bad); }
+.http-controls button:nth-child(3) { color: var(--bad); }
 .http-controls button[aria-pressed=true] { background: var(--alt); outline: 1px solid currentColor; }
 .queue-state, .http-controls button:nth-child(2) { color: var(--hold); }
 .queue-result { max-width: 24vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; }

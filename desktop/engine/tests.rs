@@ -1677,6 +1677,13 @@ async fn torrent_saved_history_visible_before_session_init() {
     let active_id = active_h.id();
     active_id_opt.replace(active_id);
     db.start_torrent(active_id).await.unwrap();
+    use QueueAction::*;
+    assert_eq!(db.control_live_torrents(Pause).await.unwrap().0, 1);
+    assert!(active_h.is_paused());
+    assert_eq!(db.control_live_torrents(Resume).await.unwrap().0, 1);
+    assert_eq!(db.control_live_torrents(Stop).await.unwrap().0, 1);
+    assert_eq!(db.control_live_torrents(Resume).await.unwrap().0, 0);
+    assert_eq!(db.control_live_torrents(Start).await.unwrap().0, 1);
     // Shut down while active_h is still live (no peers, so unfinished).
     drop(done_h);
     drop(active_h);
@@ -1888,6 +1895,8 @@ async fn desktop_queue_gate() {
     };
     let db = open();
     db.control_queue(Pause, None).await.unwrap();
+    assert_eq!(db.control_live_torrents(Pause).await.unwrap(), (0, 0));
+    assert!(!db.torrents_initialized());
     let mut ids = vec![];
     for i in 0..10 {
         ids.push(

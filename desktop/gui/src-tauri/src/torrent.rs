@@ -26,7 +26,7 @@ impl Bridge {
         };
         json!({"seq":*seq,"rows":d.torrent_rows(),"loaded":loaded,"saved":saved})
     }
-    fn notify(&self, app: tauri::AppHandle, d: &Arc<Desktop>) {
+    pub(super) fn notify(&self, app: tauri::AppHandle, d: &Arc<Desktop>) {
         self.wake.notify_one();
         if self.running.swap(true, Ordering::AcqRel) {
             return;

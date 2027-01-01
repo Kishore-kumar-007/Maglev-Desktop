@@ -212,6 +212,7 @@ impl Desktop {
             return Err("Closing".into());
         }
         let h = self.managed(id)?;
+        self.torrent_holds.lock().remove(&id);
         let res = h
             .recheck_paused()
             .map_err(|_| "Pause the torrent before rechecking".to_string());
