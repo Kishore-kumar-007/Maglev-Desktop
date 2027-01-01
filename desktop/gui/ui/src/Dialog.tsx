@@ -4,7 +4,7 @@ import { ClipboardPaste, FolderOpen, X } from "lucide-react";
 import { View, Send, themes, pick, Limits, PackageOptions } from "./model";
 
 export type Box = {
-  mode: "add" | "preferences" | "package" | "move" | "priority" | "confirm";
+  mode: "replacement" | "add" | "preferences" | "package" | "move" | "priority" | "confirm";
   id?: string;
   op?: string;
   ids?: string[];
@@ -35,7 +35,7 @@ export function Dialog({
     automatic: null, destination: "inherit", directory: "", wait_all: false, comment: "", priority: 0,
   });
   const [p, set] = useState(prefs),
-    [folder, dir] = useState(groups[id || ""]?.folder || prefs.folder),
+    [folder, dir] = useState(mode === "replacement" ? "" : groups[id || ""]?.folder || prefs.folder),
     [name, rename] = useState(groups[id || ""]?.name || ""),
     [group, choose] = useState(id || ""),
     [urls, edit] = useState(""),
@@ -70,6 +70,13 @@ export function Dialog({
     lock(true);
     error("");
     try {
+      if (mode === "replacement") {
+        if (lines.length !== 1 || !/^https?:\/\//i.test(lines[0]))
+          throw Error("Enter one HTTP or HTTPS link.");
+        const u = new URL(lines[0]);
+        if (u.username || u.password) throw Error("Remove embedded credentials.");
+        await send({type:"restart_from_link", id, url:lines[0], folder});
+      }
       if (settings)
         await send({ type: "preferences", prefs: { ...p, folder } });
       if (mode === "package") await send({ type: "package", id, name, folder, options: policy });
@@ -167,6 +174,7 @@ export function Dialog({
     </label>
   );
   const title = {
+    replacement: "Restart with new URL",
     add: "Add links",
     preferences: "Preferences",
     move: "Move to package",
@@ -200,6 +208,11 @@ export function Dialog({
           </button>
         </header>
         <section>
+          {mode === "replacement" && <>
+            <small>Start a separate download from byte zero. The original record and partial files stay in place. Any expected SHA-256 still applies. Choose a different empty folder.</small>
+            <label>New URL<input required autoFocus type="url" autoComplete="off" spellCheck={false} value={urls} onChange={e => edit(e.target.value)} /></label>
+            {path}
+          </>}
           {mode === "add" && (
             <>
               <div className="inline">
@@ -468,6 +481,7 @@ export function Dialog({
           <button ref={primaryBtn} disabled={busy} className="primary">
             {busy
               ? "Working…"
+              : mode === "replacement" ? "Queue fresh download"
               : mode === "add"
                 ? skip
                   ? "Skip duplicates and add"

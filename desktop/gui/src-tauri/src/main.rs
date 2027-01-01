@@ -296,6 +296,7 @@ enum Action {
     },
     Queue { op: QueueAction, ids: Option<Vec<String>> },
     CleanHistory { ids: Vec<String> },
+    RestartFromLink { id: String, url: String, folder: PathBuf },
     ToggleAltSpeed,
     Preferences {
         prefs: Preferences,
@@ -422,6 +423,12 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
         }
         Action::Queue { op, ids } => {
             outcome = Some(d.control_queue(op, ids).await?);
+        }
+        Action::RestartFromLink { id, url, folder } => {
+            if url.len() > 16384 {
+                return Err("Link is too long.".into());
+            }
+            created = Some(d.restart_from_link(&id, url, folder).await?);
         }
         Action::CleanHistory { ids } => {
             use maglev_core::http_dl::driver::desktop::archives::ExtractState;

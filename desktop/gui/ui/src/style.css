@@ -857,3 +857,8 @@ button svg {
 .http-controls button[aria-pressed=true] { background: var(--alt); outline: 1px solid currentColor; }
 .queue-state, .http-controls button:nth-child(2) { color: var(--hold); }
 .queue-result { max-width: 24vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; }
+@media (max-width: 1120px) {
+  .http-controls span { display: none; }
+  .toolbar .status-filter { max-width: 110px; }
+  .queue-result { max-width: 12vw; }
+}

@@ -618,7 +618,7 @@ function App() {
             aria-label={v.queue === "paused" ? "Resume all HTTP downloads" : "Pause all HTTP downloads"}
             disabled={v.queue === "stopped"} aria-pressed={v.queue === "paused"}
             onClick={() => queue(v.queue === "paused" ? "resume" : "pause")}>
-            {v.queue === "paused" ? <><Play /> Resume</> : <PauseCircle />}</button>
+            {v.queue === "paused" ? <><Play /><span>Resume</span></> : <PauseCircle />}</button>
           <button title="Stop all HTTP downloads and hold the queue until Start All"
             aria-label="Stop all HTTP downloads" aria-pressed={v.queue === "stopped"}
             onClick={() => queue("stop")}><StopCircle /></button>
@@ -1301,6 +1301,11 @@ function App() {
                 <Play />
                 Start / Resume
               </button>
+              {context.length === 1 && !menu.id &&
+                (["needs_link", "error"].includes(context[0].state) || context[0].paused_by === "user") &&
+                <button onClick={() => dialog({mode:"replacement",id:context[0].id})}>
+                  <Link2 /> Restart with new URL…
+                </button>}
               <button
                 disabled={!context.some((j) => can("pause", j))}
                 onClick={() => action("pause", context)}

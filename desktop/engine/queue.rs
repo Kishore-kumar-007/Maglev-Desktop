@@ -151,4 +151,50 @@ impl Desktop {
         self.publish(true);
         Ok((changed, total - changed))
     }
+
+    /// Never stitch sources based on name, length, or a validator from another origin.
+    /// Use the same add pipeline and a fresh directory, preserving the old record.
+    pub async fn restart_from_link(
+        &self,
+        id: &str,
+        url: String,
+        folder: PathBuf,
+    ) -> Result<String> {
+        let _command = self.shutdown_lock.lock().await;
+        self.ensure_open()?;
+        let original = self.info(id)?;
+        if !matches!(original.state.as_str(), "error" | "needs_link")
+            && original.paused_by.as_deref() != Some("user")
+        {
+            return Err("Manually pause the original download first.".into());
+        }
+        Self::validate_url(&url)?;
+        if !folder.is_absolute() {
+            return Err("Choose an absolute destination.".into());
+        }
+        let dest = folder
+            .canonicalize()
+            .map_err(|_| "Choose an existing empty folder.")?;
+        if dest == Path::new(&original.folder)
+            || fs::read_dir(&dest)
+                .map_err(|_| "Cannot inspect destination.")?
+                .next()
+                .is_some()
+        {
+            return Err("Choose a different, empty folder to protect the original data.".into());
+        }
+        let sha256 = self.expected_digest(id);
+        if original.checked && sha256.is_none() {
+            return Err("Original checksum unavailable. Cannot safely restart.".into());
+        }
+        self.add_request(AddRequest {
+            url,
+            folder: dest,
+            connections: Some(original.segments_requested.max(1)),
+            sha256,
+            priority: original.priority,
+            start_paused: false,
+        })
+        .await
+    }
 }

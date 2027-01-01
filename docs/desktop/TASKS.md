@@ -78,3 +78,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-069 | Adapter verified, GUI testing | Codex desktop-dev, persistent HTTP queue gates and batched GUI controls, loopback tests and verified recovery |
 | MD-070 | Adapter verified, GUI testing | LinkGrabber eligible-only bulk promotion and context actions, test mixed entries and duplicate attempts |
 | MD-071 | Active | Codex desktop-dev, mixed package selection and guarded history cleanup, model tests and Xvfb |
+| MD-072 | Active | Codex desktop-dev, fresh replacement link with separate empty destination and inherited integrity, validate loopback and GUI |

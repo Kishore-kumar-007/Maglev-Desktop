@@ -64,6 +64,9 @@ impl TorrentAdapter {
 }
 
 impl Desktop {
+    fn torrent_policy_blocked(&self) -> bool {
+        self.jobs.blocked.lock().iter().any(|tag| tag != "desktop_queue")
+    }
     pub fn torrents_initialized(&self) -> bool {
         self.torrents.0.get().is_some()
     }
@@ -131,7 +134,7 @@ impl Desktop {
         let _gate = self.shutdown_lock.lock().await;
         if self.shutting_down.load(Ordering::SeqCst)
             || self.torrents.2.lock().offline
-            || !self.jobs.blocked.lock().is_empty()
+            || self.torrent_policy_blocked()
         {
             return Err("Torrent startup blocked by transfer policy".into());
         }
@@ -314,7 +317,7 @@ impl Desktop {
             if self.has_torrent(&hash).await? {
                 return Err("Torrent already added".into());
             }
-            if self.torrents.2.lock().offline || !self.jobs.blocked.lock().is_empty() {
+            if self.torrents.2.lock().offline || self.torrent_policy_blocked() {
                 return Err("Network disabled".into());
             }
             let session = self.torrent_session().await?;

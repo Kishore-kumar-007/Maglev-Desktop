@@ -1388,11 +1388,14 @@ async fn torrent_selected_magnet_and_staging() {
     policy.offline = false;
     db.configure_torrents(policy).await.unwrap();
     assert_eq!(s.ratelimits.get_download_bps().unwrap().get(), 2097152);
+    db.control_queue(QueueAction::Pause, None).await.unwrap();
     db.start_torrent(id).await.unwrap();
     tokio::time::timeout(wait, h.wait_until_completed())
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(db.queue_mode(), QueueMode::Paused);
+    db.control_queue(QueueAction::Resume, None).await.unwrap();
     let path = out.join("selected/nested/one.bin");
     assert_eq!(fs::read(&path).unwrap(), data);
     assert!(!out.join("selected/other.bin").exists());
@@ -1957,5 +1960,70 @@ async fn desktop_queue_gate() {
         cfg(&state, ConcurrencyLimits::default())
     )
     .is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replacement_keeps_original_and_rejects_same_length_different_bytes() {
+    let data = fixture_bytes(128 * 1024, 42);
+    let srv = start_server(data.clone(), 8192, Duration::ZERO, true).await;
+    let other = start_server(fixture_bytes(data.len(), 43), 8192, Duration::ZERO, true).await;
+    srv.fail_404.store(true, Ordering::Relaxed);
+    let (root, state, out) = temp_pair("fresh-replacement");
+    let db =
+        Desktop::open_with_config(Handle::current(), cfg(&state, ConcurrencyLimits::default()))
+            .unwrap();
+    let original = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/fail.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(hex_sha256(&data)),
+            priority: 0,
+            start_paused: false,
+        })
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(10), || {
+        db.tick().unwrap();
+        db.info(&original).unwrap().state == "error"
+    })
+    .await;
+    let url = |port| format!("http://127.0.0.1:{port}/same.bin");
+    assert!(db
+        .restart_from_link(&original, url(srv.port), out.clone())
+        .await
+        .is_err());
+    let sentinel = out.join("same.bin.part");
+    fs::write(&sentinel, b"preserve").unwrap();
+    for (port, ok) in [(other.port, false), (srv.port, true)] {
+        let dest = root.join(port.to_string());
+        fs::create_dir(&dest).unwrap();
+        let fresh = db
+            .restart_from_link(&original, url(port), dest.clone())
+            .await
+            .unwrap();
+        assert_ne!(original, fresh);
+        assert_eq!(db.expected_digest(&fresh), Some(hex_sha256(&data)));
+        wait_until(Duration::from_secs(10), || {
+            db.tick().unwrap();
+            matches!(
+                db.info(&fresh).unwrap().state.as_str(),
+                "error" | "finished"
+            )
+        })
+        .await;
+        let job = db.info(&fresh).unwrap();
+        assert_eq!(job.verified, ok);
+        if ok {
+            assert_eq!(fs::read(dest.join("same.bin")).unwrap(), data);
+        } else {
+            assert_eq!(job.state, "error");
+            assert!(!dest.join("same.bin").exists());
+        }
+        assert_eq!(db.info(&original).unwrap().state, "error");
+        assert_eq!(fs::read(&sentinel).unwrap(), b"preserve");
+    }
+    db.shutdown().await.unwrap();
     fs::remove_dir_all(root).unwrap();
 }
