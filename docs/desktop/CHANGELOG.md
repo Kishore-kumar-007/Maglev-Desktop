@@ -1,5 +1,10 @@
 # Desktop changelog
 
+## Local development · MD-068 & MD-075
+
+- **MD-075:** persistent HTTP stopmark (`http-stopmark.json`, row `■` badge, clickable status bar pill, context menu toggle), `Dialog.tsx` initial input focus fix (`Restart with new URL…`) & `0.4.0-dev.1` About alignment, taller context menu (`min(540px, calc(100vh - 16px))`), compact 2-column `Keyboard shortcuts` reference in `SettingsPane.tsx`.
+- **MD-068:** in-process persistent scheduler (`desktop/engine/scheduler.rs`, midnight wrap, multi-rule precedence, DST guards, `scheduler-state.json` ownership & `baseline_torrent_rate`, compact `Settings → Schedule` UI). No daemon or OS power actions.
+
 ## Local development · MD-069–074
 
 HTTP queue holds, scoped live torrent controls, batch selection and package checkboxes, queue promotion, LinkGrabber eligibility checks, confirmed history cleanup and replacement downloads in separate empty folders. See [queue rules](QUEUE.md). No new release or qualification.

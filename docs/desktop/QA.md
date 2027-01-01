@@ -620,3 +620,25 @@ Desktop adapter filter passed 50 tests. desktop_queue_gate uses ten checked loop
 - New link test passed independently. A 404 record retained its digest and original directory. A new equal-size, same-name file with different bytes failed integrity. Correct bytes succeeded in a different folder.
 - One full rerun interrupted (exit 143). Next run 1,325 passed, 1 new expectation failed. The adapter fixture had a live completed seed in addition to one unfinished live download. Updated assertions require pause of both and resume of just one. Original recovery assertions retained.
 - Node selection helper (200 iterations, synthetic IDs, no React or IPC) median / p95 milliseconds at 100 rows 0.007 / 0.028, 1,000 rows 0.036 / 0.157, 5,000 rows 0.207 / 0.414. Local development machine under build load. These are not end-to-end latency measurements.
+
+## MD-068 & MD-075 · Stopmark, Dialog Focus, Shortcuts, and Persistent Scheduler (local Linux, no push)
+
+- **Baseline check on `3c0e5c08f`:** `MAGLEV_QUEUE_SMOKE=1 bash scripts/desktop/archive-smoke.sh` passed; `bash scripts/desktop/archive-smoke.sh` passed (`202 exact files and two stable receipts`, `shutdown ms: 108`). Pending Codex doc edits committed cleanly as `a747b13a9`.
+- **Implementation:**
+  - `desktop/engine/queue.rs` & `desktop/engine/mod.rs`: persistent `http-stopmark.json` (`load_stopmark`, `save_stopmark`, `Desktop::stopmark`, `Desktop::set_stopmark`, `clear_stopmark_if`, `check_stopmark` in `tick()`). Triggers persistent `QueueMode::Stopped` when target completes, clears on cancel/remove, fails closed on corrupt policy.
+  - `desktop/engine/scheduler.rs`: pure in-process scheduler (`SchedulerConfig`, `ScheduleRule`, `ScheduleAction`, `LocalClock` via `libc::localtime_r` on Unix / `GetLocalTime`+`GetSystemTime` on Windows, `evaluate`, `step`, `next_transition`, zero new dependencies). Enforces `pause_all > lowest speed_cap > resume_queued`, midnight-spanning windows, DST spring-forward/fall-back guards, max 32 rules.
+  - `desktop/gui/src-tauri/src/main.rs`: `Action::Stopmark`, `stopmark` & `next_schedule` in `Session::view()`, `prefs.scheduler` (`#[serde(default)]`), in-process 15s Tokio loop with atomic `scheduler-state.json` ownership & `baseline_torrent_rate` (never overrides manual pauses, disabled/skipped, user Stop All, or stopmarks; never initializes torrent peers).
+  - `desktop/gui/ui/src/{Dialog,Rows,SettingsPane,main,model,style}.*`: `Dialog.tsx` focuses first text/URL input instead of Close (`×`) and aligns About to `0.4.0-dev.1`; row `■` stopmark badge + status bar pill + context menu toggle; context menu `max-height: min(540px, calc(100vh - 16px))`; compact `Settings → Schedule` & `Keyboard shortcuts` fieldsets.
+- **Verification (Linux, offline, locked, `-j 2`):**
+  - `scripts/desktop/check.sh`: core **`1,275/1,275`** (`47.93s`), `desktop-cli` **`1,333/1,333`** (`53.74s`, incl. `stopmark_persists_triggers_stopped_and_clears_safely` + 5 `scheduler::tests::*`).
+  - Android/JNI default `cargo check`: exit `0` (`5` baseline warnings).
+  - CLI unit tests (`--bin maglev`): **`5/5`** (`0.00s`); `scripts/desktop/test-cli.py`: **passed** (all 12 acceptance stages).
+  - GUI `browser::` tests: **`17/17`** (`0.01s`).
+  - UI `model.test.mjs`: **`12/12`** (`191.2 ms`); `tsc --noEmit && vite build`: exit `0` (`2.56s`).
+  - Release `maglev-desktop` build (`43,355,112` B): exit `0` (`2m31s`, zero new warnings).
+  - `MAGLEV_QUEUE_SMOKE=1 bash scripts/desktop/archive-smoke.sh`: **passed**.
+  - `bash scripts/desktop/archive-smoke.sh`: **passed** (`202 exact files and two stable receipts`, `shutdown ms: 108`).
+  - `scripts/desktop/browser/smoke.sh` (release GUI): `HTTP_SMOKE_OK`, `BLOCKING_SMOKE_OK`, `TORRENT_SMOKE_OK` (`alongside 12 315.1 14.79`).
+  - Targeted Xvfb E2E: `http-stopmark.json` written + row `■` badge + status bar pill; `Restart with new URL…` received immediate keyboard input in `New URL` field; `Settings → Schedule` and `Keyboard shortcuts` verified visually at `1366×768` and `960×600`.
+  - `scripts/desktop/test-backup.py`: **`1/1`** (`0.476s`); `scripts/desktop/test-package-windows-qa.py`: **`2/2`** (`2.369s`); `git diff --check` & privacy check clean.
+- **Unverified / deferred:** Windows MSVC compilation/runtime for MD-068/MD-075 pending authorized CI run; live multi-rule torrent cap reversion inside GUI session not yet exercised end-to-end; `D-004`, `D-005`, `D-006`, `D-008`, `D-009` remain open.

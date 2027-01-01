@@ -1,6 +1,6 @@
 # Desktop Persistent Scheduler Specification (MD-068)
 
-Status: **Design / Planned** (no runtime scheduler thread, background daemon, or OS power actions implemented yet).
+Status: **Implemented locally on Linux (MD-068)** — pure evaluator in `desktop/engine/scheduler.rs` + Tauri 15s in-process loop with `scheduler-state.json` ownership & `baseline_torrent_rate` + compact `Settings → Schedule` UI. Windows CI pending. No background daemon, OS task registration, or power actions.
 
 ## 1. Scope and Hard Boundaries
 
@@ -55,4 +55,4 @@ Pure function `evaluate(cfg: &SchedulerConfig, now_local: LocalClock) -> Effecti
 
 ## MD-069–074 integration constraint
 
-Do not use the CLI's explicit manual resume-all for scheduler transitions. The adapter now exposes scoped control_queue and control_live_torrents. A future clock rule needs its own ownership record, must revalidate the current gate and must never issue global Start to clear a user stop. Manual pause, disable, skip, stop and future stopmarks take precedence over time rules. No scheduler implementation is included in this slice.
+The implemented scheduler uses scoped `control_queue` and `set_global_http_limit` / `configure_torrents` (only when the torrent session is already initialized), keeps its own persisted ownership record (`scheduler-state.json` + `baseline_torrent_rate`), never uses the CLI's legacy `resume_all()`, and never issues global `Start` to clear a user stop. Manual pause, disable, skip, user Stop All, and stopmarks always take precedence over time rules.
