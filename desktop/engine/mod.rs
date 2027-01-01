@@ -109,7 +109,6 @@ impl EventHub {
         job: Option<JobSnapshot>,
         stats: AggregateStats,
     ) {
-        let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         // Reserve tail capacity so slow consumers drop throttled Progress events before
         // losing terminal/state transitions, while never blocking the engine or shutdown.
         let reserve = if self.buffer > 1 {
@@ -123,6 +122,7 @@ impl EventHub {
             EventKind::Completed | EventKind::Failed | EventKind::Shutdown
         );
         let mut subs = self.subscribers.lock();
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         subs.retain_mut(|sub| {
             if is_progress && reserve > 0 && sub.tx.capacity() <= reserve {
                 sub.missed = sub.missed.saturating_add(1);
@@ -176,7 +176,7 @@ impl EventHub {
                 }
             }
         }
-        let _ = self.snapshot_tx.send(snap.clone());
+        self.snapshot_tx.send_replace(snap.clone());
         for (kind, job) in state_changes {
             self.send_event(kind, Some(job.id.clone()), Some(job), snap.stats.clone());
         }

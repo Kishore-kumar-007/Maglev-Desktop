@@ -2421,3 +2421,28 @@ async fn stopmark_rechecks_stale_admission_at_commit() {
     drop(db);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn event_hub_late_subscription_and_terminal_overflow() {
+    let hub = EventHub::new(DesktopSnapshot::default(), 2, Duration::from_secs(1));
+    let mut snap = DesktopSnapshot::default();
+    snap.stats.total_downloaded = 42;
+    hub.publish_snapshot(snap.clone(), false);
+    let mut slow = hub.subscribe();
+    assert_eq!(slow.snapshot.borrow().stats.total_downloaded, 42);
+    let mut fast = hub.subscribe();
+    for kind in [EventKind::Completed, EventKind::Failed, EventKind::Completed] {
+        hub.send_event(kind.clone(), None, None, snap.stats.clone());
+        assert_eq!(fast.events.try_recv().unwrap().kind, kind);
+    }
+    drop(fast);
+    slow.events.try_recv().unwrap();
+    hub.send_event(EventKind::Failed, None, None, snap.stats.clone());
+    assert_eq!(hub.subscribers.lock().len(), 1);
+    snap.stats.shutting_down = true;
+    hub.publish_snapshot(snap.clone(), false);
+    hub.send_event(EventKind::Shutdown, None, None, snap.stats);
+    assert!(slow.snapshot.borrow().stats.shutting_down);
+    slow.events.try_recv().unwrap();
+    assert_eq!(slow.events.try_recv().unwrap().missed, 1);
+}

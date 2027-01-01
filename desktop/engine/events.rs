@@ -146,7 +146,8 @@ pub struct EngineEvent {
 }
 
 /// Paired receiver: `events` carries discrete bounded notifications (throttled progress,
-/// reliable state transitions) and `snapshot` always exposes the latest complete state.
+/// best-effort state transitions). Even terminal events may overflow. Watch `snapshot`
+/// independently for current state and shutdown, including when no later event reports loss.
 pub struct EventSubscription {
     pub events: mpsc::Receiver<EngineEvent>,
     pub snapshot: watch::Receiver<DesktopSnapshot>,
