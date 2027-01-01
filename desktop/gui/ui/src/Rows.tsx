@@ -41,12 +41,14 @@ export const Row = memo(
     cols,
     selected,
     nested,
+    stopmark,
     comment,
   }: {
     j: Job;
     cols: Column[];
     selected: boolean;
     nested: boolean;
+    stopmark?: boolean;
     comment: string;
   }) {
     const ext = j.name.split(".").pop()?.toLowerCase();
@@ -134,6 +136,9 @@ export const Row = memo(
               >
                 {k === "name" ? <Icon /> : k === "state" ? <State /> : null}
                 <span>{values[k]}</span>
+                {k === "name" && stopmark && (
+                  <b className="stopmark-badge" title="Stop queue after this download finishes">■</b>
+                )}
               </div>
             )}
           </td>
@@ -144,6 +149,7 @@ export const Row = memo(
   (a, b) =>
     a.selected === b.selected &&
     a.nested === b.nested &&
+    a.stopmark === b.stopmark &&
     a.cols === b.cols &&
     a.comment === b.comment &&
     jobEquals(a.j, b.j),

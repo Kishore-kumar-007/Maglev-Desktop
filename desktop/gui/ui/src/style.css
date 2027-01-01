@@ -713,7 +713,7 @@ dialog {
   width: 252px;
   padding: 4px;
   z-index: 3;
-  max-height: 410px;
+  max-height: min(540px, calc(100vh - 16px));
   overflow: auto;
 }
 .menu-title {
@@ -864,3 +864,12 @@ button svg {
 }
 /* Keep native checkbox padding from inflating virtualized package rows. */
 .group input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; padding: 0; margin: 0; }
+.stopmark-badge { color: var(--bad); font-size: 10px; margin-left: 3px; flex: none; }
+.stopmark-pill { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 50%, transparent); }
+.sched-rule { border: var(--line); padding: 6px; display: grid; gap: 5px; background: var(--window); }
+.sched-rule .inline { justify-content: flex-start; flex-wrap: wrap; }
+.sched-days { display: inline-flex; gap: 1px; }
+.sched-days button { width: 22px; height: 22px; padding: 0; font-size: 11px; }
+.sched-caps input { width: 88px; flex: none; }
+.shortcuts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; }
+.shortcuts-grid b { color: var(--text); font-weight: 600; }

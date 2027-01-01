@@ -16,6 +16,7 @@ pub use queue::{QueueAction, QueueMode};
 pub(crate) mod failures;
 pub mod format;
 pub mod linkgrabber;
+pub mod scheduler;
 pub mod torrents;
 
 pub use events::{
@@ -214,6 +215,7 @@ pub struct Desktop {
     closed: AtomicBool,
     shutdown_lock: AsyncMutex<()>,
     queue_mode: Mutex<QueueMode>,
+    stopmark: Mutex<Option<String>>,
     torrent_holds: Mutex<HashMap<usize,(std::sync::Weak<librqbit::ManagedTorrent>,bool)>>,
     last_tick: Mutex<Instant>,
     pump_task: Mutex<Option<JoinHandle<()>>>,
@@ -256,6 +258,7 @@ impl Desktop {
         })?;
         let limits = Self::sanitize_limits(config.limits)?;
         let mode = QueueMode::load(&state)?;
+        let stopmark = queue::load_stopmark(&state)?;
         let jobs = Downloads::http_only(handle.clone(), &state, &state, None, mode.tags());
         for rec in jobs.inner.lock().records.values_mut() {
             rec.allowed_anyway = false; // Individual starts during Stop last one session only.
@@ -286,6 +289,7 @@ impl Desktop {
             closed: AtomicBool::new(false),
             shutdown_lock: AsyncMutex::new(()),
             queue_mode: Mutex::new(mode),
+            stopmark: Mutex::new(stopmark),
             torrent_holds: Mutex::default(),
             last_tick: Mutex::new(Instant::now()),
             pump_task: Mutex::new(None),
@@ -758,6 +762,7 @@ impl Desktop {
         if !self.shutting_down.load(Ordering::SeqCst) {
             self.jobs.govern();
         }
+        self.clear_stopmark_if(id);
         let snap = self.publish(true);
         self.hub
             .send_event(EventKind::Removed, Some(id.to_string()), None, snap.stats);
@@ -781,6 +786,7 @@ impl Desktop {
             return Err("Only completed downloads can be removed from history; use cancel for active or queued jobs".into());
         }
         done.ok_or_else(|| "Unknown download ID".to_string())?;
+        self.clear_stopmark_if(id);
         let snap = self.publish(true);
         self.hub
             .send_event(EventKind::Removed, Some(id.to_string()), None, snap.stats);
@@ -968,6 +974,7 @@ impl Desktop {
             let _ = self.jobs.resolve_existing(&id, choice);
         }
         self.jobs.govern();
+        self.check_stopmark();
         Ok(self.publish(false))
     }
 

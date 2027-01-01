@@ -53,7 +53,9 @@ export function Dialog({
     if (mode === "confirm") {
       primaryBtn.current?.focus();
     } else {
-      dialog.current?.querySelector("textarea")?.focus();
+      dialog.current
+        ?.querySelector<HTMLElement>("textarea, input[type='url'], input:not([type='checkbox'])")
+        ?.focus();
     }
   }, [mode]);
   const options = Object.entries(groups).map(([k, g]) => (
@@ -466,7 +468,7 @@ export function Dialog({
               </label>
               <b>About</b>
               <small>
-                Maglev Desktop 0.2.2-alpha · GPL-3.0
+                Maglev Desktop 0.4.0-dev.1 · GPL-3.0
                 <br />
                 Unofficial desktop fork of Kaos599/Maglev on GitHub.
               </small>

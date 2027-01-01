@@ -558,8 +558,8 @@ function App() {
     e.stopPropagation();
     e.preventDefault();
     popup({
-      x: Math.min(e.clientX, innerWidth - 260),
-      y: Math.min(e.clientY, innerHeight - 420),
+      x: Math.max(8, Math.min(e.clientX, innerWidth - 260)),
+      y: Math.max(8, Math.min(e.clientY, innerHeight - 540)),
       type,
       id,
     });
@@ -1046,6 +1046,7 @@ function App() {
                       cols={safeCols}
                       nested={!!entry.k}
                       selected={chosen.has(j.id)}
+                      stopmark={v.stopmark === j.id}
                       comment={comments[j.id] || ""}
                     />
                   );
@@ -1167,6 +1168,7 @@ function App() {
       <div className="body" hidden={workspace !== "settings"}>
         <SettingsPane
           prefs={prefs}
+          nextSchedule={v.next_schedule}
           density={density}
           setDensity={setDensity}
           visible={visible}
@@ -1180,6 +1182,15 @@ function App() {
 
       <footer className="status">
         {v.queue !== "running" && <b className="queue-state">HTTP {v.queue}</b>}
+        {v.stopmark && (
+          <button
+            className="queue-result stopmark-pill"
+            title="Clear stopmark (HTTP queue stops after this download finishes)"
+            onClick={() => handle(send({ type: "stopmark", id: null }))}
+          >
+            ■ Stopmark: {jobs.find((j) => j.id === v.stopmark)?.name ?? v.stopmark} ×
+          </button>
+        )}
         <span>{jobs.length} downloads</span>
         {receipt && <button className="queue-result" role="status" title={receipt} onClick={() => setReceipt("")}>{receipt} ×</button>}
         {torrentSummary.count > 0 && (
@@ -1350,6 +1361,23 @@ function App() {
                   onClick={() => { if (op === "force") order(undefined); action(op,context); }}>
                   {title}
                 </button>)}
+              {context.length === 1 && !menu.id && context[0].state !== "finished" && (
+                <button
+                  onClick={() =>
+                    handle(
+                      send({
+                        type: "stopmark",
+                        id: v.stopmark === context[0].id ? null : context[0].id,
+                      }),
+                    )
+                  }
+                >
+                  <Square />
+                  {v.stopmark === context[0].id
+                    ? "Clear stopmark"
+                    : "Stop queue after this download"}
+                </button>
+              )}
               <button
                 disabled={!context.some((j) => can("cancel", j))}
                 onClick={() => action("cancel", context)}

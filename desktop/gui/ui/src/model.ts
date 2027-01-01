@@ -80,6 +80,25 @@ export type Limits = {
   max_per_host_connections: number;
 };
 
+export type ScheduleAction = "pause_all" | "resume_queued" | "speed_cap";
+
+export type ScheduleRule = {
+  id: string;
+  enabled: boolean;
+  days: number[];
+  start_minute: number;
+  end_minute: number;
+  action: ScheduleAction;
+  http_down_bps: number;
+  torrent_down_kib: number;
+  torrent_up_kib: number;
+};
+
+export type SchedulerConfig = {
+  enabled: boolean;
+  rules: ScheduleRule[];
+};
+
 export type Prefs = {
   theme: string;
   folder: string;
@@ -88,6 +107,7 @@ export type Prefs = {
   limits: Limits;
   bandwidth?: Bandwidth;
   extraction?: ExtractPolicy;
+  scheduler?: SchedulerConfig;
 };
 
 export type PackageOptions = {
@@ -102,6 +122,8 @@ export type Groups = Record<string, { name: string; folder: string; options?: Pa
 
 export type View = {
   queue: "running" | "paused" | "stopped";
+  stopmark?: string | null;
+  next_schedule?: string | null;
   outcome?: [number, number];
   seq: number;
   jobs: Job[];

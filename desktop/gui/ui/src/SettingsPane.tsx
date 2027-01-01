@@ -6,6 +6,9 @@ import {
   ExtractPolicy,
   Limits,
   Prefs,
+  ScheduleAction,
+  ScheduleRule,
+  SchedulerConfig,
   Send,
   densities,
   formatRateBps,
@@ -25,8 +28,33 @@ const emptyExtract: ExtractPolicy = {
   custom_dir: null,
 };
 
+const emptySched: SchedulerConfig = {
+  enabled: false,
+  rules: [],
+};
+
+const dayLetters = [
+  [1, "M"],
+  [2, "T"],
+  [3, "W"],
+  [4, "T"],
+  [5, "F"],
+  [6, "S"],
+  [7, "S"],
+] as const;
+
+const fmtMin = (m: number) =>
+  `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+const parseMin = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 0;
+  return Math.max(0, Math.min(23, h)) * 60 + Math.max(0, Math.min(59, m));
+};
+
 export function SettingsPane({
   prefs,
+  nextSchedule,
   density,
   setDensity,
   visible,
@@ -37,6 +65,7 @@ export function SettingsPane({
   send,
 }: {
   prefs: Prefs;
+  nextSchedule?: string | null;
   density: Density;
   setDensity: (d: Density) => void;
   visible: boolean[];
@@ -291,6 +320,186 @@ export function SettingsPane({
         </fieldset>
 
         <fieldset>
+          <legend>Schedule</legend>
+          {(() => {
+            const sc = p.scheduler ?? emptySched;
+            const updateRule = (idx: number, patch: Partial<ScheduleRule>) =>
+              setP({
+                ...p,
+                scheduler: {
+                  ...sc,
+                  rules: sc.rules.map((r, i) => (i === idx ? { ...r, ...patch } : r)),
+                },
+              });
+            return (
+              <>
+                <label>
+                  Enable schedule
+                  <input
+                    type="checkbox"
+                    checked={sc.enabled}
+                    onChange={() =>
+                      setP({ ...p, scheduler: { ...sc, enabled: !sc.enabled } })
+                    }
+                  />
+                </label>
+                <small>
+                  Active only while Maglev Desktop is open. Manual pauses, disabled/skipped jobs, user Stop All, and stopmarks always take precedence.
+                  {nextSchedule ? ` Next: ${nextSchedule}.` : " No upcoming transition."}
+                </small>
+                {sc.rules.map((r, idx) => (
+                  <div key={r.id} className="sched-rule">
+                    <div className="inline">
+                      <input
+                        type="checkbox"
+                        aria-label={`Enable rule ${r.id}`}
+                        checked={r.enabled}
+                        onChange={() => updateRule(idx, { enabled: !r.enabled })}
+                      />
+                      <span className="sched-days">
+                        {dayLetters.map(([d, ch]) => {
+                          const on = r.days.includes(d);
+                          return (
+                            <button
+                              key={d}
+                              type="button"
+                              aria-pressed={on}
+                              title={`Day ${d}`}
+                              onClick={() => {
+                                const days = on
+                                  ? r.days.filter((x) => x !== d)
+                                  : [...r.days, d].sort((a, b) => a - b);
+                                if (days.length) updateRule(idx, { days });
+                              }}
+                            >
+                              {ch}
+                            </button>
+                          );
+                        })}
+                      </span>
+                      <input
+                        type="time"
+                        aria-label="Start time"
+                        value={fmtMin(r.start_minute)}
+                        onChange={(e) =>
+                          updateRule(idx, { start_minute: parseMin(e.target.value) })
+                        }
+                      />
+                      <span>→</span>
+                      <input
+                        type="time"
+                        aria-label="End time"
+                        value={fmtMin(r.end_minute)}
+                        onChange={(e) =>
+                          updateRule(idx, { end_minute: parseMin(e.target.value) })
+                        }
+                      />
+                      <select
+                        aria-label="Schedule action"
+                        value={r.action}
+                        onChange={(e) =>
+                          updateRule(idx, { action: e.target.value as ScheduleAction })
+                        }
+                      >
+                        <option value="speed_cap">Speed cap</option>
+                        <option value="pause_all">Pause HTTP</option>
+                        <option value="resume_queued">Resume scheduled pause</option>
+                      </select>
+                      <button
+                        type="button"
+                        title="Remove rule"
+                        onClick={() =>
+                          setP({
+                            ...p,
+                            scheduler: {
+                              ...sc,
+                              rules: sc.rules.filter((_, i) => i !== idx),
+                            },
+                          })
+                        }
+                      >
+                        ×
+                      </button>
+                    </div>
+                    {r.action === "speed_cap" && (
+                      <div className="inline sched-caps">
+                        <small>HTTP kB/s</small>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000000}
+                          value={Math.round(r.http_down_bps / 1000)}
+                          onChange={(e) =>
+                            updateRule(idx, {
+                              http_down_bps:
+                                Math.max(0, Math.round(Number(e.target.value) || 0)) * 1000,
+                            })
+                          }
+                        />
+                        <small>Torrent ↓ KiB/s</small>
+                        <input
+                          type="number"
+                          min={0}
+                          max={976562}
+                          value={r.torrent_down_kib}
+                          onChange={(e) =>
+                            updateRule(idx, {
+                              torrent_down_kib: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                            })
+                          }
+                        />
+                        <small>↑</small>
+                        <input
+                          type="number"
+                          min={0}
+                          max={976562}
+                          value={r.torrent_up_kib}
+                          onChange={(e) =>
+                            updateRule(idx, {
+                              torrent_up_kib: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                            })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))}
+                <div>
+                  <button
+                    type="button"
+                    disabled={sc.rules.length >= 32}
+                    onClick={() =>
+                      setP({
+                        ...p,
+                        scheduler: {
+                          ...sc,
+                          rules: [
+                            ...sc.rules,
+                            {
+                              id: `rule-${Date.now().toString(36)}`,
+                              enabled: true,
+                              days: [1, 2, 3, 4, 5],
+                              start_minute: 23 * 60,
+                              end_minute: 7 * 60,
+                              action: "speed_cap",
+                              http_down_bps: 500_000,
+                              torrent_down_kib: 0,
+                              torrent_up_kib: 0,
+                            },
+                          ],
+                        },
+                      })
+                    }
+                  >
+                    + Add rule
+                  </button>
+                </div>
+              </>
+            );
+          })()}
+        </fieldset>
+
+        <fieldset>
           <legend>Torrents &amp; Browser</legend>
           <small>
             Torrent discovery (PEX, opt-in DHT/incoming port, rate limits, seeding ratio/duration) lives in <b>Torrents → Preferences</b> so networking stays lazy.
@@ -352,6 +561,21 @@ export function SettingsPane({
               onChange={() => setOverviewOpen(!overviewOpen)}
             />
           </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Keyboard shortcuts</legend>
+          <div className="shortcuts-grid">
+            <small><b>Ctrl+1 / 2 / 3 / 4</b> Downloads / LinkGrabber / Torrents / Settings</small>
+            <small><b>Ctrl+N / Ctrl+L</b> Add links (or pick torrent in Torrents)</small>
+            <small><b>Ctrl+F</b> Focus Downloads search</small>
+            <small><b>Space</b> Pause or resume selected Downloads</small>
+            <small><b>Shift+F10</b> Open context menu for selection</small>
+            <small><b>Alt+Up / Down / Home / End</b> Reorder queue</small>
+            <small><b>Delete</b> Remove completed from history (files kept)</small>
+            <small><b>Ctrl+V</b> Paste into LinkGrabber when outside inputs</small>
+            <small><b>F5</b> Refresh state · <b>Esc</b> Close menu or clear filter</small>
+          </div>
         </fieldset>
 
         <fieldset>

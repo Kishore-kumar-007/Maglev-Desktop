@@ -3,7 +3,9 @@ mod torrent;
 mod browser;
 use maglev_core::http_dl::driver::desktop::{
     archives::{ArchiveManager, ExtractPolicy},
-    catalog::{PackageOptions, Packages}, linkgrabber::LinkGrabber, AddRequest, ConcurrencyLimits, Desktop, QueueAction, QueueMove,
+    catalog::{PackageOptions, Packages}, linkgrabber::LinkGrabber,
+    scheduler::{self, LocalClock, ScheduleTransition, SchedulerConfig, SchedulerState},
+    AddRequest, ConcurrencyLimits, Desktop, QueueAction, QueueMove,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -49,6 +51,7 @@ struct Preferences {
     limits: ConcurrencyLimits,
     bandwidth: Bandwidth,
     extraction: ExtractPolicy,
+    scheduler: SchedulerConfig,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -67,6 +70,7 @@ impl Default for Preferences {
             limits: Default::default(),
             bandwidth: Default::default(),
             extraction: Default::default(),
+            scheduler: Default::default(),
         }
     }
 }
@@ -86,6 +90,7 @@ impl Preferences {
         }
         Desktop::validate_http_bps(self.bandwidth.http_down_bps)?;
         Desktop::validate_http_bps(self.bandwidth.alt_http_down_bps)?;
+        self.scheduler.validate()?;
         Desktop::validate_limits(self.limits)
     }
 }
@@ -103,6 +108,8 @@ struct Session {
     grabber: Arc<LinkGrabber>,
     archives: Arc<ArchiveManager>,
     settings: Settings,
+    scheduler_state: SchedulerState,
+    baseline_torrent_rate: Option<maglev_core::http_dl::driver::desktop::torrents::Rate>,
     seq: u64,
 }
 #[derive(Default)]
@@ -152,16 +159,122 @@ impl Session {
                 .and_then(|u| u.host_str().map(str::to_owned))
                 .unwrap_or_default();
         }
+        let next_schedule = scheduler::next_transition(
+            &self.settings.prefs.scheduler,
+            LocalClock::now_local(),
+        );
         json!({
             "seq": self.seq,
             "jobs": snap.jobs,
             "queue": self.engine.queue_mode(),
+            "stopmark": self.engine.stopmark(),
+            "next_schedule": next_schedule,
             "stats": snap.stats,
             "settings": self.settings,
             "grab_count": self.grabber.count(),
             "extractions": self.archives.records(),
             "extraction_error": self.archives.history_issue(),
         })
+    }
+    fn load_scheduler_state(state_dir: &Path) -> (SchedulerState, Option<maglev_core::http_dl::driver::desktop::torrents::Rate>) {
+        let path = state_dir.join("scheduler-state.json");
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() && m.len() <= 16_384 => std::fs::read(&path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .map(|v| {
+                    let st = serde_json::from_value(v["state"].clone()).unwrap_or_default();
+                    let rate = serde_json::from_value(v["baseline_torrent_rate"].clone()).ok();
+                    (st, rate)
+                })
+                .unwrap_or_default(),
+            _ => (SchedulerState::default(), None),
+        }
+    }
+    fn save_scheduler_state(&self) {
+        let payload = json!({
+            "state": self.scheduler_state,
+            "baseline_torrent_rate": self.baseline_torrent_rate,
+        });
+        if let Ok(bytes) = serde_json::to_vec(&payload) {
+            let path = self.engine.state_dir().join("scheduler-state.json");
+            let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+            if std::fs::write(&tmp, bytes).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+    }
+    async fn apply_scheduler_tick(&mut self, now: LocalClock) -> bool {
+        use maglev_core::http_dl::driver::desktop::QueueMode;
+        let tr = scheduler::step(
+            &self.settings.prefs.scheduler,
+            &mut self.scheduler_state,
+            now,
+        );
+        let ScheduleTransition::Apply {
+            pause_http,
+            resume_scheduled_pause,
+            http_cap,
+            revert_http_cap,
+            torrent_cap,
+            revert_torrent_cap,
+            ..
+        } = tr
+        else {
+            return false;
+        };
+        if pause_http {
+            // Never downgrade a user Stopped gate or claim ownership of a manual pause.
+            if self.engine.queue_mode() == QueueMode::Running
+                && self.engine.control_queue(QueueAction::Pause, None).await.is_ok()
+            {
+                self.scheduler_state.applied_pause = true;
+            }
+        } else if resume_scheduled_pause {
+            if self.engine.queue_mode() == QueueMode::Paused && self.scheduler_state.applied_pause {
+                let _ = self.engine.control_queue(QueueAction::Resume, None).await;
+            }
+            self.scheduler_state.applied_pause = false;
+        }
+        if let Some(bps) = http_cap {
+            if self.engine.set_global_http_limit(bps).is_ok() {
+                self.scheduler_state.applied_http_cap = true;
+            }
+        } else if revert_http_cap {
+            let _ = self
+                .engine
+                .set_global_http_limit(self.settings.prefs.bandwidth.effective_http_bps());
+            self.scheduler_state.applied_http_cap = false;
+        }
+        // Only apply torrent caps if a torrent session is already initialized; never spin up peers.
+        if let Some((down, up)) = torrent_cap {
+            if self.engine.torrents_initialized() {
+                let mut policy = self.engine.torrent_policy();
+                if self.baseline_torrent_rate.is_none() {
+                    self.baseline_torrent_rate = Some(policy.global.clone());
+                }
+                if let Some(d) = down {
+                    policy.global.down = d;
+                }
+                if let Some(u) = up {
+                    policy.global.up = u;
+                }
+                if self.engine.configure_torrents(policy).await.is_ok() {
+                    self.scheduler_state.applied_torrent_cap = true;
+                }
+            }
+        } else if revert_torrent_cap {
+            if self.engine.torrents_initialized() {
+                if let Some(base) = self.baseline_torrent_rate.take() {
+                    let mut policy = self.engine.torrent_policy();
+                    policy.global = base;
+                    let _ = self.engine.configure_torrents(policy).await;
+                }
+            }
+            self.scheduler_state.applied_torrent_cap = false;
+        }
+        self.save_scheduler_state();
+        true
     }
     fn save(&mut self, value: Settings) -> Result<(), String> {
         value.prefs.validate()?;
@@ -172,6 +285,9 @@ impl Session {
         if self.settings.prefs.bandwidth != value.prefs.bandwidth {
             self.engine
                 .set_global_http_limit(value.prefs.bandwidth.effective_http_bps())?;
+        }
+        if self.settings.prefs.scheduler != value.prefs.scheduler {
+            self.scheduler_state.last_window_key = None;
         }
         self.settings = value;
         Ok(())
@@ -219,12 +335,32 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
     let mut archive_sub = archives.subscribe();
     let mut previous = sub.snapshot.borrow_and_update().clone();
     engine.start_pump()?;
+    let (scheduler_state, baseline_torrent_rate) = Session::load_scheduler_state(engine.state_dir());
     let s = slot.insert(Session {
         engine,
         grabber,
         archives,
         settings,
+        scheduler_state,
+        baseline_torrent_rate,
         seq: 0,
+    });
+    let app_sched = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let h = app_sched.state::<Host>();
+            if h.closing.load(Ordering::Acquire) {
+                break;
+            }
+            {
+                let mut guard = h.session.lock().await;
+                let Some(s) = guard.as_mut() else { break };
+                if s.apply_scheduler_tick(LocalClock::now_local()).await {
+                    let _ = app_sched.emit_to("main", "desktop-update", s.view());
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        }
     });
     #[cfg(all(target_os="windows", feature="windows-browser-exp"))]
     if browser::trace::probe().is_some() {
@@ -295,6 +431,7 @@ enum Action {
         op: Op,
     },
     Queue { op: QueueAction, ids: Option<Vec<String>>, scope: Option<TransferScope> },
+    Stopmark { id: Option<String> },
     CleanHistory { ids: Vec<String> },
     RestartFromLink { id: String, url: String, folder: PathBuf },
     ToggleAltSpeed,
@@ -351,7 +488,8 @@ async fn apply(action: Action, app: tauri::AppHandle, host: State<'_, Host>) -> 
     match action {
         Action::Preferences { prefs } => {
             settings.prefs = prefs;
-            s.save(settings)?
+            s.save(settings)?;
+            let _ = s.apply_scheduler_tick(LocalClock::now_local()).await;
         }
         Action::Package { id, name, folder, options } => {
             let key = settings.packages.put(id, name, folder)?;
@@ -449,6 +587,9 @@ async fn apply(action: Action, app: tauri::AppHandle, host: State<'_, Host>) -> 
                 skipped += untouched;
             }
             outcome = Some((eligible, skipped));
+        }
+        Action::Stopmark { id } => {
+            d.set_stopmark(id)?;
         }
         Action::RestartFromLink { id, url, folder } => {
             if url.len() > 16384 {

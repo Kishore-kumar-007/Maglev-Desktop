@@ -47,7 +47,112 @@ impl QueueMode {
     }
 }
 
+pub(super) fn load_stopmark(state: &Path) -> Result<Option<String>> {
+    let path = state.join("http-stopmark.json");
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(m) if m.is_file() && m.len() <= 128 => {
+            let id: Option<String> = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+                .map_err(|_| "Invalid HTTP stopmark policy".to_string())?;
+            if let Some(ref s) = id {
+                if s.is_empty()
+                    || s.len() > 64
+                    || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                {
+                    return Err("Invalid HTTP stopmark policy".into());
+                }
+            }
+            Ok(id)
+        }
+        _ => Err("Cannot safely read HTTP stopmark policy".into()),
+    }
+}
+
+fn save_stopmark(state: &Path, id: Option<&str>) -> Result<()> {
+    let path = state.join("http-stopmark.json");
+    match id {
+        Some(target) => crate::meta::write_atomic(
+            &path,
+            &serde_json::to_vec(&Some(target)).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("Cannot save HTTP stopmark: {e}")),
+        None => match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("Cannot clear HTTP stopmark: {e}")),
+        },
+    }
+}
+
 impl Desktop {
+    pub fn stopmark(&self) -> Option<String> {
+        self.stopmark.lock().clone()
+    }
+
+    /// Sets or clears a persistent stopmark on one unfinished HTTP download.
+    /// When that download finishes, admission transitions to `QueueMode::Stopped`
+    /// identically to Stop All (retaining all partial files and manual holds).
+    pub fn set_stopmark(&self, id: Option<String>) -> Result<()> {
+        self.ensure_open()?;
+        if let Some(ref target) = id {
+            let state = self
+                .jobs
+                .state_of(target)
+                .ok_or_else(|| "Unknown download ID".to_string())?;
+            if matches!(state, State::Finished | State::Gone | State::None) {
+                return Err("Choose an unfinished download for the stopmark.".into());
+            }
+        }
+        save_stopmark(&self.state, id.as_deref())?;
+        *self.stopmark.lock() = id;
+        self.publish(false);
+        Ok(())
+    }
+
+    pub(super) fn clear_stopmark_if(&self, id: &str) {
+        let matched = self.stopmark.lock().as_deref() == Some(id);
+        if matched && save_stopmark(&self.state, None).is_ok() {
+            *self.stopmark.lock() = None;
+        }
+    }
+
+    pub(super) fn check_stopmark(&self) {
+        let Some(target) = self.stopmark.lock().clone() else {
+            return;
+        };
+        match self.jobs.state_of(&target) {
+            None | Some(State::Gone | State::None) => {
+                if save_stopmark(&self.state, None).is_ok() {
+                    *self.stopmark.lock() = None;
+                }
+            }
+            Some(State::Finished) => {
+                if crate::meta::write_atomic(
+                    &self.state.join("http-queue.json"),
+                    &serde_json::to_vec(&QueueMode::Stopped).unwrap(),
+                )
+                .is_err()
+                {
+                    return;
+                }
+                {
+                    let _start = self.jobs.start_lock.lock();
+                    *self.jobs.blocked.lock() = QueueMode::Stopped.tags();
+                    for r in self.jobs.inner.lock().records.values_mut() {
+                        r.allowed_anyway = false;
+                    }
+                    *self.queue_mode.lock() = QueueMode::Stopped;
+                }
+                if save_stopmark(&self.state, None).is_ok() {
+                    *self.stopmark.lock() = None;
+                }
+                self.jobs.govern();
+                let _ = self.jobs.save();
+            }
+            Some(_) => {}
+        }
+    }
+
     pub(super) fn ensure_enabled(&self, id: &str) -> Result<()> {
         if self
             .jobs

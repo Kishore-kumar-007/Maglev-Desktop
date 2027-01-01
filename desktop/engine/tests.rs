@@ -2143,3 +2143,105 @@ async fn queue_controls_preserve_large_manual_histories() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopmark_persists_triggers_stopped_and_clears_safely() {
+    let (root, state, out) = temp_pair("stopmark");
+    let data = vec![b'a'; 32 * 1024];
+    let srv = start_server(data.clone(), 8 * 1024, Duration::from_millis(0), false).await;
+    let limits = ConcurrencyLimits {
+        max_active: 1,
+        default_connections: 1,
+        max_global_connections: 2,
+        max_per_host_connections: 2,
+    };
+    let db = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+    assert!(db.set_stopmark(Some("dl_missing".into())).is_err());
+
+    let manual = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/manual.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: None,
+            priority: 10,
+            start_paused: true,
+        })
+        .await
+        .unwrap();
+    let first = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/first.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(hex_sha256(&data)),
+            priority: 5,
+            start_paused: true,
+        })
+        .await
+        .unwrap();
+    let second = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/second.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(hex_sha256(&data)),
+            priority: 1,
+            start_paused: true,
+        })
+        .await
+        .unwrap();
+
+    // Stopmark persists across restart and clears when the target is cancelled.
+    db.set_stopmark(Some(second.clone())).unwrap();
+    assert_eq!(db.stopmark(), Some(second.clone()));
+    db.shutdown().await.unwrap();
+    drop(db);
+
+    let db = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+    assert_eq!(db.stopmark(), Some(second.clone()));
+    db.cancel(&second, false).await.unwrap();
+    assert_eq!(db.stopmark(), None);
+
+    // Re-add a queued job after `first`, mark `first`, then run until `first` finishes.
+    let queued = db
+        .add_request(AddRequest {
+            url: format!("http://127.0.0.1:{}/second.bin", srv.port),
+            folder: out.clone(),
+            connections: Some(1),
+            sha256: Some(hex_sha256(&data)),
+            priority: 1,
+            start_paused: true,
+        })
+        .await
+        .unwrap();
+    db.set_stopmark(Some(first.clone())).unwrap();
+    db.start(&first).unwrap();
+    db.start(&queued).unwrap();
+    wait_until(Duration::from_secs(10), || {
+        db.tick().unwrap();
+        db.queue_mode() == QueueMode::Stopped
+    })
+    .await;
+    assert_eq!(db.stopmark(), None);
+    assert_eq!(db.info(&first).unwrap().state, "finished");
+    assert_eq!(fs::read(out.join("first.bin")).unwrap(), data);
+    assert_eq!(db.info(&manual).unwrap().paused_by.as_deref(), Some("user"));
+    assert!(!out.join("second.bin").exists());
+    assert!(db.set_stopmark(Some(first.clone())).is_err());
+    db.shutdown().await.unwrap();
+    drop(db);
+
+    // Queue remains stopped across restart.
+    let db = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+    assert_eq!(db.queue_mode(), QueueMode::Stopped);
+    assert_eq!(db.stopmark(), None);
+    assert_eq!(db.info(&manual).unwrap().paused_by.as_deref(), Some("user"));
+    db.shutdown().await.unwrap();
+    drop(db);
+
+    // Corrupt stopmark policy fails closed.
+    fs::write(state.join("http-stopmark.json"), b"{bad").unwrap();
+    assert!(Desktop::open_with_config(Handle::current(), cfg(&state, limits)).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
