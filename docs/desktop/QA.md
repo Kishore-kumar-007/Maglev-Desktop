@@ -612,3 +612,11 @@ External source-only checkpoints dad32d3d3 and ffe24fb5b each passed creation an
 
 ## MD-069 / MD-070 · Linux development
 Desktop adapter filter passed 50 tests. desktop_queue_gate uses ten checked loopback files with three slots, held additions, manual holds, pause, stop, restart, retained offsets, one selected start and eight exact output comparisons. LinkGrabber mixed batch retained five review rows on repeated promotion. Frontend model 9 passed and TypeScript/Vite built. Disposable backup fixture passed. Windows QA packaging 2 passed with loopback allowed after sandbox socket denial. No physical Windows tests.
+
+### Queue development evidence
+
+- Source checkpoint-93fcf1be8 created and independently verified on the configured ext4 HDD. Exact restore 93fcf1be86ec6a667964db2dc9921e0ec592d2e0. No binary attachments.
+- scripts/desktop/check.sh passed the first queue iteration (1,275 standalone, 1,325 desktop). Default JNI host cargo check passed. Linux CLI 5 tests and executable acceptance passed. Disposable policy check rejected resume-all during Stop and released with queue. GUI policy tests passed 17. Intermediate release archive smoke verified 202 files and two receipts after restart.
+- New link test passed independently. A 404 record retained its digest and original directory. A new equal-size, same-name file with different bytes failed integrity. Correct bytes succeeded in a different folder.
+- One full rerun interrupted (exit 143). Next run 1,325 passed, 1 new expectation failed. The adapter fixture had a live completed seed in addition to one unfinished live download. Updated assertions require pause of both and resume of just one. Original recovery assertions retained.
+- Node selection helper (200 iterations, synthetic IDs, no React or IPC) median / p95 milliseconds at 100 rows 0.007 / 0.028, 1,000 rows 0.036 / 0.157, 5,000 rows 0.207 / 0.414. Local development machine under build load. These are not end-to-end latency measurements.

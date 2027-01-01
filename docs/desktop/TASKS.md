@@ -80,3 +80,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-071 | Active | Codex desktop-dev, mixed package selection and guarded history cleanup, model tests and Xvfb |
 | MD-072 | Active | Codex desktop-dev, fresh replacement link with separate empty destination and inherited integrity, validate loopback and GUI |
 | MD-073 | Active | Codex desktop-dev, add explicit combined transfer controls and session-owned torrent holds. Verify offline safety and live pause tests. |
+| MD-074 | Active | Codex desktop-dev, manual hold refinements and queue promotion, test restart and protected eligibility |

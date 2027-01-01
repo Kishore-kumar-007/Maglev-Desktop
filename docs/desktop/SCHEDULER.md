@@ -5,8 +5,8 @@ Status: **Design / Planned** (no runtime scheduler thread, background daemon, or
 ## 1. Scope and Hard Boundaries
 
 - Runs strictly **while Maglev Desktop is open** inside the existing Tokio runtime pump — **no background daemon, no systemd/Task Scheduler registration, no wake-locks, and no suspend/shutdown/reboot power operations**.
-- Reuses existing `Desktop` adapter actions (`pause_all`, `resume_all`, `set_global_http_limit`, `configure_torrents`) rather than duplicating transfer queues.
-- Manual user pauses remain authoritative unless an explicit schedule rule says `resume_all` at window start (never silently overrides `paused_by == User` during tick re-evaluation inside the same window).
+- Reuses existing `Desktop` adapter actions (`control_queue`, `control_live_torrents`, `set_global_http_limit`, `configure_torrents`) rather than duplicating transfer queues.
+- Manual pauses remain authoritative across schedule transitions.
 
 ## 2. Persisted Configuration (`desktop.json` -> `prefs.scheduler`, `#[serde(default)]`)
 
@@ -52,3 +52,7 @@ Pure function `evaluate(cfg: &SchedulerConfig, now_local: LocalClock) -> Effecti
 1. Pure Rust unit tests: midnight wrap, multi-rule precedence (`pause_all` > lowest `speed_cap` > `resume_queued`), DST spring-forward/fall-back, manual override preservation inside an active window, JSON defaults compatibility with existing `desktop.json`.
 2. Integration test: `Desktop` adapter applying/reverting `http_down_bps` and `pause_all` on injected ticks without interfering with active `owner.lock` shutdown.
 3. GUI layout check at `1366×768` and `960×600`.
+
+## MD-069–074 integration constraint
+
+Do not use the CLI's explicit manual resume-all for scheduler transitions. The adapter now exposes scoped control_queue and control_live_torrents. A future clock rule needs its own ownership record, must revalidate the current gate and must never issue global Start to clear a user stop. Manual pause, disable, skip, stop and future stopmarks take precedence over time rules. No scheduler implementation is included in this slice.

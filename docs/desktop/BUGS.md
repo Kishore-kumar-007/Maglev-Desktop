@@ -73,3 +73,6 @@ Retest initial bounds, maximize restoration, animation timing, intermittent clip
 MD-059 · Experimental Windows profile persisted after hosted navigation on 622534f9c. Process-exit cleanup correction `95c940aaa` passed hosted Windows Server 2025 (`52975425484`: `waiting_for_browser_exit` → `browser_exited` → `profile_removed`, `exit: 0`, `profile_remaining: false`). Windows 10 launch, UI and active torrent restart physical retests remain open via R2.
 
 Archive follow-up · An interrupted multi-file merge can leave published files and empty directories. Review the destination before retry. No automatic deletion of stale staging directories. External concurrent replacement during rollback and non-native filesystems still need explicit coverage. Windows validation is deferred. D-004, D-005, D-006, D-008 and D-009 remain open.
+
+### Queue control follow-up
+D-004, D-005, D-006, D-008 and D-009 remain open. Linux loopback and Xvfb checks do not qualify Windows. Group controls have no transactional rollback across engines. Large active queues and slow volumes still need timing measurements. A failed job cannot be safely classified as transient from HTTP status alone. No automatic bulk retry policy has been enabled.

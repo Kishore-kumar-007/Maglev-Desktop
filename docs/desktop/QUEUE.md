@@ -1,6 +1,6 @@
-# HTTP queue controls · MD-069
+# Transfer controls · MD-069–074
 
-The Downloads toolbar acts on **all HTTP jobs**, including filtered and collapsed rows. The separate Torrents workspace retains its own controls and seeding policy. Queue actions never initialize peers or cancel extraction. Local integrity verification can finish during a network hold.
+The Downloads toolbar acts on **all HTTP jobs**, including filtered and collapsed rows. Use the adjacent arrow for torrent-only or combined operations. These never initialize peers or cancel extraction. Local integrity verification can finish during a network hold.
 
 | Command | Effect |
 | --- | --- |
@@ -14,6 +14,15 @@ The Downloads toolbar acts on **all HTTP jobs**, including filtered and collapse
 
 Job actions use unique IDs. A package menu targets its entire current membership, including collapsed or filtered children. Eligibility counts describe the operation at dispatch, not successful completion. Cancel and history removal remain distinct commands.
 
-The driver owns dispatch. Queued jobs wait for capacity, resolving and downloading are active, verification checks local bytes and finished records remain in history. A paused record carries a cause such as user, storage or desktop_queue. Failed records require retry or intervention. NeedsLink requires fresh authorization. Cancel removes a record under the existing cancellation policy. Disabled, skipped, stopmarked and time-scheduled states are not implemented. There is no separate persistent retry queue.
+The driver owns dispatch. Queued jobs wait for capacity, resolving and downloading are active, verification checks local bytes and finished records remain in history. A paused record carries a cause such as user, storage or desktop_queue. Failed records require retry or intervention. NeedsLink requires fresh authorization. Cancel removes a record under the existing cancellation policy. Stopmarks and time schedules are not implemented. There is no separate persistent retry queue.
 
 The desktop owner reads http-queue.json before opening HTTP state. Missing means running for old profiles. Invalid policy blocks opening. The engine persists job reasons in its existing records. In the CLI, maglev queue explicitly releases the hold. Existing resume-all targets manual pauses only when the gate is open. Avoid opening held profiles with older versions that do not understand this policy.
+
+### Selection rules
+
+- Use the package checkbox to include or exclude the entire membership alongside other selected jobs. A partially selected group shows a mixed checkbox. The package context menu always targets that group alone.
+- Disable is a durable manual hold for active, queued or paused work. Enable leaves a manual pause until an explicit start. Skip applies only to queued work. Start All or individual start clears the skip, including after restart. Resume All preserves skipped rows. Selected Stop uses a manual hold labelled Stopped. The legacy CLI resume-all explicitly releases manual holds including skips and selected stops, excluding disabled jobs.
+- Force start moves eligible rows to the front of the existing persistent queue. Like other moves this rewrites priority ranks. It cannot preempt active transfers, bypass budgets or release a global hold.
+- HTTP and live torrent actions run in sequence. A torrent error after HTTP success reports the partial result. A torrent group pause suspends live uploads too. Group resume applies only to unfinished handles held by that command. Group stop requires group Start or an individual start. New explicit torrent starts are independent. Restart, removal, recheck and individual controls invalidate session-only group ownership. Completed seeds always require individual consent.
+- Restart with new URL creates a separate standalone job in an existing, empty, different directory. No byte reuse, automatic link recovery, relocation or forwarding of credentials. An expected SHA-256 carries over. Without a checksum the replacement content has no identity guarantee.
+- History cleanup confirms a count. It excludes non-completed jobs, unreadable extraction history and non-completed extraction records. The 30-day option requires a known completion time. It preserves files and extraction receipts. A batch is not a transaction across the job and package files.

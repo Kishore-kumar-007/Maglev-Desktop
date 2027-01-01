@@ -62,3 +62,7 @@ In the locked finish step a successful check must supply a live handle matching 
 One Tauri process owns Desktop. A single watch subscription coalesces updates. Each authoritative snapshot is serialized under the session lock with increasing sequence, and commands and focus refresh use the same ordering. Only the source host is sent. Closing drains the HTTP manager. desktop.json contains preferences and a Rust catalog keyed by stable package IDs with job-ID membership. Legacy jobs remain independent. CLI doesn't need GUI metadata. Moves change membership only.
 
 The desktop-only ArchiveManager owns one blocking worker permit and watch-based progress. Package options live with stable IDs in the existing desktop.json catalog. Archive receipts in archives.json remain separate from HTTP completion. See [archive policies](ARCHIVES.md).
+
+## Transfer controls
+
+[Queue semantics](QUEUE.md) live in desktop/engine/queue.rs. Tauri serializes GUI requests through the session mutex. The adapter serializes each engine operation with shutdown and uses driver governance for admission, then drains worker turns before synchronizing offsets. HTTP holds are durable. Torrent exceptions bind to live handles and expire on process exit. No extra runtime or queue database. Bulk IPC reduces frontend round trips but individual driver updates can still persist separately.

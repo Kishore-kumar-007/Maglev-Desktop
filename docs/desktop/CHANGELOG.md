@@ -1,5 +1,9 @@
 # Desktop changelog
 
+## Local development · MD-069–074
+
+HTTP queue holds, scoped live torrent controls, batch selection and package checkboxes, queue promotion, LinkGrabber eligibility checks, confirmed history cleanup and replacement downloads in separate empty folders. See [queue rules](QUEUE.md). No new release or qualification.
+
 ## Local development · MD-066 / MD-067 foundation / MD-068 spec
 
 - MD-066: fail-closed `archives.json` validation (`symlink_metadata`, bounded `4 MiB` read, `10,000` record cap, key/message checks, persist error rollback, GUI `extraction_error` alert), `staging_dir` ownership retention without auto-delete, `promote_no_replace` link-cleanup fix, `tar_stream` checked offset/padding math, 5 new deterministic recovery tests, encrypted-ZIP evaluation in `ARCHIVES.md` (deferred offline).

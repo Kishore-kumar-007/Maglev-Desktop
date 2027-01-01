@@ -1,17 +1,6 @@
-# MD-073 · Codex writing desktop-dev · scoped pause, resume and stop. Verify manual and seeding isolation, loopback and Xvfb.
+# desktop-dev · Codex writing · MD-069–074
 
-# MD-072 · Codex writing desktop-dev · fresh replacement, separate destination, integrity checks and GUI verification.
-
-# MD-071 · Codex writing desktop-dev · mixed selection and guarded cleanup, model and Xvfb tests
-
-External checkpoint-93fcf1be8 independently verified at 93fcf1be86ec6a667964db2dc9921e0ec592d2e0 (source only).
-
-# MD-069 / MD-070 · Codex writing desktop-dev · through fa9b8663e
-
-Queue, toolbar and LinkGrabber implemented. See QUEUE.md and QA.md. Next verify release layout in Xvfb and full regressions, then review remaining queue operations before MD-068. No remote writes.
-
-# MD-069 · Codex writing desktop-dev · queue gates, batch controls, verify loopback, GUI, recovery.
-Ten-job HTTP queue test passed. MD-070 next, validate mixed LinkGrabber promotion and release GUI.
+Through 3c0e5c08f. Initial queue checkpoint-93fcf1be8 verified by independent restore at 93fcf1be86ec6a667964db2dc9921e0ec592d2e0. Source only. See QUEUE.md. Finish the release and desktop test reruns before handing off. Original HEAD 1a6caf4a3, origin tracking 74611ebb0. No publication.
 
 # desktop-dev · MD-066 local Linux verified · writer released
 

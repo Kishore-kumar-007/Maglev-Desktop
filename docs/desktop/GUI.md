@@ -68,3 +68,7 @@ MD-045 Linux uses native GTK chrome in a modal child. Return closes all pages. C
 
 ## MD-064 / MD-065
 Settings lists ZIP, TAR and gzip TAR. The inspector shows streaming byte and file counts without estimating a TAR total. New package and Edit package expose a comment, default priority for new Add Links selections, automatic extraction override, destination and optional whole-package gate. Queue mode still explicitly selects lowest priority. No password input or scheduler controls are exposed.
+
+## Queue operations · MD-069–074
+
+See [Queue rules](QUEUE.md). Downloads uses HTTP controls by default. The scope menu beside Stop includes live torrents. Ctrl+L adds links, Space toggles selected work, Shift+F10 opens actions, arrow keys move in action menus and Escape dismisses them. Use Alt+Up/Down or Alt+Home/End to move selections. More actions includes cleanup. LinkGrabber Start All and Add All Paused include hidden candidates, with a second eligibility check in Rust. The staged context menu applies the chosen target and can clear existing-history duplicates. Automatic clipboard monitoring remains off.
