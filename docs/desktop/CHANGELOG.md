@@ -95,3 +95,7 @@ No desktop application. Linux serial baseline passes, parallel D-001 open. Windo
 ## desktop-v0.2.0-alpha · in development
 
 Added the Graphite Classic desktop manager with five appearance modes, logical packages, direct-link batches, queue controls, live progress and inspector. Linux debug smoke passed. Isolated GUI build workflow prepared. No release or tag.
+
+### MD-076 · local
+- Recheck HTTP stopmarks at admission. Retain the latest snapshot for late subscribers.
+- Restore owned HTTP speed limits at startup and respect manual queue overrides.

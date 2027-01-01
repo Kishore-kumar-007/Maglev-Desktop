@@ -1,4 +1,6 @@
-# MD-076 · Codex writing desktop-dev · D-010 admission audit, loopback and parallel tests.
+# MD-076 · Linux reliability checkpoint · writer released
+
+Local desktop-dev. Read MD-076 in QA.md. No pushes. Next inspect the scheduler ownership changes and exercise manual pause plus restart against the GUI. Then implement the bounded tab-local resource model in BROWSER-DISCOVERY.md. Files UI and torrent selection work remain pending. Keep D-010 open until authorized Windows CI. Older receipt below.
 
 # desktop-dev · Writer released for Codex · stopmark_holds local fix pending Windows CI
 
