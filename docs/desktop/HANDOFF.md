@@ -1,3 +1,5 @@
+# MD-080 · Codex writing desktop-dev · audit queue and Files, test locally and qualify Windows through reviewed CI.
+
 # desktop-dev · MD-077..079 local Linux verified · writer released
 
 Resumed from Codex at `dade9d411394b22ff7f965389dcf317d39512844` (verified `checkpoint-dade9d411`). Published `origin/desktop-dev` remains `b46c9e303` (no pushes, workflow triggers, tags, releases, or physical Windows tests). Windows browsing remains disabled by default.

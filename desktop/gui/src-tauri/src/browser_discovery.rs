@@ -161,7 +161,7 @@ impl ResourceStore {
             return;
         }
         // Cap in-flight map so hostile pages cannot exhaust memory.
-        if self.pending.len() >= MAX_DISCOVERED_ITEMS * 2 {
+        if self.pending.len() >= MAX_DISCOVERED_ITEMS * 2 || web(url).is_none() {
             return;
         }
         let Some(clean_method) = method.map(|m| m.trim().to_ascii_uppercase()).filter(|m| !m.is_empty()) else {
@@ -239,7 +239,7 @@ impl ResourceStore {
         let Some(req) = self.pending.remove(&request_id) else {
             return false;
         };
-        if req.generation != generation || !req.seen_method || req.tainted_non_get {
+        if req.url != response_url || req.generation != generation || !req.seen_method || req.tainted_non_get {
             return false;
         }
         // Only accept successful non-partial responses (exclude 3xx redirects, 4xx/5xx, 206 segments).
@@ -271,7 +271,7 @@ impl ResourceStore {
             return false;
         };
         let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-        let entry_bytes = response_url.len() + name.len() + host.len() + ext.len() + 64;
+        let entry_bytes = 2 * response_url.len() + name.len() + host.len() + ext.len() + 64;
         if entry_bytes > MAX_DISCOVERED_BYTES {
             return false;
         }
@@ -280,6 +280,9 @@ impl ResourceStore {
         if let Some(&existing_id) = self.by_url.get(response_url) {
             if let Some(existing) = self.entries.iter_mut().find(|e| e.id == existing_id) {
                 let delta_old = existing.retained_bytes;
+                if self.retained_bytes - delta_old + entry_bytes > MAX_DISCOVERED_BYTES {
+                    return false;
+                }
                 existing.name = name;
                 existing.host = host;
                 existing.ext = ext;
@@ -598,5 +601,20 @@ mod tests {
         }
         assert!(bounded.count() <= MAX_DISCOVERED_ITEMS);
         assert!(bounded.retained_bytes() <= MAX_DISCOVERED_BYTES);
+    }
+
+    #[test]
+    fn require_observed_redirect_and_bounded_http_source() {
+        let mut s = ResourceStore::new();
+        let g = s.generation();
+        let src = "https://fixture.test/a.zip";
+        let dst = "https://fixture.test/b.zip";
+        s.on_request_started(g, 1, &"x".repeat(9000), Some("GET"));
+        assert!(s.pending.is_empty());
+        s.on_request_started(g, 2, src, Some("GET"));
+        assert!(!s.on_response(g, 2, dst, 200, None, None, None));
+        s.on_request_started(g, 3, src, Some("GET"));
+        s.on_redirect(g, 3, dst, Some("GET"));
+        assert!(s.on_response(g, 3, dst, 200, None, None, None));
     }
 }
