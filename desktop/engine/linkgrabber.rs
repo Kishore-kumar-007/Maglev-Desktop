@@ -128,6 +128,8 @@ pub struct GrabRejected {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GrabTransferResult {
     pub transferred_ids: Vec<String>,
+    pub duplicates: usize,
+    pub review: usize,
     pub download_ids: Vec<String>,
     pub errors: Vec<(String, String)>,
 }
@@ -1041,7 +1043,20 @@ impl LinkGrabber {
         };
         let mut res = GrabTransferResult::default();
         let mut pkg_assignments = Vec::new();
+        let mut seen = desktop.existing_urls();
         for item in selected {
+            if item.status != GrabStatus::Available || item.source_kind != "http"
+                || item.filename.to_ascii_lowercase().ends_with(".torrent")
+                || item.content_type.as_deref().is_some_and(|v| v.to_ascii_lowercase().contains("bittorrent"))
+                || Url::parse(&item.url).is_ok_and(|u| u.path().to_ascii_lowercase().ends_with(".torrent"))
+            {
+                res.review += 1;
+                continue;
+            }
+            if !seen.insert(item.url.clone()) {
+                res.duplicates += 1;
+                continue;
+            }
             match desktop
                 .add_request(AddRequest {
                     url: item.url.clone(),
@@ -1272,6 +1287,15 @@ mod tests {
         assert_eq!(tr.transferred_ids, vec![ok_id]);
         assert_eq!(lg2.count(), 7);
         assert_eq!(desktop.snapshot().stats.total_jobs, 1);
+        let all = added.added_ids;
+        let (batch, _) = lg2.transfer(&all, &desktop, true, Some(1)).await.unwrap();
+        assert_eq!(batch.transferred_ids.len(), 2);
+        assert_eq!(batch.review, 5);
+        assert_eq!(lg2.count(), 5);
+        let (again, _) = lg2.transfer(&all, &desktop, true, Some(1)).await.unwrap();
+        assert!(again.transferred_ids.is_empty());
+        assert_eq!(again.review, 5);
+        assert_eq!(desktop.snapshot().stats.total_jobs, 3);
         desktop.shutdown().await.unwrap();
         let _ = fs::remove_dir_all(&root);
     }

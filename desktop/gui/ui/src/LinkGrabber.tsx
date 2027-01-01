@@ -60,6 +60,25 @@ export function LinkGrabber({
   const [query, setQuery] = useState("");
   const [sel, setSel] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [menu, popup] = useState<{ x: number; y: number }>();
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => popup(undefined);
+    const keys = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+      if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
+      e.preventDefault();
+      const entries = Array.from(document.querySelectorAll<HTMLButtonElement>(".grabber .menu button:enabled"));
+      const i = entries.findIndex(x => document.activeElement === x);
+      entries[(i + entries.length + (e.key === "ArrowDown" ? 1 : -1)) % entries.length]?.focus();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", keys);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", keys);
+    };
+  }, [menu]);
   const [notice, setNotice] = useState("");
   const anchor = useRef("");
 
@@ -249,6 +268,8 @@ export function LinkGrabber({
     try {
       const res = await invoke<{
         result: {
+          duplicates: number;
+          review: number;
           transferred_ids: string[];
           download_ids: string[];
           errors: [string, string][];
@@ -266,6 +287,8 @@ export function LinkGrabber({
       const parts = [
         `Sent ${res.result.transferred_ids.length} link(s) to Downloads${startPaused ? " (paused)" : ""}`,
       ];
+      if (res.result.duplicates) parts.push(res.result.duplicates + " duplicates");
+      if (res.result.review) parts.push(res.result.review + " require review");
       if (res.result.errors.length) {
         parts.push(`${res.result.errors.length} failed (${res.result.errors[0][1]})`);
       }
@@ -294,8 +317,11 @@ export function LinkGrabber({
     }
   }
 
+  const ids = selectedItems.map(x => x.id);
+  const all = snap.items.map(x => x.id);
+  const duplicates = snap.items.filter(x => x.duplicate_in_history).map(x => x.id);
   const unavailableIds = snap.items
-    .filter((i) => i.status === "unavailable" || i.status === "unsupported_webpage")
+    .filter((i) => i.status === "unavailable")
     .map((i) => i.id);
 
   return (
@@ -366,32 +392,13 @@ export function LinkGrabber({
       </form>
 
       <div className="grab-bar">
-        <button
-          disabled={!selectedItems.length}
-          title="Start selected links in Downloads"
-          onClick={() =>
-            void transfer(
-              selectedItems.map((i) => i.id),
-              false,
-            )
-          }
-        >
-          <Download />
-          <span>Start selected ({selectedItems.length})</span>
+        <button disabled={busy || !ids.length} onClick={() => void transfer(ids, false)}>
+          <Download /> Start selected ({ids.length})
         </button>
-        <button
-          disabled={!selectedItems.length}
-          title="Send selected links to Downloads paused"
-          onClick={() =>
-            void transfer(
-              selectedItems.map((i) => i.id),
-              true,
-            )
-          }
-        >
-          <Pause />
-          <span>Add paused</span>
-        </button>
+        <button disabled={busy || !all.length} title="Send all available HTTP files, including filtered rows. Keep duplicates and review items here."
+          onClick={() => void transfer(all, false)}>Start all</button>
+        <button disabled={busy || !ids.length} onClick={() => void transfer(ids, true)}><Pause /> Add paused</button>
+        <button disabled={busy || !all.length} onClick={() => void transfer(all, true)}>Add all paused</button>
         <em />
         <button
           disabled={!snap.items.length}
@@ -431,10 +438,10 @@ export function LinkGrabber({
         </button>
         <button
           disabled={!unavailableIds.length}
-          title="Remove unavailable and unsupported staged links"
-          onClick={() => void remove(unavailableIds)}
+          title="Remove unavailable staged links"
+          onClick={() => { if (confirm("Remove " + unavailableIds.length + " unavailable staged links?")) void remove(unavailableIds); }}
         >
-          <span>Clear dead ({unavailableIds.length})</span>
+          <span>Clear unavailable ({unavailableIds.length})</span>
         </button>
         <select
           aria-label="Filter staged links by status"
@@ -472,7 +479,29 @@ export function LinkGrabber({
         </div>
       </div>
 
-      <div className="grid" tabIndex={0} aria-label="LinkGrabber staged links">
+      {menu && <nav className="menu" aria-label="Staged link actions" style={{left:menu.x, top:menu.y}}>
+        <button autoFocus disabled={busy} onClick={() => void transfer(ids,false)}>Start selection</button>
+        <button disabled={busy} onClick={() => void transfer(all,false)}>Start all eligible links</button>
+        <button disabled={busy} onClick={() => void transfer(ids,true)}>Add selection paused</button>
+        <button onClick={() => void recheck(ids)}>Recheck selection</button>
+        <button onClick={() => void recheck([])}>Recheck all</button>
+        <button onClick={() => void updateTarget(ids,pkg,folder)}>Apply package and destination</button>
+        <button onClick={() => void remove(ids)}>Remove selection from staging</button>
+        <button disabled={!duplicates.length} onClick={() => {
+          if (confirm("Remove " + duplicates.length + " staged links already in Downloads?")) void remove(duplicates);
+        }}>Remove all history duplicates</button>
+      </nav>}
+      <div className="grid" tabIndex={0} aria-label="LinkGrabber staged links"
+        onKeyDown={e => {
+          if (e.shiftKey && e.key === "F10" && ids.length) {
+            e.preventDefault();
+            popup({x:innerWidth/2-126,y:90});
+          }
+          if (e.ctrlKey && e.key === "a") {
+            e.preventDefault();
+            setSel(visible.map(x => x.id));
+          }
+        }}>
         <table className="grab-table">
           <thead>
             <tr>
@@ -488,6 +517,13 @@ export function LinkGrabber({
             </tr>
           </thead>
           <tbody
+            onContextMenu={e => {
+              const id = (e.target as HTMLElement).closest("tr")?.dataset.id;
+              if (!id) return;
+              e.preventDefault();
+              if (!chosen.has(id)) pickRow(id,false,false);
+              popup({x:Math.min(innerWidth-260,e.clientX),y:Math.min(innerHeight-410,e.clientY)});
+            }}
             onClick={(e) => {
               const id = (e.target as HTMLElement).closest("tr")?.dataset.id;
               if (id) pickRow(id, e.ctrlKey, e.shiftKey);
