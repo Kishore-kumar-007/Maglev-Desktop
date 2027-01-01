@@ -82,3 +82,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-073 | Linux verified | Combined transfer controls and session-owned torrent holds (`1,333/1,333` `desktop-cli`). |
 | MD-074 | Linux verified | Manual hold refinements (`disabled`, `skipped`, `stopped`) and queue promotion. |
 | MD-075 | Blocked on Windows `stopmark` test (`stopmark_holds` local fix ready, unpushed) | `EventHub` terminal-slot fix (`bbb1bcb22`) verified passed on Windows (`slow_consumer`). `stopmark_persists_triggers_stopped_and_clears_safely` failed on Windows (`!out.join("second.bin").exists()`) during `State::Verifying`/`ProbeOk`. Local unpushed `stopmark_holds` fix committed for Codex. |
+| MD-076 | Active | Codex desktop-dev, D-010 admission and event audit, deterministic loopback regression |

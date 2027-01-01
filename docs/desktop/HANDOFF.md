@@ -1,3 +1,5 @@
+# MD-076 · Codex writing desktop-dev · D-010 admission audit, loopback and parallel tests.
+
 # desktop-dev · Writer released for Codex · stopmark_holds local fix pending Windows CI
 
 Stopped pushing/rerunning CI per user instruction. Published `origin/desktop-dev` is `b46c9e3036b8bf23a815c3208ba594c1d4cf4937` (no further pushes, tags, or releases).
@@ -40,6 +42,10 @@ Completed locally (all verified on Linux, `-j 2`, offline/locked):
 Open: `D-004`, `D-005`, `D-006`, `D-008`, `D-009` (physical Windows 10 testing deferred; R1/R2/R2B untouched; Windows browsing disabled by default). Run `scripts/desktop/workspace.sh` to see the exact local commit SHA and verify the matching `checkpoint-<short-sha>` on the backup volume.
 
 Next: run a Windows CI check on `desktop-dev` when publication is approved (verifying Windows `LocalClock` and scheduler/stopmark tests on MSVC), or add a deterministic scheduler-tick integration test with injected clocks against `Desktop` adapter and multi-rule active torrent cap reversion.
+
+## Earlier Codex work · MD-069–074
+
+[Codex implementation, QA and recovery receipt through 3c0e5c08f](CODEX-QUEUE-RECEIPT.md). Codex released the writer role. Later Antigravity records take precedence.
 
 # desktop-dev · MD-066 local Linux verified · writer released
 
