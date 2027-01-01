@@ -56,3 +56,5 @@ Pure function `evaluate(cfg: &SchedulerConfig, now_local: LocalClock) -> Effecti
 ## MD-069–074 integration constraint
 
 The implemented scheduler uses scoped `control_queue` and `set_global_http_limit` / `configure_torrents` (only when the torrent session is already initialized), keeps its own persisted ownership record (`scheduler-state.json` + `baseline_torrent_rate`), never uses the CLI's legacy `resume_all()`, and never issues global `Start` to clear a user stop. Manual pause, disable, skip, user Stop All, and stopmarks always take precedence over time rules.
+
+MD-076 GUI ownership rules: explicit global HTTP queue actions relinquish the scheduler's pause ownership. Changing the HTTP bandwidth preference relinquishes the current cap. A restart restores a volatile HTTP cap only for the same still-owned window. Changing schedule definitions invalidates the cached window key even when disabling all rules, allowing owned effects to unwind. Scheduler state writes remain best effort. Test write failures and manual overrides across real restarts before qualification.

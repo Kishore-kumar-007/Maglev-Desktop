@@ -262,9 +262,13 @@ impl Session {
         if self.settings.prefs.bandwidth != value.prefs.bandwidth {
             self.engine
                 .set_global_http_limit(value.prefs.bandwidth.effective_http_bps())?;
+            self.scheduler_state.applied_http_cap = false;
+            self.save_scheduler_state();
         }
         if self.settings.prefs.scheduler != value.prefs.scheduler {
-            self.scheduler_state.last_window_key = None;
+            // None means "already outside every window". Force an edge even
+            // when disabling the scheduler so previously owned effects unwind.
+            self.scheduler_state.last_window_key = Some(String::new());
         }
         self.settings = value;
         Ok(())
@@ -313,6 +317,13 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
     let mut previous = sub.snapshot.borrow_and_update().clone();
     engine.start_pump()?;
     let (scheduler_state, baseline_torrent_rate) = Session::load_scheduler_state(engine.state_dir());
+    // HTTP limits are volatile. Restore an owned cap without replaying
+    // pause/resume or touching a lazily initialized torrent session.
+    if let Some(cap) = restored_http_cap(
+        &scheduler_state, &settings.prefs.scheduler, LocalClock::now_local(),
+    ) {
+        engine.set_global_http_limit(cap)?;
+    }
     let s = slot.insert(Session {
         engine,
         grabber,
@@ -548,7 +559,13 @@ async fn apply(action: Action, app: tauri::AppHandle, host: State<'_, Host>) -> 
             let (mut eligible, mut skipped) = if matches!(scope, TransferScope::Torrents) {
                 (0, 0)
             } else {
-                d.control_queue(op, ids).await?
+                let manual_gate = ids.is_none() && matches!(op, QueueAction::Start | QueueAction::Pause | QueueAction::Resume | QueueAction::Stop);
+                let outcome = d.control_queue(op, ids).await?;
+                if manual_gate && s.scheduler_state.applied_pause {
+                    s.scheduler_state.applied_pause = false;
+                    s.save_scheduler_state();
+                }
+                outcome
             };
             if !matches!(scope, TransferScope::Http) {
                 let result = d.control_live_torrents(op).await;
@@ -892,4 +909,47 @@ fn main() {
                 }
             }
         });
+}
+
+fn restored_http_cap(
+    state: &SchedulerState,
+    config: &SchedulerConfig,
+    now: LocalClock,
+) -> Option<u64> {
+    if !state.applied_http_cap {
+        return None;
+    }
+    let current = scheduler::evaluate(config, now);
+    if current.window_key != state.last_window_key {
+        return None;
+    }
+    current.http_down_bps
+}
+
+#[test]
+fn restart_restores_only_an_owned_same_window_cap() {
+    let mut config = SchedulerConfig {
+        enabled: true,
+        rules: vec![scheduler::ScheduleRule::default()],
+    };
+    let now = LocalClock {
+        date_key: 20270104,
+        iso_weekday: 1,
+        minute: 1410,
+        utc_offset_secs: 0,
+        is_dst: false,
+    };
+    let mut state = SchedulerState::default();
+    scheduler::step(&config, &mut state, now);
+    assert_eq!(restored_http_cap(&state, &config, now), None);
+    state.applied_http_cap = true;
+    assert_eq!(restored_http_cap(&state, &config, now), Some(500_000));
+    let later = LocalClock { minute: 720, ..now };
+    assert_eq!(restored_http_cap(&state, &config, later), None);
+    config.enabled = false;
+    state.last_window_key = Some(String::new());
+    assert!(matches!(
+        scheduler::step(&config, &mut state, now),
+        ScheduleTransition::Apply { revert_http_cap: true, .. }
+    ));
 }
