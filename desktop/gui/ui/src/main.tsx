@@ -6,7 +6,7 @@ import {
   Plus,
   Play,
   Pause,
-  PauseCircle,
+  PauseCircle, PlayCircle, StopCircle, Square,
   RotateCw,
   X,
   ListMinus,
@@ -324,7 +324,17 @@ function App() {
     panels(visible.map((x, n) => (n === i ? !x : x)));
   const handle = (p: Promise<unknown>) => p.catch((e) => warn(String(e)));
 
+  const [receipt, setReceipt] = useState("");
+  function queue(op: string, ids?: string[]) {
+    handle(send({ type: "queue", op, ids }).then(({ outcome }) => {
+      if (outcome) setReceipt(("HTTP " + op + (ids ? " selection" : " all")) +
+        " · " + outcome[0] + " eligible · " + outcome[1] + " skipped");
+    }).catch(e => { refresh(); throw e; }));
+  }
+
   function action(op: string, items = selected) {
+    if (["pause", "resume", "stop", "retry"].includes(op))
+      return queue(op === "resume" ? "start" : op, items.map(j => j.id));
     const ids = items.filter((j) => can(op, j)).map((j) => j.id);
     if (!ids.length) return;
     if (op === "remove" || (op === "cancel" && prefs?.confirm))
@@ -443,6 +453,16 @@ function App() {
 
   function keys(e: KeyboardEvent) {
     if (box || document.querySelector("dialog[open]")) return;
+    if (menu && menu.type !== "cols") {
+      if (e.key === "Escape") popup(undefined);
+      if (["ArrowDown","ArrowUp"].includes(e.key)) {
+        e.preventDefault();
+        const actions = Array.from(document.querySelectorAll<HTMLButtonElement>(".menu button:enabled"));
+        const i = actions.findIndex(x => x === document.activeElement);
+        actions[(i + (e.key === "ArrowDown" ? 1 : -1) + actions.length) % actions.length]?.focus();
+      }
+      return;
+    }
     if (e.ctrlKey && e.key === "1") {
       e.preventDefault();
       switchTab("downloads");
@@ -480,7 +500,11 @@ function App() {
       )
     )
       return;
-    if (e.ctrlKey && e.key === "n") dialog({ mode: "add" });
+    if (e.shiftKey && e.key === "F10" && selected.length) {
+      popup({type:"job",x:Math.round(innerWidth/2-126),y:80});
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".menu button:enabled")?.focus());
+    }
+    else if (e.ctrlKey && ["n","l"].includes(e.key)) dialog({ mode: "add" });
     else if (e.ctrlKey && e.key === "a") select(shown.map((j) => j.id));
     else if (e.altKey && e.key === "Home") queueMove("top");
     else if (e.altKey && e.key === "End") queueMove("bottom");
@@ -575,10 +599,24 @@ function App() {
           <FolderPlus />
         </button>
         <em />
+        <div className="http-controls" role="group" aria-label="All HTTP downloads including hidden rows">
+          <button title="Start all eligible HTTP downloads, keeping manual pauses"
+            aria-label="Start all HTTP downloads" onClick={() => queue("start")}><PlayCircle /> All</button>
+          <button title={v.queue === "paused" ? "Resume all globally paused HTTP downloads" :
+              v.queue === "stopped" ? "HTTP stopped. Use Start All to continue" : "Pause all HTTP downloads including future additions"}
+            aria-label={v.queue === "paused" ? "Resume all HTTP downloads" : "Pause all HTTP downloads"}
+            disabled={v.queue === "stopped"} aria-pressed={v.queue === "paused"}
+            onClick={() => queue(v.queue === "paused" ? "resume" : "pause")}>
+            {v.queue === "paused" ? <><Play /> Resume</> : <PauseCircle />}</button>
+          <button title="Stop all HTTP downloads and hold the queue until Start All"
+            aria-label="Stop all HTTP downloads" aria-pressed={v.queue === "stopped"}
+            onClick={() => queue("stop")}><StopCircle /></button>
+        </div>
+        <em />
         <button
           title="Start / Resume selection (Space)"
           aria-label="Start or resume selection"
-          disabled={!selected.some((j) => can("resume", j))}
+          disabled={v.queue === "paused" || !selected.some((j) => can("resume", j) && j.state === "paused")}
           onClick={() => action("resume")}
         >
           <Play />
@@ -591,18 +629,13 @@ function App() {
         >
           <Pause />
         </button>
-        <button
-          title="Pause all active and queued downloads"
-          aria-label="Pause all downloads"
-          disabled={!jobs.some(active)}
-          onClick={() => handle(send({ type: "pause_all" }))}
-        >
-          <PauseCircle />
-        </button>
+        <button title="Stop selection and retain partial files until individually restarted"
+          aria-label="Stop selection" disabled={!selected.some(j => can("stop", j))}
+          onClick={() => action("stop")}><Square /></button>
         <button
           title="Retry failed selection"
           aria-label="Retry failed selection"
-          disabled={!selected.some((j) => can("retry", j))}
+          disabled={v.queue !== "running" || !selected.some((j) => can("retry", j))}
           onClick={() => action("retry")}
         >
           <RotateCw />
@@ -1126,7 +1159,9 @@ function App() {
       </div>
 
       <footer className="status">
+        {v.queue !== "running" && <b className="queue-state">HTTP {v.queue}</b>}
         <span>{jobs.length} downloads</span>
+        {receipt && <button className="queue-result" role="status" title={receipt} onClick={() => setReceipt("")}>{receipt} ×</button>}
         {torrentSummary.count > 0 && (
           <span>
             {torrentSummary.active} active torrents · ↓{" "}
@@ -1241,11 +1276,11 @@ function App() {
           ) : (
             <>
               <button
-                disabled={!context.some((j) => can("resume", j))}
+                disabled={v.queue === "paused" || !context.some(j => j.state === "paused")}
                 onClick={() => action("resume", context)}
               >
                 <Play />
-                Resume
+                Start / Resume
               </button>
               <button
                 disabled={!context.some((j) => can("pause", j))}
@@ -1254,8 +1289,11 @@ function App() {
                 <Pause />
                 Pause
               </button>
+              <button disabled={!context.some(j => can("stop", j))} onClick={() => action("stop", context)}>
+                <Square /> Stop and keep partial files
+              </button>
               <button
-                disabled={!context.some((j) => can("retry", j))}
+                disabled={v.queue !== "running" || !context.some((j) => can("retry", j))}
                 onClick={() => action("retry", context)}
               >
                 <RotateCw />

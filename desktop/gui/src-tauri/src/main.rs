@@ -3,7 +3,7 @@ mod torrent;
 mod browser;
 use maglev_core::http_dl::driver::desktop::{
     archives::{ArchiveManager, ExtractPolicy},
-    catalog::{PackageOptions, Packages}, linkgrabber::LinkGrabber, AddRequest, ConcurrencyLimits, Desktop, QueueMove,
+    catalog::{PackageOptions, Packages}, linkgrabber::LinkGrabber, AddRequest, ConcurrencyLimits, Desktop, QueueAction, QueueMove,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -155,6 +155,7 @@ impl Session {
         json!({
             "seq": self.seq,
             "jobs": snap.jobs,
+            "queue": self.engine.queue_mode(),
             "stats": snap.stats,
             "settings": self.settings,
             "grab_count": self.grabber.count(),
@@ -293,7 +294,7 @@ enum Action {
         id: String,
         op: Op,
     },
-    PauseAll,
+    Queue { op: QueueAction, ids: Option<Vec<String>> },
     ToggleAltSpeed,
     Preferences {
         prefs: Preferences,
@@ -341,6 +342,7 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
     let d = s.engine.clone();
     let mut settings = s.settings.clone();
     let mut created = None;
+    let mut outcome = None;
     match action {
         Action::Preferences { prefs } => {
             settings.prefs = prefs;
@@ -418,8 +420,8 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
                 s.save(settings)?
             }
         }
-        Action::PauseAll => {
-            d.pause_all().await?;
+        Action::Queue { op, ids } => {
+            outcome = Some(d.control_queue(op, ids).await?);
         }
         Action::ToggleAltSpeed => {
             if !settings.prefs.bandwidth.alt_enabled && settings.prefs.bandwidth.alt_http_down_bps == 0 {
@@ -486,6 +488,7 @@ async fn apply(action: Action, host: State<'_, Host>) -> Result<Value, String> {
     }
     let mut v = s.view();
     v["created"] = json!(created);
+    v["outcome"] = json!(outcome);
     Ok(v)
 }
 #[tauri::command]

@@ -101,6 +101,8 @@ export type PackageOptions = {
 export type Groups = Record<string, { name: string; folder: string; options?: PackageOptions }>;
 
 export type View = {
+  queue: "running" | "paused" | "stopped";
+  outcome?: [number, number];
   seq: number;
   jobs: Job[];
   created?: string;
@@ -394,8 +396,9 @@ export function can(op: string, j: Job) {
   switch (op) {
     case "resume":
       return ["paused", "queued"].includes(j.state);
+    case "stop":
     case "pause":
-      return active(j);
+      return (active(j) && j.state !== "verifying") || j.paused_by === "desktop_queue";
     case "retry":
       return j.state === "error";
     case "remove":
