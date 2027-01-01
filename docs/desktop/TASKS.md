@@ -88,3 +88,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-079 | Linux verified | `torrentSpaceStatus()` (`unknown`/`empty`/`ok`/`tight`/`insufficient`), `aria-checked="mixed"`, inline free-space status in `TorrentDialog.tsx` (`model.test.mjs` `13/13`, Vite/TS build). |
 MD-080 · Active · Codex on desktop-dev · D-010, browser audit, targeted Linux tests and hosted qualification.
 MD-081 · Active · Files selection, guarded inspection and review staging. Verify loopback and GTK build.
+MD-082 · Active · Native tray integration, opt-in settings and safe fallback tests.
