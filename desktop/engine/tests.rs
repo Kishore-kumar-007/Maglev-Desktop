@@ -20,6 +20,7 @@ fn fixture_bytes(len: usize, seed: u8) -> Vec<u8> {
 }
 
 struct TestServer {
+    requests: Arc<Mutex<Vec<String>>>,
     port: u16,
     max_overlap: Arc<AtomicUsize>,
     fail_404: Arc<AtomicBool>,
@@ -48,6 +49,8 @@ async fn start_server(
     let cur_c = Arc::clone(&current_overlap);
     let f404 = Arc::clone(&fail_404);
 
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = requests.clone();
     let task = tokio::spawn(async move {
         loop {
             let Ok((mut sock, _)) = listener.accept().await else {
@@ -57,6 +60,7 @@ async fn start_server(
             let max_c = Arc::clone(&max_c);
             let cur_c = Arc::clone(&cur_c);
             let f404 = Arc::clone(&f404);
+            let log = log.clone();
             tokio::spawn(async move {
                 let mut req_buf = vec![0u8; 4096];
                 let n = match sock.read(&mut req_buf).await {
@@ -69,6 +73,7 @@ async fn start_server(
                     .next()
                     .and_then(|l| l.split_whitespace().nth(1))
                     .unwrap_or("/");
+                log.lock().push(path.to_owned());
                 if path.starts_with("/fail") && f404.load(Ordering::Relaxed) {
                     let _ = sock
                         .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -156,6 +161,7 @@ async fn start_server(
     });
 
     TestServer {
+        requests,
         port,
         max_overlap,
         fail_404,
@@ -2182,7 +2188,7 @@ async fn stopmark_persists_triggers_stopped_and_clears_safely() {
         .unwrap();
     let second = db
         .add_request(AddRequest {
-            url: format!("http://127.0.0.1:{}/second.bin", srv.port),
+            url: format!("http://127.0.0.1:{}/cancelled.bin", srv.port),
             folder: out.clone(),
             connections: Some(1),
             sha256: Some(hex_sha256(&data)),
@@ -2206,7 +2212,7 @@ async fn stopmark_persists_triggers_stopped_and_clears_safely() {
     // Re-add a queued job after `first`, mark `first`, then run until `first` finishes.
     let queued = db
         .add_request(AddRequest {
-            url: format!("http://127.0.0.1:{}/second.bin", srv.port),
+            url: format!("http://127.0.0.1:{}/queued.bin", srv.port),
             folder: out.clone(),
             connections: Some(1),
             sha256: Some(hex_sha256(&data)),
@@ -2233,7 +2239,13 @@ async fn stopmark_persists_triggers_stopped_and_clears_safely() {
     assert_eq!(db.info(&first).unwrap().state, "finished");
     assert_eq!(fs::read(out.join("first.bin")).unwrap(), data);
     assert_eq!(db.info(&manual).unwrap().paused_by.as_deref(), Some("user"));
-    assert!(!out.join("second.bin").exists());
+    assert!(!out.join("cancelled.bin").exists());
+    assert!(!out.join("queued.bin").exists());
+    let held = db.info(&queued).unwrap();
+    assert_eq!(held.downloaded, 0, "state {}", held.state);
+    assert_ne!(held.state, "downloading");
+    let requests = srv.requests.lock().clone();
+    assert!(requests.iter().any(|p| p == "/first.bin"), "{requests:?}");
     assert!(db.set_stopmark(Some(first.clone())).is_err());
     db.shutdown().await.unwrap();
     drop(db);
@@ -2347,6 +2359,64 @@ async fn scheduler_applies_reverts_and_respects_user_stop_across_restart() {
     assert_eq!(db.global_http_limit(), baseline);
     assert!(!db.torrents_initialized());
 
+    db.shutdown().await.unwrap();
+    drop(db);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopmark_rechecks_stale_admission_at_commit() {
+    let (root, state, out) = temp_pair("stopmark-commit");
+    let srv = start_server(vec![1; 1024], 1024, Duration::ZERO, false).await;
+    let db =
+        Desktop::open_with_config(Handle::current(), cfg(&state, ConcurrencyLimits::default()))
+            .unwrap();
+    let mut ids = Vec::new();
+    for name in ["marked", "candidate"] {
+        ids.push(
+            db.add_request(AddRequest {
+                url: format!("http://127.0.0.1:{}/{name}.bin", srv.port),
+                folder: out.clone(),
+                connections: Some(1),
+                sha256: None,
+                priority: 1,
+                start_paused: true,
+            })
+            .await
+            .unwrap(),
+        );
+    }
+    let (marked, candidate) = (&ids[0], &ids[1]);
+    db.set_stopmark(Some(marked.clone())).unwrap();
+    for terminal in [State::Verifying, State::Finished] {
+        // Supply an already approved decision, then interpose the target transition
+        // before either caller can commit its admission.
+        db.jobs
+            .update(marked, |r, _| r.state = State::Downloading)
+            .unwrap();
+        assert!(!db.jobs.stopmark_holds(candidate));
+        let probe = Event::ProbeOk {
+            slot_free: true,
+            gov_allows: true,
+            space_ok: true,
+        };
+        let slot = Event::SlotFree { gov_allows: true };
+        db.jobs
+            .update(candidate, |r, _| r.state = State::Resolving)
+            .unwrap();
+        db.jobs.update(marked, |r, _| r.state = terminal).unwrap();
+        for event in [probe, slot] {
+            let (next, effects) = db.jobs.dispatch(candidate, event);
+            assert_eq!(next, State::Queued);
+            assert!(effects.is_empty());
+        }
+    }
+    db.jobs
+        .update(marked, |r, _| {
+            r.state = State::Error(DlError::ChecksumMismatch)
+        })
+        .unwrap();
+    assert!(!db.jobs.stopmark_holds(candidate));
     db.shutdown().await.unwrap();
     drop(db);
     fs::remove_dir_all(root).unwrap();

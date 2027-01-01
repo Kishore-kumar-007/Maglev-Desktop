@@ -256,9 +256,25 @@ impl Downloads {
     ) -> Option<(State, Vec<Effect>)> {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
+        #[cfg(feature = "desktop-cli")]
+        let stop_held = self.stopmark_id.lock().as_deref().is_some_and(|target| {
+            target != id && inner.records.get(target).is_some_and(|r| matches!(r.state, State::Verifying | State::Finished))
+        });
         let rec = inner.records.get_mut(id)?;
         let live = inner.live.entry(id.to_string()).or_default();
         let ev = prepare(rec, live)?;
+        // start_lock serializes contenders, but the marked transfer can finish or
+        // enter verification after a slot check. Revalidate at the state transition.
+        #[cfg(feature = "desktop-cli")]
+        let ev = if stop_held {
+            match ev {
+                Event::ProbeOk { gov_allows, space_ok, .. } => Event::ProbeOk { slot_free: false, gov_allows, space_ok },
+                Event::SlotFree { .. } => Event::SlotFree { gov_allows: false },
+                other => other,
+            }
+        } else {
+            ev
+        };
         live.sidecar_changed();
         let before = rec.state;
         let (next, effects) = step(before, ev);

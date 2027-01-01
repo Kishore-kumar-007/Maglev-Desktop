@@ -94,6 +94,7 @@ impl Desktop {
     /// identically to Stop All (retaining all partial files and manual holds).
     pub fn set_stopmark(&self, id: Option<String>) -> Result<()> {
         self.ensure_open()?;
+        let mut marker = self.stopmark.lock();
         if let Some(ref target) = id {
             let state = self
                 .jobs
@@ -105,28 +106,31 @@ impl Desktop {
         }
         save_stopmark(&self.state, id.as_deref())?;
         *self.jobs.stopmark_id.lock() = id.clone();
-        *self.stopmark.lock() = id;
+        *marker = id;
+        drop(marker);
         self.publish(false);
         Ok(())
     }
 
     pub(super) fn clear_stopmark_if(&self, id: &str) {
-        let matched = self.stopmark.lock().as_deref() == Some(id);
+        let mut marker = self.stopmark.lock();
+        let matched = marker.as_deref() == Some(id);
         if matched && save_stopmark(&self.state, None).is_ok() {
             *self.jobs.stopmark_id.lock() = None;
-            *self.stopmark.lock() = None;
+            *marker = None;
         }
     }
 
     pub(super) fn check_stopmark(&self) {
-        let Some(target) = self.stopmark.lock().clone() else {
+        let mut marker = self.stopmark.lock();
+        let Some(target) = marker.clone() else {
             return;
         };
         match self.jobs.state_of(&target) {
             None | Some(State::Gone | State::None) => {
                 if save_stopmark(&self.state, None).is_ok() {
                     *self.jobs.stopmark_id.lock() = None;
-                    *self.stopmark.lock() = None;
+                    *marker = None;
                 }
             }
             Some(State::Finished) => {
@@ -148,7 +152,7 @@ impl Desktop {
                 }
                 if save_stopmark(&self.state, None).is_ok() {
                     *self.jobs.stopmark_id.lock() = None;
-                    *self.stopmark.lock() = None;
+                    *marker = None;
                 }
                 self.jobs.govern();
                 let _ = self.jobs.save();
@@ -188,6 +192,9 @@ impl Desktop {
         let current = self.queue_mode();
         let global = selection.is_none();
         if global {
+            // Serialize persisted queue policy with stopmark completion.
+            let _marker = self.stopmark.lock();
+            let current = self.queue_mode();
             let mode = match op {
                 Start => QueueMode::Running,
                 Resume if current == QueueMode::Paused => QueueMode::Running,
