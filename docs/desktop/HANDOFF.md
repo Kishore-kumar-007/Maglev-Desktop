@@ -1,3 +1,10 @@
+# MD-069 / MD-070 · Codex writing desktop-dev · through fa9b8663e
+
+Queue, toolbar and LinkGrabber implemented. See QUEUE.md and QA.md. Next verify release layout in Xvfb and full regressions, then review remaining queue operations before MD-068. No remote writes.
+
+# MD-069 · Codex writing desktop-dev · queue gates, batch controls, verify loopback, GUI, recovery.
+Ten-job HTTP queue test passed. MD-070 next, validate mixed LinkGrabber promotion and release GUI.
+
 # desktop-dev · MD-066 local Linux verified · writer released
 
 Resumed from `77fb35bb3` (verified `checkpoint-77fb35bb3`). Published `origin/desktop-dev` remains `74611ebb0` (no pushes, releases, or milestone tags). Run `scripts/desktop/workspace.sh` to see the exact local MD-066 commit SHA and verify the matching external checkpoint on the backup volume.

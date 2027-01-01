@@ -609,3 +609,6 @@ External source-only checkpoints dad32d3d3 and ffe24fb5b each passed creation an
   - CLI unit tests (`--bin maglev`): **`5/5`** (`0.00s`); GUI `browser::`: **`17/17`** (`0.01s`).
   - Workflow YAML valid (`YAML_OK`); `git diff --check` clean; privacy grep clean.
 - **Unverified / deferred:** Windows CI unrun for MD-064..MD-066; physical Windows 10 R2B testing intentionally deferred; encrypted ZIP decryption, multipart/7z/XZ/RAR decoding, and MD-068 runtime scheduler not implemented; `D-004`, `D-005`, `D-006`, `D-008`, `D-009` remain open.
+
+## MD-069 / MD-070 · Linux development
+Desktop adapter filter passed 50 tests. desktop_queue_gate uses ten checked loopback files with three slots, held additions, manual holds, pause, stop, restart, retained offsets, one selected start and eight exact output comparisons. LinkGrabber mixed batch retained five review rows on repeated promotion. Frontend model 9 passed and TypeScript/Vite built. Disposable backup fixture passed. Windows QA packaging 2 passed with loopback allowed after sandbox socket denial. No physical Windows tests.
