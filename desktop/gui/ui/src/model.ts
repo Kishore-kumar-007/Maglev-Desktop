@@ -105,6 +105,14 @@ export type Prefs = {
   confirm: boolean;
   automatic: boolean;
   tray: { enabled: boolean; minimize: boolean; close: boolean; start_hidden: boolean };
+  notifications?: {
+    enabled: boolean;
+    quiet: boolean;
+    completed: boolean;
+    failed: boolean;
+    extraction: boolean;
+    queue: boolean;
+  };
   limits: Limits;
   bandwidth?: Bandwidth;
   extraction?: ExtractPolicy;

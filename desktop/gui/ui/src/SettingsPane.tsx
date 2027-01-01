@@ -150,6 +150,38 @@ export function SettingsPane({
               />
             </label>
           ))}
+          {(() => {
+            const nt = p.notifications ?? {
+              enabled: false,
+              quiet: false,
+              completed: true,
+              failed: true,
+              extraction: true,
+              queue: false,
+            };
+            return (
+              <>
+                {([
+                  ["enabled", "Enable desktop notifications (Linux)"],
+                  ["quiet", "Quiet mode (suppress popups)"],
+                  ["completed", "Notify when downloads finish"],
+                  ["failed", "Notify when downloads fail"],
+                  ["extraction", "Notify on extraction status"],
+                  ["queue", "Notify on queue/schedule state"],
+                ] as const).map(([key, label]) => (
+                  <label key={`notify-${key}`}>
+                    {label}
+                    <input
+                      type="checkbox"
+                      disabled={key !== "enabled" && !nt.enabled}
+                      checked={nt[key]}
+                      onChange={() => setP({ ...p, notifications: { ...nt, [key]: !nt[key] } })}
+                    />
+                  </label>
+                ))}
+              </>
+            );
+          })()}
           <label>
             Confirm cancellation
             <input

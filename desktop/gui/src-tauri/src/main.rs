@@ -1,12 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod torrent;
 mod tray;
+mod notify;
 mod browser;
 use maglev_core::http_dl::driver::desktop::{
     archives::{ArchiveManager, ExtractPolicy},
     catalog::{PackageOptions, Packages}, linkgrabber::LinkGrabber,
     scheduler::{self, LocalClock, ScheduleTransition, SchedulerConfig, SchedulerState},
-    AddRequest, ConcurrencyLimits, Desktop, QueueAction, QueueMove,
+    AddRequest, ConcurrencyLimits, Desktop, QueueAction, QueueMode, QueueMove,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -50,6 +51,7 @@ struct Preferences {
     automatic: bool,
     confirm: bool,
     tray: tray::Options,
+    notifications: notify::Options,
     limits: ConcurrencyLimits,
     bandwidth: Bandwidth,
     extraction: ExtractPolicy,
@@ -70,6 +72,7 @@ impl Default for Preferences {
             automatic: true,
             confirm: true,
             tray: Default::default(),
+            notifications: Default::default(),
             limits: Default::default(),
             bandwidth: Default::default(),
             extraction: Default::default(),
@@ -118,6 +121,7 @@ struct Session {
 #[derive(Default)]
 struct Host {
     tray: tray::Tray,
+    notifier: notify::Notifier,
     #[cfg(windows)]
     maximize_on_exit: AtomicBool,
     torrent: torrent::Bridge,
@@ -257,6 +261,24 @@ impl Session {
         self.save_scheduler_state();
         true
     }
+    fn notify_current(
+        &self,
+        notifier: &notify::Notifier,
+        jobs: &[maglev_core::http_dl::driver::desktop::events::JobSnapshot],
+    ) {
+        let mode = match self.engine.queue_mode() {
+            QueueMode::Running => "running",
+            QueueMode::Paused => "paused",
+            QueueMode::Stopped => "stopped",
+        };
+        let exts: Vec<_> = self.archives.records().into_values().collect();
+        notifier.notify(
+            &self.settings.prefs.notifications,
+            jobs,
+            &exts,
+            mode,
+        );
+    }
     fn save(&mut self, value: Settings) -> Result<(), String> {
         value.prefs.validate()?;
         self.engine.save_preferences(&value)?;
@@ -337,6 +359,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
         baseline_torrent_rate,
         seq: 0,
     });
+    s.notify_current(&host.notifier, &previous.jobs);
     if host.tray.configure(&app, &s.settings.prefs.tray, true).is_err() {
         tray::show(&app);
     }
@@ -351,6 +374,8 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
                 let mut guard = h.session.lock().await;
                 let Some(s) = guard.as_mut() else { break };
                 if s.apply_scheduler_tick(LocalClock::now_local()).await {
+                    let jobs = s.engine.snapshot().jobs;
+                    s.notify_current(&h.notifier, &jobs);
                     let _ = app_sched.emit_to("main", "desktop-update", s.view());
                 }
             }
@@ -385,6 +410,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
                 let Some(s) = guard.as_mut() else { break };
                 h.tray.update(previous.stats.active_jobs as usize, previous.stats.total_down_bps);
                 s.auto_extract();
+                s.notify_current(&h.notifier, &previous.jobs);
                 let _ = app_dl.emit_to("main", "desktop-update", s.view());
             }
         }
@@ -404,6 +430,8 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
             let h = app.state::<Host>();
             let mut guard = h.session.lock().await;
             let Some(s) = guard.as_mut() else { break };
+            let jobs = s.engine.snapshot().jobs;
+            s.notify_current(&h.notifier, &jobs);
             let _ = app.emit_to("main", "desktop-update", s.view());
         }
     });
