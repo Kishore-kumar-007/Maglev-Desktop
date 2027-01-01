@@ -84,6 +84,74 @@ add() {
  sleep .4
  shot "select-$1"
 }
+if [[ ${MAGLEV_QUEUE_SMOKE:-0} == 1 ]]; then
+  gate(){
+    for _ in {1..50};do
+      if grep -qs "\"$1\"" "$MAGLEV_STATE_DIR/http-queue.json"; then return;fi
+      sleep .1
+    done
+    echo "Expected HTTP gate $1" >&2
+    exit 1
+  }
+  click 246 17
+  xdotool mousemove 800 300
+  shot scopes
+  xdotool key Escape
+  click 190 17
+  gate paused
+  add lab.zip
+  click 886 580
+  shot held
+  click 119 94
+  shot selected
+  test ! -s "$D/requests"
+  grep -q desktop_queue "$MAGLEV_STATE_DIR/maglev-downloads.json"
+  xdotool mousemove 85 94 click 3
+  xdotool mousemove 800 300
+  shot package-actions
+  xdotool key Escape
+  xdotool mousemove 84 120 click 3
+  xdotool mousemove 800 300
+  shot job-actions
+  xdotool key Escape
+  xdotool windowsize "$main" 960 600
+  shot narrow
+  xdotool windowsize "$main" 1366 768
+  sleep .4
+  click 192 17
+  gate running
+  for _ in {1..60};do test -f "$HOME/Downloads/lab.zip" && break;sleep .2;done
+  cmp "$D/server/lab.zip" "$HOME/Downloads/lab.zip"
+  click 217 17
+  gate stopped
+  "$D/close" "$main"; wait_exit "$pid"; wait "$pid"; unset pid
+  start_app
+  gate stopped
+  shot stopped
+  click 145 17
+  gate running
+  click 195 48
+  click 105 99
+  xdotool type --delay 5 "http://127.0.0.1:$port/lab.zip"
+  shot grab
+  xdotool key Tab Tab Tab Tab Tab Return
+  sleep 1
+  shot staged
+  xdotool mousemove 94 249 click 3
+  shot grab-actions
+  xdotool key Escape
+  click 171 198
+  shot duplicate
+  python3 - <<'PY'
+import json,os,pathlib
+state=pathlib.Path(os.environ["MAGLEV_STATE_DIR"])
+assert len(json.loads((state/"maglev-downloads.json").read_text())["downloads"])==1
+assert len(json.loads((state/"linkgrabber.json").read_text())["items"])==1
+PY
+  "$D/close" "$main"; wait_exit "$pid"; wait "$pid"; unset pid
+  echo "GUI HTTP hold, release, exact transfer and stopped restart passed"
+  exit 0
+fi
 add field.tgz
 click 690 500
 xdotool type --delay 3 "$(sha256sum "$D/server/field.tgz"|cut -d' ' -f1)"
