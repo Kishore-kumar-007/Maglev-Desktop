@@ -87,3 +87,4 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-078 | Linux verified, Windows disabled by default | Bounded `browser_discovery.rs` (`500` items / `1 MiB` budget, opaque IDs, generation & method gating, redirect taint, segment suppression) + trusted GTK `Files (N)` popover + `Review` handoff (`browser::` `21/21`, loopback Xvfb `Files (4)`, `7 == 7` zero hidden probes, zero query leaks). |
 | MD-079 | Linux verified | `torrentSpaceStatus()` (`unknown`/`empty`/`ok`/`tight`/`insufficient`), `aria-checked="mixed"`, inline free-space status in `TorrentDialog.tsx` (`model.test.mjs` `13/13`, Vite/TS build). |
 MD-080 · Active · Codex on desktop-dev · D-010, browser audit, targeted Linux tests and hosted qualification.
+MD-081 · Active · Files selection, guarded inspection and review staging. Verify loopback and GTK build.

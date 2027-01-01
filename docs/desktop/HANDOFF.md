@@ -1,3 +1,5 @@
+# MD-081 · Codex writing desktop-dev · Files selection, guarded inspection and review staging. Verify loopback and GTK build.
+
 # MD-080 · Codex writing desktop-dev · audit queue and Files, test locally and qualify Windows through reviewed CI.
 
 # desktop-dev · MD-077..079 local Linux verified · writer released

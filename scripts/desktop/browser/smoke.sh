@@ -83,16 +83,22 @@ if [[ $mode == --discovery ]]; then
   wait_req 'POST /discovery/private.zip '
   click 1231 89
   shot discovered
-  ! grep -q 'HEAD /discovery/' "$D/requests"
-  click 657 321
+  if grep -q "HEAD /discovery/" "$D/requests"; then exit 1; fi
+  xdotool type --delay 30 "pdf"
+  shot filtered
+  click 688 183
   click 866 185
   wait_req 'HEAD /discovery/'
   shot info
-  click 697 183
+  click 750 145
+  xdotool key ctrl+a BackSpace
+  shot unfiltered
+  click 688 183
   shot selected
   click 1005 183
   wait_req 'HEAD /discovery/a.zip'
   wait_req 'HEAD /discovery/b.pdf'
+  xdotool mousemove 100 550
   shot staged
   python3 - "$MAGLEV_STATE_DIR/linkgrabber.json" <<'PYTEST'
 import json,sys,urllib.parse
@@ -101,6 +107,16 @@ assert len(items)==3
 assert {urllib.parse.urlsplit(i['url']).query for i in items}=={'','q=one','q=two'}
 assert all(i['url'].split('?')[0].endswith(('.zip','.pdf')) for i in items)
 PYTEST
+  xdotool key Escape
+  xdotool windowsize "$browser" 960 600
+  shot resized
+  click 912 90
+  xdotool mousemove 100 550
+  shot compact
+  "$D/close" "$browser"
+  wait_gone "Maglev Desktop .* Browser"
+  "$D/close" "$main"
+  wait_exit "$pid"
   echo DISCOVERY_SMOKE_OK
   exit 0
 fi

@@ -17,3 +17,9 @@ Start in desktop/gui/src-tauri/src/browser_linux.rs at tab creation. Attach nati
 Keep exact URL identity in a bounded in-memory Rust collection. Different query strings can select different bytes. Pass only opaque IDs, sanitized names, host, classification and known metadata to chrome. Resolve the ID again at explicit review. No probe on discovery, persistence, remote IPC or automatic download. Route magnets and torrent files to review. Preserve browser_provenance.rs fail-closed checks. Windows remains disabled by default and needs separate native evidence.
 
 Acceptance needs loopback fixtures for duplicate names, distinct signed queries, late responses, POST, tab close, manifests, unknown lengths and eviction. Verify no hidden requests and no URL secrets in logs.
+
+## MD-081 Linux update
+
+The mapping above describes the initial plan. Linux now observes WebKit resources and retains response-matched GET candidates. The GTK Files panel filters by filename, host, type, extension and minimum known size. All shown selects only filtered rows. Dismiss removes observations only. Refresh list redraws retained observations without replaying traffic. Get Info checks one selected HTTP candidate using LinkGrabber's guarded probe, without browser cookies. Cancel or navigation discards the task. Send to LinkGrabber persists eligible URLs, including query strings, for review and availability checks. Do not stage confidential URLs. Torrent and manifest entries are excluded from bulk HTTP staging. Use LinkGrabber for assignment and start decisions. Direct package creation from Files remains pending.
+
+The WebKit 3.1.0 generated sent-request handler assumes a non-null redirect response on initial requests. Use the nullable dynamic signal handler instead. Recheck debug builds with scripts/desktop/browser/smoke.sh --discovery under Xvfb.

@@ -644,17 +644,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
 
     let filter_row = gtk::Box::new(Horizontal, 4);
     let kind_cb = ComboBoxText::new();
-    for (id, label) in [
-        ("all", "All types"),
-        ("media", "Media"),
-        ("manifest", "Streams"),
-        ("archive", "Archives"),
-        ("document", "Documents"),
-        ("torrent", "Torrents"),
-        ("file", "Files"),
-    ] {
-        kind_cb.append(Some(id), label);
-    }
+    kind_cb.append(Some("all"), "All types");
     kind_cb.set_active_id(Some("all"));
     let ext_cb = ComboBoxText::new();
     ext_cb.append(Some(""), "All ext");
@@ -676,7 +666,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     let files_summary = Label::new(Some("0 observed · URLs kept in memory only"));
     files_summary.set_xalign(0.0);
     files_summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    let scan_btn = Button::with_label("Redraw");
+    let scan_btn = Button::with_label("Refresh list");
     scan_btn.set_tooltip_text(Some("Refresh current observations without replaying network traffic"));
     let clear_btn = Button::with_label("Clear");
     action_row.pack_start(&files_summary, true, true, 0);
@@ -715,7 +705,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
                 task.abort();
             }
             if let Some(b) = btn.upgrade() { b.set_label("Get Info"); }
-            if let Some(m) = msg.upgrade() { m.set_text(""); }
+            if let Some(m) = msg.upgrade() { m.set_text(""); m.set_tooltip_text(None); }
         })
     };
     let summarize = {
@@ -801,16 +791,24 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
             }
             sync_flag.set(false);
         }
-        let kind = kind_r.upgrade().and_then(|c| c.active_id()).and_then(|id| {
-            match id.as_str() {
-                "media" => Some(ResourceKind::Media),
-                "manifest" => Some(ResourceKind::Manifest),
-                "archive" => Some(ResourceKind::Archive),
-                "document" => Some(ResourceKind::Document),
-                "torrent" => Some(ResourceKind::Torrent),
-                "file" => Some(ResourceKind::File),
-                _ => None,
+        let kind = kind_r.upgrade().and_then(|cb| {
+            let previous = cb.active_id();
+            sync_flag.set(true);
+            cb.remove_all();
+            cb.append(Some("all"), &format!("All ({total})"));
+            let mut current = None;
+            for k in [ResourceKind::Audio, ResourceKind::Video, ResourceKind::Image,
+                ResourceKind::Archive, ResourceKind::Document, ResourceKind::Torrent,
+                ResourceKind::Manifest, ResourceKind::File] {
+                let count = store.count_kind(k);
+                if count != 0 {
+                    cb.append(Some(k.label()), &format!("{} ({count})", k.label()));
+                    if previous.as_deref() == Some(k.label()) { current = Some(k); }
+                }
             }
+            cb.set_active_id(Some(current.map(ResourceKind::label).unwrap_or("all")));
+            sync_flag.set(false);
+            current
         });
         let ext = ext_r
             .upgrade()
@@ -997,7 +995,10 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
         }
     });
     let rf_k = render_files.clone();
-    kind_cb.connect_changed(move |_| rf_k());
+    let sync_k = ext_syncing.clone();
+    kind_cb.connect_changed(move |_| {
+        if !sync_k.get() { rf_k(); }
+    });
     let rf_e = render_files.clone();
     let sync_e = ext_syncing;
     ext_cb.connect_changed(move |_| {
@@ -1024,6 +1025,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     let d_res = discovered.clone();
     let seq_res = req_seq;
     let rf_res = render_files.clone();
+    let active_panel = files_pop.downgrade();
     let fb_count = files_btn.downgrade();
     view.connect_resource_load_started(move |_, resource, request| {
         let req_id = seq_res.get().wrapping_add(1).max(1);
@@ -1054,6 +1056,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
         let d_resp = d_res.clone();
         let fb_r = fb_count.clone();
         let rf_r = rf_res.clone();
+        let panel = active_panel.clone();
         resource.connect_response_notify(move |res| {
             let Some(resp) = res.response() else {
                 return;
@@ -1093,7 +1096,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
                 if let Some(fb) = fb_r.upgrade() {
                     fb.set_label(&format!("Files ({count})"));
                 }
-                if count <= 50 {
+                if count <= 50 && panel.upgrade().is_some_and(|p| p.is_visible()) {
                     rf_r();
                 }
             }

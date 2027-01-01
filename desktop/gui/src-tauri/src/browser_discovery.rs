@@ -14,7 +14,9 @@ pub const SMALL_FILE_THRESHOLD: u64 = 100_000; // 100 kB decimal SI
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceKind {
-    Media,
+    Audio,
+    Video,
+    Image,
     Manifest,
     Archive,
     Document,
@@ -25,7 +27,9 @@ pub enum ResourceKind {
 impl ResourceKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Media => "Media",
+            Self::Audio => "Audio",
+            Self::Video => "Video",
+            Self::Image => "Image",
             Self::Manifest => "Stream",
             Self::Archive => "Archive",
             Self::Document => "Document",
@@ -140,6 +144,10 @@ impl ResourceStore {
         self.by_url.clear();
         self.retained_bytes = 0;
         self.generation
+    }
+
+    pub fn count_kind(&self, kind: ResourceKind) -> usize {
+        self.entries.iter().filter(|e| e.kind == kind).count()
     }
 
     pub fn count(&self) -> usize {
@@ -486,13 +494,16 @@ fn classify_resource(ext: &str, mime: &str, is_attachment: bool) -> Option<Resou
     ) {
         return Some(ResourceKind::Archive);
     }
-    if matches!(
-        ext,
-        "mp4" | "mkv" | "webm" | "mov" | "avi" | "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a"
-    ) || mime.starts_with("video/")
-        || mime.starts_with("audio/")
+    if mime.starts_with("audio/") || matches!(ext, "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a") {
+        return Some(ResourceKind::Audio);
+    }
+    if mime.starts_with("video/") || matches!(ext, "mp4" | "mkv" | "webm" | "mov" | "avi") {
+        return Some(ResourceKind::Video);
+    }
+    if matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "avif" | "gif")
+        || matches!(mime, "image/jpeg" | "image/png" | "image/webp" | "image/avif" | "image/gif")
     {
-        return Some(ResourceKind::Media);
+        return Some(ResourceKind::Image);
     }
     if matches!(ext, "pdf" | "epub" | "djvu" | "doc" | "docx" | "odt" | "csv" | "xlsx")
         || mime == "application/pdf"
@@ -633,5 +644,30 @@ mod tests {
         s.on_request_started(g, 3, src, Some("GET"));
         s.on_redirect(g, 3, dst, Some("GET"));
         assert!(s.on_response(g, 3, dst, 200, None, None, None));
+    }
+
+    #[test]
+    fn category_search_and_dismiss_are_local() {
+        let mut s = ResourceStore::new();
+        let g = s.generation();
+        for (id, ext, kind) in [
+            (1,"jpg", ResourceKind::Image),
+            (2,"mp4", ResourceKind::Video),
+            (3,"mp3", ResourceKind::Audio),
+            (4,"torrent", ResourceKind::Torrent),
+            (5,"mpd", ResourceKind::Manifest),
+        ] {
+            let url = format!("https://fixture.test/demo.{ext}?hidden=yes");
+            s.on_request_started(g,id,&url,Some("GET"));
+            assert!(s.on_response(g,id,&url,200,None,None,None));
+            assert_eq!(s.count_kind(kind),1);
+        }
+        let search = |q: &str| ResourceFilter {search:q.into(),..Default::default()};
+        assert!(s.views(&search("hidden")).is_empty());
+        assert_eq!(s.views(&search("fixture")).len(),5);
+        let id = s.views(&search(".jpg"))[0].id;
+        s.remove(id);
+        assert!(s.resolve_url(id).is_none());
+        assert_eq!(s.count(),4);
     }
 }

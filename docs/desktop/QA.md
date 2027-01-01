@@ -677,3 +677,6 @@ Two stopmark tests passed in 21 successive runs (Cargo plus 20 direct binary run
   - `MAGLEV_QUEUE_SMOKE=1` & `archive-smoke.sh`: passed (`202 exact files and two stable receipts`, `shutdown ms: 110`).
   - `test-backup.py`: **`1/1`** (`0.476s`); `git diff --check` & privacy check clean.
 - **Open / unverified:** `D-004`, `D-005`, `D-006`, `D-008`, `D-009`, `D-010` remain open; Windows browsing stays disabled by default; no pushes or hosted CI runs performed.
+
+### MD-080/081
+Published 03457bc2f after 70 focused Rust and 22 GUI tests on Linux. Windows evidence pending review. Later local Linux debug browser aborted on the null initial sent-request redirect. Native optional signal decoding fixed the crash. Local LinkGrabber tests 5 passed, GUI Rust 23 passed. Disposable Xvfb discovery smoke verified explicit HEAD, three staged records, distinct queries, omitted POST and fragment, and shutdown. Compact 960x600 screenshot showed 43008 B and three staged. This is not a Windows UI test.
