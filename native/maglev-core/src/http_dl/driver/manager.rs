@@ -344,6 +344,14 @@ impl Downloads {
         self.global_down_bps().map(|n| u64::from(n.get())).unwrap_or(0)
     }
 
+    #[cfg(feature = "desktop-cli")]
+    pub(super) fn stopmark_holds(&self, id: &str) -> bool {
+        let stop = self.stopmark_id.lock().clone();
+        stop.is_some_and(|t| {
+            t != id && matches!(self.state_of(&t), Some(State::Verifying | State::Finished))
+        })
+    }
+
     pub(super) fn has_free_slot(&self, inner: &Inner) -> bool {
         slot_free(Self::active_count(inner), self.max_active.load(Ordering::Relaxed))
     }

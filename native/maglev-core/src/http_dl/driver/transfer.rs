@@ -51,7 +51,11 @@ impl Downloads {
                 let (state, _) = {
                     let budget = self.conn_budget();
                     let allowed = self.budget_for_id(&self.inner.lock(), &id, budget);
-                    let slot_free = allowed.is_some();
+                    #[cfg(feature = "desktop-cli")]
+                    let stop_held = self.stopmark_holds(&id);
+                    #[cfg(not(feature = "desktop-cli"))]
+                    let stop_held = false;
+                    let slot_free = allowed.is_some() && !stop_held;
                     let gov_allows = self.gov_allows_for(&id);
                     let ev = if start_paused {
                         // It writes nothing yet, so room is checked when it is resumed. A storage pause here would end by
