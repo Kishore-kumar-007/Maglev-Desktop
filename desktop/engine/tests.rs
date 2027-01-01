@@ -20,6 +20,7 @@ fn fixture_bytes(len: usize, seed: u8) -> Vec<u8> {
 }
 
 struct TestServer {
+    hold_payload: watch::Sender<bool>,
     requests: Arc<Mutex<Vec<String>>>,
     port: u16,
     max_overlap: Arc<AtomicUsize>,
@@ -51,6 +52,7 @@ async fn start_server(
 
     let requests = Arc::new(Mutex::new(Vec::new()));
     let log = requests.clone();
+    let (hold_payload, held) = watch::channel(false);
     let task = tokio::spawn(async move {
         loop {
             let Ok((mut sock, _)) = listener.accept().await else {
@@ -61,6 +63,7 @@ async fn start_server(
             let cur_c = Arc::clone(&cur_c);
             let f404 = Arc::clone(&f404);
             let log = log.clone();
+            let mut held = held.clone();
             tokio::spawn(async move {
                 let mut req_buf = vec![0u8; 4096];
                 let n = match sock.read(&mut req_buf).await {
@@ -145,6 +148,10 @@ async fn start_server(
                 }
                 let _guard = DropDec(Arc::clone(&cur_c), count_overlap);
 
+                // Keep probes live while the queue fixture observes occupied slots.
+                if count_overlap && held.wait_for(|hold| !*hold).await.is_err() {
+                    return;
+                }
                 let mut pos = start;
                 while pos <= end && !data.is_empty() {
                     let hi = (pos + chunk_size).min(end + 1);
@@ -161,6 +168,7 @@ async fn start_server(
     });
 
     TestServer {
+        hold_payload,
         requests,
         port,
         max_overlap,
@@ -207,6 +215,7 @@ async fn concurrent_queue_advancement_collisions_and_events() {
     let data = fixture_bytes(512 * 1024, 7);
     let digest = hex_sha256(&data);
     let srv = start_server(data.clone(), 32 * 1024, Duration::from_millis(15), false).await;
+    srv.hold_payload.send_replace(true);
     let (root, state, out) = temp_pair("queue");
     let db =
         Desktop::open_with_config(Handle::current(), cfg(&state, ConcurrencyLimits::default()))
@@ -236,7 +245,10 @@ async fn concurrent_queue_advancement_collisions_and_events() {
     while Instant::now() < deadline {
         let snap = db.tick().unwrap();
         if snap.stats.queued_jobs >= 1 {
-            saw_queued = true;
+            if srv.max_overlap.load(Ordering::Relaxed) >= 3 && snap.stats.active_jobs == 3 {
+                saw_queued = true;
+                srv.hold_payload.send_replace(false);
+            }
             assert!(snap.jobs.iter().any(|j| j.queue_position == Some(1)));
         }
         while let Ok(evt) = sub.events.try_recv() {
