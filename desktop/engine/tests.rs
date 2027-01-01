@@ -2245,3 +2245,103 @@ async fn stopmark_persists_triggers_stopped_and_clears_safely() {
     assert!(Desktop::open_with_config(Handle::current(), cfg(&state, limits)).is_err());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scheduler_applies_reverts_and_respects_user_stop_across_restart() {
+    use scheduler::{step, LocalClock, ScheduleAction, ScheduleRule, SchedulerConfig, SchedulerState};
+
+    let (root, state, _out) = temp_pair("scheduler-adapter");
+    let baseline = 1_200_000u64;
+    let limits = ConcurrencyLimits::default();
+    let cfg_sched = SchedulerConfig {
+        enabled: true,
+        rules: vec![
+            ScheduleRule {
+                id: "cap".into(),
+                enabled: true,
+                days: vec![1],
+                start_minute: 600, // 10:00
+                end_minute: 720,   // 12:00
+                action: ScheduleAction::SpeedCap,
+                http_down_bps: 250_000,
+                torrent_down_kib: 0,
+                torrent_up_kib: 0,
+            },
+            ScheduleRule {
+                id: "hold".into(),
+                enabled: true,
+                days: vec![1],
+                start_minute: 630, // 10:30
+                end_minute: 690,   // 11:30
+                action: ScheduleAction::PauseAll,
+                http_down_bps: 0,
+                torrent_down_kib: 0,
+                torrent_up_kib: 0,
+            },
+        ],
+    };
+    let clk = |hh: u16, mm: u16| LocalClock {
+        date_key: 20270104,
+        iso_weekday: 1,
+        minute: hh * 60 + mm,
+        utc_offset_secs: 0,
+        is_dst: false,
+    };
+
+    let db = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+    db.set_global_http_limit(baseline).unwrap();
+    let mut st = SchedulerState::default();
+
+    // Enter cap window (10:05) -> cap applied, queue stays running.
+    let t = step(&cfg_sched, &mut st, clk(10, 5));
+    assert!(db.apply_schedule_http(&t, baseline, &mut st).await.unwrap());
+    assert_eq!(db.global_http_limit(), 250_000);
+    assert_eq!(db.queue_mode(), QueueMode::Running);
+    assert!(st.applied_http_cap);
+    assert!(!st.applied_pause);
+
+    // Enter overlapping pause window (10:35) -> pauses HTTP & keeps cap.
+    let t = step(&cfg_sched, &mut st, clk(10, 35));
+    assert!(db.apply_schedule_http(&t, baseline, &mut st).await.unwrap());
+    assert_eq!(db.queue_mode(), QueueMode::Paused);
+    assert!(st.applied_pause);
+    assert!(!db.torrents_initialized());
+
+    // Restart mid-window -> persisted pause remains, ownership survives.
+    let saved = serde_json::to_vec(&st).unwrap();
+    db.shutdown().await.unwrap();
+    drop(db);
+    let db = Desktop::open_with_config(Handle::current(), cfg(&state, limits)).unwrap();
+    let mut st: SchedulerState = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(db.queue_mode(), QueueMode::Paused);
+
+    // Leave pause window (11:35) -> scheduler releases its own pause; cap stays until 12:00.
+    let t = step(&cfg_sched, &mut st, clk(11, 35));
+    assert!(db.apply_schedule_http(&t, baseline, &mut st).await.unwrap());
+    assert_eq!(db.queue_mode(), QueueMode::Running);
+    assert!(!st.applied_pause);
+
+    // Leave cap window (12:00) -> baseline cap restored.
+    let t = step(&cfg_sched, &mut st, clk(12, 0));
+    assert!(db.apply_schedule_http(&t, baseline, &mut st).await.unwrap());
+    assert_eq!(db.global_http_limit(), baseline);
+    assert!(!st.applied_http_cap);
+
+    // User clicks Stop All before next day's window -> scheduler MUST NOT downgrade or release it.
+    db.control_queue(QueueAction::Stop, None).await.unwrap();
+    let next_day_in = LocalClock { date_key: 20270111, ..clk(10, 40) };
+    let next_day_out = LocalClock { date_key: 20270111, ..clk(12, 5) };
+    let t = step(&cfg_sched, &mut st, next_day_in);
+    assert!(db.apply_schedule_http(&t, baseline, &mut st).await.unwrap());
+    assert_eq!(db.queue_mode(), QueueMode::Stopped);
+    assert!(!st.applied_pause);
+    let t = step(&cfg_sched, &mut st, next_day_out);
+    assert!(db.apply_schedule_http(&t, baseline, &mut st).await.unwrap());
+    assert_eq!(db.queue_mode(), QueueMode::Stopped);
+    assert_eq!(db.global_http_limit(), baseline);
+    assert!(!db.torrents_initialized());
+
+    db.shutdown().await.unwrap();
+    drop(db);
+    fs::remove_dir_all(root).unwrap();
+}

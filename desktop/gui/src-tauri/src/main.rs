@@ -205,17 +205,17 @@ impl Session {
         }
     }
     async fn apply_scheduler_tick(&mut self, now: LocalClock) -> bool {
-        use maglev_core::http_dl::driver::desktop::QueueMode;
         let tr = scheduler::step(
             &self.settings.prefs.scheduler,
             &mut self.scheduler_state,
             now,
         );
+        let baseline_http = self.settings.prefs.bandwidth.effective_http_bps();
+        let _ = self
+            .engine
+            .apply_schedule_http(&tr, baseline_http, &mut self.scheduler_state)
+            .await;
         let ScheduleTransition::Apply {
-            pause_http,
-            resume_scheduled_pause,
-            http_cap,
-            revert_http_cap,
             torrent_cap,
             revert_torrent_cap,
             ..
@@ -223,29 +223,6 @@ impl Session {
         else {
             return false;
         };
-        if pause_http {
-            // Never downgrade a user Stopped gate or claim ownership of a manual pause.
-            if self.engine.queue_mode() == QueueMode::Running
-                && self.engine.control_queue(QueueAction::Pause, None).await.is_ok()
-            {
-                self.scheduler_state.applied_pause = true;
-            }
-        } else if resume_scheduled_pause {
-            if self.engine.queue_mode() == QueueMode::Paused && self.scheduler_state.applied_pause {
-                let _ = self.engine.control_queue(QueueAction::Resume, None).await;
-            }
-            self.scheduler_state.applied_pause = false;
-        }
-        if let Some(bps) = http_cap {
-            if self.engine.set_global_http_limit(bps).is_ok() {
-                self.scheduler_state.applied_http_cap = true;
-            }
-        } else if revert_http_cap {
-            let _ = self
-                .engine
-                .set_global_http_limit(self.settings.prefs.bandwidth.effective_http_bps());
-            self.scheduler_state.applied_http_cap = false;
-        }
         // Only apply torrent caps if a torrent session is already initialized; never spin up peers.
         if let Some((down, up)) = torrent_cap {
             if self.engine.torrents_initialized() {

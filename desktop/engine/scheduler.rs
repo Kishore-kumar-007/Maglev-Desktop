@@ -501,6 +501,52 @@ pub fn next_transition(cfg: &SchedulerConfig, now: LocalClock) -> Option<String>
     best.map(|(_, s)| s)
 }
 
+impl super::Desktop {
+    /// Applies HTTP queue and bandwidth effects of an edge-triggered schedule transition
+    /// using persisted ownership so manual pauses, disabled/skipped jobs, user Stop All,
+    /// and stopmarks always take precedence. Never initializes torrent networking.
+    pub async fn apply_schedule_http(
+        &self,
+        tr: &ScheduleTransition,
+        baseline_http_bps: u64,
+        st: &mut SchedulerState,
+    ) -> Result<bool, String> {
+        use super::{QueueAction, QueueMode};
+        let ScheduleTransition::Apply {
+            pause_http,
+            resume_scheduled_pause,
+            http_cap,
+            revert_http_cap,
+            ..
+        } = tr
+        else {
+            return Ok(false);
+        };
+        if *pause_http {
+            // Never downgrade a user Stopped gate or claim ownership of a manual pause.
+            if self.queue_mode() == QueueMode::Running
+                && self.control_queue(QueueAction::Pause, None).await.is_ok()
+            {
+                st.applied_pause = true;
+            }
+        } else if *resume_scheduled_pause {
+            if self.queue_mode() == QueueMode::Paused && st.applied_pause {
+                let _ = self.control_queue(QueueAction::Resume, None).await;
+            }
+            st.applied_pause = false;
+        }
+        if let Some(bps) = *http_cap {
+            if self.set_global_http_limit(bps).is_ok() {
+                st.applied_http_cap = true;
+            }
+        } else if *revert_http_cap {
+            let _ = self.set_global_http_limit(baseline_http_bps);
+            st.applied_http_cap = false;
+        }
+        Ok(true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

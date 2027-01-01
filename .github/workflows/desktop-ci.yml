@@ -100,7 +100,17 @@ jobs:
             archives::tests::history_readonly_state_dir_surfaces_persist_error \
             archives::tests::interrupted_promotion_into_existing_folder_rolls_back_and_preserves_unrelated \
             archives::tests::stale_staging_ownership_retained_for_review_and_symlink_safe \
-            archives::tests::multipart_manifest_validation_bounds_and_dedup; do
+            archives::tests::multipart_manifest_validation_bounds_and_dedup \
+            tests::desktop_queue_gate \
+            tests::replacement_keeps_original_and_rejects_same_length_different_bytes \
+            tests::queue_controls_preserve_large_manual_histories \
+            tests::stopmark_persists_triggers_stopped_and_clears_safely \
+            tests::scheduler_applies_reverts_and_respects_user_stop_across_restart \
+            scheduler::tests::defaults_and_validation \
+            scheduler::tests::midnight_wrap_and_weekday_boundary \
+            scheduler::tests::multi_rule_precedence \
+            scheduler::tests::edge_triggers_preserve_manual_override_and_handle_dst \
+            scheduler::tests::next_transition_reads_cleanly; do
             grep -Fx "test http_dl::driver::desktop::$case ... ok" desktop-native.log
           done
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
