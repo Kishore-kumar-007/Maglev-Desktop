@@ -2148,7 +2148,7 @@ async fn queue_controls_preserve_large_manual_histories() {
 async fn stopmark_persists_triggers_stopped_and_clears_safely() {
     let (root, state, out) = temp_pair("stopmark");
     let data = vec![b'a'; 32 * 1024];
-    let srv = start_server(data.clone(), 8 * 1024, Duration::from_millis(0), false).await;
+    let srv = start_server(data.clone(), 8 * 1024, Duration::from_millis(40), false).await;
     let limits = ConcurrencyLimits {
         max_active: 1,
         default_connections: 1,
@@ -2217,6 +2217,12 @@ async fn stopmark_persists_triggers_stopped_and_clears_safely() {
         .unwrap();
     db.set_stopmark(Some(first.clone())).unwrap();
     db.start(&first).unwrap();
+    // Ensure `first` actually holds slot 1 before queueing `second` so probes cannot race.
+    wait_until(Duration::from_secs(5), || {
+        db.tick().unwrap();
+        db.info(&first).unwrap().state == "downloading"
+    })
+    .await;
     db.start(&queued).unwrap();
     wait_until(Duration::from_secs(10), || {
         db.tick().unwrap();
