@@ -499,6 +499,30 @@ export function torrentSelection(
   return files.reduce((n, f) => n + (selected.has(f.index) ? f.length : 0), 0);
 }
 
+/** Compares selected torrent payload size against destination free space without treating unknown as zero. */
+export function torrentSpaceStatus(
+  selectedBytes: number,
+  availableBytes: number | null,
+): { level: "unknown" | "empty" | "ok" | "tight" | "insufficient"; text: string } {
+  if (selectedBytes <= 0) {
+    return { level: "empty", text: "No files selected" };
+  }
+  if (availableBytes == null) {
+    return { level: "unknown", text: "Free space unknown" };
+  }
+  if (selectedBytes > availableBytes) {
+    return {
+      level: "insufficient",
+      text: `Exceeds available space by ${bytes(selectedBytes - availableBytes)}`,
+    };
+  }
+  const left = availableBytes - selectedBytes;
+  if (left < 200_000_000) {
+    return { level: "tight", text: `Low headroom: ${bytes(left)} left` };
+  }
+  return { level: "ok", text: `${bytes(left)} free after selection` };
+}
+
 export function fileExt(path: string): string {
   const name = path.split(/[\\/]/).pop() ?? "";
   const dot = name.lastIndexOf(".");

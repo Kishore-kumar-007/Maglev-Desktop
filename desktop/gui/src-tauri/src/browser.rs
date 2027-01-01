@@ -14,6 +14,10 @@ pub mod filters;
 #[path = "browser_sites.rs"]
 pub mod sites;
 
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[path = "browser_discovery.rs"]
+pub mod discovery;
+
 #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 #[path = "browser_provenance.rs"]
 pub mod provenance;

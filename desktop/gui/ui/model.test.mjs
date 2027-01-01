@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   torrentSource,
   torrentSelection,
+  torrentSpaceStatus,
   torrentExtensions,
   filterTorrentFiles,
   invertTorrentSelection,
@@ -180,4 +181,13 @@ test("disabled rows need enable before explicit admission", () => {
   assert.ok(can("enable",job));
   assert.ok(can("skip",{state:"queued"}));
   assert.ok(can("pause",{state:"paused", paused_by:"desktop_queue"}));
+});
+
+test("torrent space comparison distinguishes unknown, empty, tight, and insufficient", () => {
+  assert.equal(torrentSpaceStatus(0, 1000).level, "empty");
+  assert.equal(torrentSpaceStatus(500, null).level, "unknown");
+  assert.equal(torrentSpaceStatus(500, 1000).level, "tight");
+  assert.equal(torrentSpaceStatus(500, 500_000_000).level, "ok");
+  assert.equal(torrentSpaceStatus(2000, 1000).level, "insufficient");
+  assert.match(torrentSpaceStatus(2000, 1000).text, /Exceeds/);
 });

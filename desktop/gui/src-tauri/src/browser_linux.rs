@@ -2,13 +2,17 @@
 mod sites;
 use tauri::Manager;
 // Remote pages are raw GTK widgets. Never attach Wry, Tauri scripts or a message handler.
+use super::discovery::{format_size, ResourceFilter, ResourceKind, ResourceSort, ResourceStore};
 use super::filters::{
     compile_rules,
     native::{compile_async, remove_from, CompiledFilter},
 };
 use super::input::{classify_input, url_has_sensitive_query, InputAction, SearchEngine};
 use super::{classify_response, review_banner_text, sanitize_title, web, ResponseAction};
-use gtk::{prelude::*, Button, EventBox, Image, Label, Notebook, Orientation::*, Spinner, Window};
+use gtk::{
+    prelude::*, Button, CheckButton, ComboBoxText, EventBox, Image, Label, Notebook,
+    Orientation::*, Popover, ScrolledWindow, Spinner, Window,
+};
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
@@ -622,6 +626,317 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
         }
     });
 
+    // Bounded tab-local resource discovery (opaque IDs only in trusted GTK chrome).
+    let discovered = Rc::new(RefCell::new(ResourceStore::new()));
+    let req_seq = Rc::new(Cell::new(0u64));
+    let files_btn = Button::with_label("Files");
+    files_btn.set_tooltip_text(Some("Discovered downloadable resources on this tab (no auto-downloads or probing)"));
+    bar.pack_start(&files_btn, false, false, 0);
+
+    let files_pop = Popover::new(Some(&files_btn));
+    files_pop.set_modal(true);
+    let pop_root = gtk::Box::new(Vertical, 4);
+    pop_root.set_margin_top(6);
+    pop_root.set_margin_bottom(6);
+    pop_root.set_margin_start(6);
+    pop_root.set_margin_end(6);
+    pop_root.set_size_request(460, 290);
+
+    let filter_row = gtk::Box::new(Horizontal, 4);
+    let kind_cb = ComboBoxText::new();
+    for (id, label) in [
+        ("all", "All types"),
+        ("media", "Media"),
+        ("manifest", "Streams"),
+        ("archive", "Archives"),
+        ("document", "Documents"),
+        ("torrent", "Torrents"),
+        ("file", "Files"),
+    ] {
+        kind_cb.append(Some(id), label);
+    }
+    kind_cb.set_active_id(Some("all"));
+    let ext_cb = ComboBoxText::new();
+    ext_cb.append(Some(""), "All ext");
+    ext_cb.set_active_id(Some(""));
+    let sort_cb = ComboBoxText::new();
+    sort_cb.append(Some("newest"), "Newest");
+    sort_cb.append(Some("name"), "Name");
+    sort_cb.append(Some("size"), "Size");
+    sort_cb.append(Some("kind"), "Type");
+    sort_cb.set_active_id(Some("newest"));
+    let hide_small = CheckButton::with_label("Hide <100 kB");
+    hide_small.set_tooltip_text(Some("Hides known files under 100 kB. Unknown sizes stay visible."));
+    filter_row.pack_start(&kind_cb, false, false, 0);
+    filter_row.pack_start(&ext_cb, false, false, 0);
+    filter_row.pack_start(&sort_cb, false, false, 0);
+    filter_row.pack_start(&hide_small, false, false, 0);
+
+    let action_row = gtk::Box::new(Horizontal, 4);
+    let files_summary = Label::new(Some("0 observed · URLs kept in memory only"));
+    files_summary.set_xalign(0.0);
+    files_summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let scan_btn = Button::with_label("Refresh");
+    scan_btn.set_tooltip_text(Some("Refresh current observations without replaying network traffic"));
+    let clear_btn = Button::with_label("Clear");
+    action_row.pack_start(&files_summary, true, true, 0);
+    action_row.pack_start(&scan_btn, false, false, 0);
+    action_row.pack_start(&clear_btn, false, false, 0);
+
+    let list_box = gtk::Box::new(Vertical, 2);
+    let scroller = ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.add(&list_box);
+
+    pop_root.pack_start(&filter_row, false, false, 0);
+    pop_root.pack_start(&action_row, false, false, 0);
+    pop_root.pack_start(&scroller, true, true, 0);
+    pop_root.show_all();
+    files_pop.add(&pop_root);
+
+    let disc_render = discovered.clone();
+    let fb_render = files_btn.downgrade();
+    let lb_render = list_box.downgrade();
+    let sum_render = files_summary.downgrade();
+    let kind_r = kind_cb.downgrade();
+    let ext_r = ext_cb.downgrade();
+    let sort_r = sort_cb.downgrade();
+    let small_r = hide_small.downgrade();
+    let offer_file = offer.clone();
+    let pop_close = files_pop.downgrade();
+    let status_file = status.clone();
+    let ext_syncing = Rc::new(Cell::new(false));
+    let sync_flag = ext_syncing.clone();
+    let render_files: Rc<dyn Fn()> = Rc::new(move || {
+        let store = disc_render.borrow();
+        let total = store.count();
+        if let Some(fb) = fb_render.upgrade() {
+            if total == 0 {
+                fb.set_label("Files");
+            } else {
+                fb.set_label(&format!("Files ({total})"));
+            }
+        }
+        let Some(lb) = lb_render.upgrade() else {
+            return;
+        };
+        if let (Some(ecb), false) = (ext_r.upgrade(), sync_flag.get()) {
+            let prev = ecb.active_id().map(|g| g.to_string()).unwrap_or_default();
+            sync_flag.set(true);
+            ecb.remove_all();
+            ecb.append(Some(""), "All ext");
+            for x in store.extensions() {
+                ecb.append(Some(&x), &format!(".{x}"));
+            }
+            if !ecb.set_active_id(Some(prev.as_str())) {
+                ecb.set_active_id(Some(""));
+            }
+            sync_flag.set(false);
+        }
+        let kind = kind_r.upgrade().and_then(|c| c.active_id()).and_then(|id| {
+            match id.as_str() {
+                "media" => Some(ResourceKind::Media),
+                "manifest" => Some(ResourceKind::Manifest),
+                "archive" => Some(ResourceKind::Archive),
+                "document" => Some(ResourceKind::Document),
+                "torrent" => Some(ResourceKind::Torrent),
+                "file" => Some(ResourceKind::File),
+                _ => None,
+            }
+        });
+        let ext = ext_r
+            .upgrade()
+            .and_then(|c| c.active_id())
+            .map(|g| g.to_string())
+            .filter(|s| !s.is_empty());
+        let sort = sort_r.upgrade().and_then(|c| c.active_id()).map(|id| match id.as_str() {
+            "name" => ResourceSort::Name,
+            "size" => ResourceSort::SizeDesc,
+            "kind" => ResourceSort::Kind,
+            _ => ResourceSort::Newest,
+        });
+        let filter = ResourceFilter {
+            kind,
+            ext,
+            hide_small: small_r.upgrade().is_some_and(|c| c.is_active()),
+            sort,
+        };
+        let items = store.views(&filter);
+        for child in lb.children() {
+            lb.remove(&child);
+        }
+        if let Some(sum) = sum_render.upgrade() {
+            sum.set_text(&format!(
+                "{} shown / {} observed · {} kB in memory",
+                items.len(),
+                total,
+                (store.retained_bytes() + 999) / 1000
+            ));
+        }
+        if items.is_empty() {
+            let empty = Label::new(Some(if total == 0 {
+                "No downloadable resources observed on this tab."
+            } else {
+                "No resources match the current filter."
+            }));
+            empty.set_margin_top(12);
+            lb.pack_start(&empty, false, false, 0);
+        } else {
+            for it in items.into_iter().take(150) {
+                let row = gtk::Box::new(Horizontal, 6);
+                let name = Label::new(Some(&it.name));
+                name.set_xalign(0.0);
+                name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                name.set_tooltip_text(Some(&format!("{} · {}", it.name, it.host)));
+                let meta = Label::new(Some(&format!(
+                    "{} · {} · {}",
+                    it.kind.label(),
+                    it.host,
+                    format_size(it.size)
+                )));
+                meta.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                let rev = Button::with_label("Review");
+                rev.set_tooltip_text(Some("Send URL only (no cookies) to Maglev review banner"));
+                let d_click = disc_render.clone();
+                let o_click = offer_file.clone();
+                let p_click = pop_close.clone();
+                let s_click = status_file.clone();
+                let oid = it.id;
+                rev.connect_clicked(move |_| {
+                    if let Some(url) = d_click.borrow().resolve_url(oid) {
+                        o_click(url);
+                        if let Some(p) = p_click.upgrade() {
+                            p.popdown();
+                        }
+                    } else {
+                        s_click.set_text("Resource no longer available; refresh page");
+                    }
+                });
+                row.pack_start(&name, true, true, 0);
+                row.pack_start(&meta, false, false, 0);
+                row.pack_start(&rev, false, false, 0);
+                lb.pack_start(&row, false, false, 0);
+            }
+        }
+        lb.show_all();
+    });
+
+    let pop_toggle = files_pop.downgrade();
+    let rf_btn = render_files.clone();
+    files_btn.connect_clicked(move |_| {
+        rf_btn();
+        if let Some(p) = pop_toggle.upgrade() {
+            p.popup();
+        }
+    });
+    let rf_k = render_files.clone();
+    kind_cb.connect_changed(move |_| rf_k());
+    let rf_e = render_files.clone();
+    let sync_e = ext_syncing;
+    ext_cb.connect_changed(move |_| {
+        if !sync_e.get() {
+            rf_e();
+        }
+    });
+    let rf_s = render_files.clone();
+    sort_cb.connect_changed(move |_| rf_s());
+    let rf_h = render_files.clone();
+    hide_small.connect_toggled(move |_| rf_h());
+    let rf_ref = render_files.clone();
+    scan_btn.connect_clicked(move |_| rf_ref());
+    let d_clr = discovered.clone();
+    let rf_clr = render_files.clone();
+    clear_btn.connect_clicked(move |_| {
+        d_clr.borrow_mut().reset_navigation();
+        rf_clr();
+    });
+
+    // Attach native WebKit resource observers BEFORE navigation.
+    let d_res = discovered.clone();
+    let seq_res = req_seq;
+    let rf_res = render_files.clone();
+    let fb_count = files_btn.downgrade();
+    view.connect_resource_load_started(move |_, resource, request| {
+        let req_id = seq_res.get().wrapping_add(1).max(1);
+        seq_res.set(req_id);
+        let gen = d_res.borrow().generation();
+        let uri = request.uri().map(|g| g.to_string()).unwrap_or_default();
+        let method = request.http_method().map(|g| g.to_string());
+        d_res
+            .borrow_mut()
+            .on_request_started(gen, req_id, &uri, method.as_deref());
+
+        let d_redir = d_res.clone();
+        resource.connect_sent_request(move |_, req, redirect_resp| {
+            // Only treat as a redirect when WebKit supplies a prior response.
+            if redirect_resp.status_code() == 0 {
+                return;
+            }
+            let next_u = req.uri().map(|g| g.to_string()).unwrap_or_default();
+            let next_m = req.http_method().map(|g| g.to_string());
+            d_redir
+                .borrow_mut()
+                .on_redirect(gen, req_id, &next_u, next_m.as_deref());
+        });
+
+        let d_resp = d_res.clone();
+        let fb_r = fb_count.clone();
+        let rf_r = rf_res.clone();
+        resource.connect_response_notify(move |res| {
+            let Some(resp) = res.response() else {
+                return;
+            };
+            let status_code = resp.status_code();
+            let uri = resp
+                .uri()
+                .or_else(|| res.uri())
+                .map(|g| g.to_string())
+                .unwrap_or_default();
+            let mime = resp.mime_type().map(|g| g.to_string());
+            let headers = resp.http_headers();
+            let disp = headers
+                .as_ref()
+                .and_then(|h| h.one("Content-Disposition"))
+                .map(|g| g.to_string());
+            // Keep unknown Content-Length strictly distinct from 0.
+            let len_hdr = headers
+                .as_ref()
+                .and_then(|h| h.one("Content-Length"))
+                .and_then(|g| g.trim().parse::<u64>().ok());
+            let size = len_hdr.or_else(|| {
+                let raw = resp.content_length();
+                (raw > 0).then_some(raw)
+            });
+            let added = d_resp.borrow_mut().on_response(
+                gen,
+                req_id,
+                &uri,
+                status_code,
+                mime.as_deref(),
+                size,
+                disp.as_deref(),
+            );
+            if added {
+                let count = d_resp.borrow().count();
+                if let Some(fb) = fb_r.upgrade() {
+                    fb.set_label(&format!("Files ({count})"));
+                }
+                if count <= 50 {
+                    rf_r();
+                }
+            }
+        });
+
+        let d_fin = d_res.clone();
+        resource.connect_finished(move |_| {
+            d_fin.borrow_mut().on_request_done(req_id);
+        });
+        let d_fail = d_res.clone();
+        resource.connect_failed(move |_, _| {
+            d_fail.borrow_mut().on_request_done(req_id);
+        });
+    });
+
     let s = status.clone();
     let owner = Rc::downgrade(state);
     view.connect_decide_policy(move |_, d, kind| {
@@ -723,6 +1038,8 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     let f = forward.downgrade();
     let sp = spinner.clone();
     let filter_note = state.clone();
+    let d_nav = discovered.clone();
+    let rf_nav = render_files.clone();
     view.connect_load_changed(move |v, event| {
         if let Some(b) = b.upgrade() {
             b.set_sensitive(v.can_go_back())
@@ -731,6 +1048,8 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
             f.set_sensitive(v.can_go_forward())
         }
         if event == LoadEvent::Started {
+            d_nav.borrow_mut().reset_navigation();
+            rf_nav();
             sp.show();
             sp.start();
             s.set_text("Loading…")
@@ -811,8 +1130,10 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     });
     let st_drop = Rc::downgrade(state);
     let view_drop = view.downgrade();
+    let d_drop = discovered.clone();
     let id = RefCell::new(Some(key));
     page.connect_destroy(move |_| {
+        d_drop.borrow_mut().reset_navigation();
         if let Some(v) = view_drop.upgrade() {
             v.stop_loading();
         }

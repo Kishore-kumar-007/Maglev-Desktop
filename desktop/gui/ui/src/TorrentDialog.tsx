@@ -8,6 +8,7 @@ import {
   pick,
   torrentExtensions,
   torrentSelection,
+  torrentSpaceStatus,
 } from "./model";
 
 export const call = <T = void,>(type: string, args: object = {}) =>
@@ -218,6 +219,11 @@ export function TreeView({
                 type="checkbox"
                 disabled={!update}
                 checked={item.ids.length > 0 && count === item.ids.length}
+                aria-checked={
+                  count > 0 && count < item.ids.length
+                    ? "mixed"
+                    : item.ids.length > 0 && count === item.ids.length
+                }
                 ref={(e) => {
                   if (e) e.indeterminate = count > 0 && count < item.ids.length;
                 }}
@@ -424,9 +430,17 @@ export function TorrentDialog({
                 <span>{bytes(available)} available</span>
               </div>
               <TreeView files={files} chosen={ids} update={select} />
-              <b>
-                {ids.length} selected · {bytes(selected)}
-              </b>
+              {(() => {
+                const sp = torrentSpaceStatus(selected, available);
+                return (
+                  <div className="inline">
+                    <b>
+                      {ids.length} selected · {bytes(selected)}
+                    </b>
+                    <small className={`bt-space-${sp.level}`}>{sp.text}</small>
+                  </div>
+                );
+              })()}
               <small>
                 Shared pieces may transfer additional bytes into .maglev-parts.
                 Starting contacts trackers and peers and can upload pieces.
