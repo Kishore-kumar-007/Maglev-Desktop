@@ -102,6 +102,8 @@ impl Downloads {
             max_active: AtomicU32::new(DEFAULT_MAX_ACTIVE_DOWNLOADS),
             conn_budget: Mutex::new(None),
             start_lock: Mutex::new(()),
+            #[cfg(feature = "desktop-cli")]
+            stopmark_id: Mutex::new(None),
             metered: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
             sort_config: Mutex::new(crate::config::SortByTypeConfig::default()),

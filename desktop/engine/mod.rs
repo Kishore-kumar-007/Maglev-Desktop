@@ -268,6 +268,7 @@ impl Desktop {
         let mode = QueueMode::load(&state)?;
         let stopmark = queue::load_stopmark(&state)?;
         let jobs = Downloads::http_only(handle.clone(), &state, &state, None, mode.tags());
+        *jobs.stopmark_id.lock() = stopmark.clone();
         for rec in jobs.inner.lock().records.values_mut() {
             rec.allowed_anyway = false; // Individual starts during Stop last one session only.
         }

@@ -192,6 +192,13 @@ impl Downloads {
             for (_, _, id) in queued {
                 // Check the slot/budget and take it under one lock, so a probe finishing now can't pass the cap too.
                 let _start = self.start_lock.lock();
+                #[cfg(feature = "desktop-cli")]
+                {
+                    let stop = self.stopmark_id.lock().clone();
+                    if stop.is_some_and(|t| self.state_of(&t) == Some(State::Finished)) {
+                        break;
+                    }
+                }
                 let budget = self.conn_budget();
                 let (can_start, global_full, reserved) = {
                     let inner = self.inner.lock();

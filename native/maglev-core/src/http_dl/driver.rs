@@ -1700,6 +1700,9 @@ pub struct Downloads {
     conn_budget: Mutex<Option<ConnBudget>>,
     /// Held while a download takes a slot, so the cap can't be passed by two starts at once.
     start_lock: Mutex<()>,
+    /// Optional desktop stopmark ID checked atomically in `govern()` before admitting queued work.
+    #[cfg(feature = "desktop-cli")]
+    pub(crate) stopmark_id: Mutex<Option<String>>,
     /// The active network is metered, as the engine last said. Splits bytes only.
     metered: AtomicBool,
     /// When the list was last written; the timing pass writes again once this is older than `TIMING_SAVE_EVERY`.

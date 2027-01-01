@@ -104,6 +104,7 @@ impl Desktop {
             }
         }
         save_stopmark(&self.state, id.as_deref())?;
+        *self.jobs.stopmark_id.lock() = id.clone();
         *self.stopmark.lock() = id;
         self.publish(false);
         Ok(())
@@ -112,6 +113,7 @@ impl Desktop {
     pub(super) fn clear_stopmark_if(&self, id: &str) {
         let matched = self.stopmark.lock().as_deref() == Some(id);
         if matched && save_stopmark(&self.state, None).is_ok() {
+            *self.jobs.stopmark_id.lock() = None;
             *self.stopmark.lock() = None;
         }
     }
@@ -123,6 +125,7 @@ impl Desktop {
         match self.jobs.state_of(&target) {
             None | Some(State::Gone | State::None) => {
                 if save_stopmark(&self.state, None).is_ok() {
+                    *self.jobs.stopmark_id.lock() = None;
                     *self.stopmark.lock() = None;
                 }
             }
@@ -144,6 +147,7 @@ impl Desktop {
                     *self.queue_mode.lock() = QueueMode::Stopped;
                 }
                 if save_stopmark(&self.state, None).is_ok() {
+                    *self.jobs.stopmark_id.lock() = None;
                     *self.stopmark.lock() = None;
                 }
                 self.jobs.govern();
