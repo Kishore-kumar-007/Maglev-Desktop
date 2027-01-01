@@ -43,6 +43,23 @@ class Site(BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.send_header('Cache-Control', 'no-store')
+        if self.path == '/discover':
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(b"""<title>Local discovery</title><script>
+              for (const path of ['a.zip?q=one','a.zip?q=two','b.pdf','ignored.m4s'])
+                fetch('/discovery/'+path);
+              fetch('/discovery/private.zip',{method:'POST'});
+            </script>""")
+            return
+        if self.path.startswith('/discovery/'):
+            payload = b'fixture' * 2048
+            self.send_header('Content-Type', 'application/pdf' if self.path.endswith('.pdf') else 'application/octet-stream')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            if self.command == 'GET':
+                self.wfile.write(payload)
+            return
         if self.path == '/sample':
             self.send_header('Content-Disposition', 'attachment; filename=sample.bin')
             self.send_header('Content-Type', 'application/octet-stream')

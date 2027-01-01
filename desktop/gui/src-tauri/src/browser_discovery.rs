@@ -48,6 +48,8 @@ pub struct ResourceFilter {
     pub kind: Option<ResourceKind>,
     pub ext: Option<String>,
     pub hide_small: bool,
+    pub minimum: Option<u64>,
+    pub search: String,
     pub sort: Option<ResourceSort>,
 }
 
@@ -336,6 +338,15 @@ impl ResourceStore {
             .map(|e| e.url.clone())
     }
 
+    pub fn remove(&mut self, id: u64) {
+        if let Some(i) = self.entries.iter().position(|e| e.id == id) {
+            if let Some(e) = self.entries.remove(i) {
+                self.by_url.remove(&e.url);
+                self.retained_bytes -= e.retained_bytes;
+            }
+        }
+    }
+
     pub fn extensions(&self) -> Vec<String> {
         let mut set: Vec<String> = self
             .entries
@@ -364,7 +375,13 @@ impl ResourceStore {
                     }
                 }
                 // Unknown size stays visible even when hiding small files.
-                if filter.hide_small && e.size.is_some_and(|n| n < SMALL_FILE_THRESHOLD) {
+                if !filter.search.is_empty()
+                    && !e.host.contains(&filter.search)
+                    && !e.name.to_lowercase().contains(&filter.search)
+                {
+                    return false;
+                }
+                if filter.hide_small && e.size.is_some_and(|n| n < filter.minimum.unwrap_or(SMALL_FILE_THRESHOLD)) {
                     return false;
                 }
                 true

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run from repository root. Only send input to a fresh isolated X server.
-# Modes: http (default), --torrent, --blocking
+# Modes: http (default), --torrent, --blocking, --discovery
 set -eu
 MODE="${1:-http}"
 exec xvfb-run -a -s "-screen 0 1366x768x24 -nolisten tcp" dbus-run-session -- bash -seu -- "$(dirname "$0")" "$MODE" <<'ISOLATED'
@@ -70,6 +70,40 @@ start_app(){
 }
 
 : >"$D/metrics"
+
+if [[ $mode == --discovery ]]; then
+  start_app
+  click 433 48
+  browser=$(wait_win 'Maglev Desktop .* Browser')
+  xdotool windowmove "$browser" 0 0 windowsize "$browser" 1280 690 windowfocus "$browser"
+  xdotool key ctrl+l
+  xdotool type --delay 10 "http://127.0.0.1:$PORT/discover"
+  xdotool key Return
+  wait_req 'GET /discovery/b.pdf '
+  wait_req 'POST /discovery/private.zip '
+  click 1231 89
+  shot discovered
+  ! grep -q 'HEAD /discovery/' "$D/requests"
+  click 657 321
+  click 866 185
+  wait_req 'HEAD /discovery/'
+  shot info
+  click 697 183
+  shot selected
+  click 1005 183
+  wait_req 'HEAD /discovery/a.zip'
+  wait_req 'HEAD /discovery/b.pdf'
+  shot staged
+  python3 - "$MAGLEV_STATE_DIR/linkgrabber.json" <<'PYTEST'
+import json,sys,urllib.parse
+items=json.load(open(sys.argv[1]))['items']
+assert len(items)==3
+assert {urllib.parse.urlsplit(i['url']).query for i in items}=={'','q=one','q=two'}
+assert all(i['url'].split('?')[0].endswith(('.zip','.pdf')) for i in items)
+PYTEST
+  echo DISCOVERY_SMOKE_OK
+  exit 0
+fi
 
 if [[ $mode == --blocking ]]; then
   # Phase A: content blocking ON with custom rule /blocked-ad.js.

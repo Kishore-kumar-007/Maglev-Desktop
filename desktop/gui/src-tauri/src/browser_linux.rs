@@ -640,7 +640,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     pop_root.set_margin_bottom(6);
     pop_root.set_margin_start(6);
     pop_root.set_margin_end(6);
-    pop_root.set_size_request(460, 290);
+    pop_root.set_size_request(600, 340);
 
     let filter_row = gtk::Box::new(Horizontal, 4);
     let kind_cb = ComboBoxText::new();
@@ -665,8 +665,8 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     sort_cb.append(Some("size"), "Size");
     sort_cb.append(Some("kind"), "Type");
     sort_cb.set_active_id(Some("newest"));
-    let hide_small = CheckButton::with_label("Hide <100 kB");
-    hide_small.set_tooltip_text(Some("Hides known files under 100 kB. Unknown sizes stay visible."));
+    let hide_small = CheckButton::with_label("Hide below (kB)");
+    hide_small.set_tooltip_text(Some("Hides known sizes below the chosen threshold. Unknown sizes stay visible."));
     filter_row.pack_start(&kind_cb, false, false, 0);
     filter_row.pack_start(&ext_cb, false, false, 0);
     filter_row.pack_start(&sort_cb, false, false, 0);
@@ -676,13 +676,80 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     let files_summary = Label::new(Some("0 observed · URLs kept in memory only"));
     files_summary.set_xalign(0.0);
     files_summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    let scan_btn = Button::with_label("Refresh");
+    let scan_btn = Button::with_label("Redraw");
     scan_btn.set_tooltip_text(Some("Refresh current observations without replaying network traffic"));
     let clear_btn = Button::with_label("Clear");
     action_row.pack_start(&files_summary, true, true, 0);
     action_row.pack_start(&scan_btn, false, false, 0);
     action_row.pack_start(&clear_btn, false, false, 0);
 
+    let search = gtk::SearchEntry::new();
+    search.set_placeholder_text(Some("Filter filename or host"));
+    let minimum = gtk::SpinButton::with_range(1., 1_000_000., 10.);
+    minimum.set_value(100.);
+    minimum.set_tooltip_text(Some("Minimum size in decimal kB when hiding small files"));
+    filter_row.pack_start(&minimum, false, false, 0);
+    let tools = gtk::Box::new(Horizontal, 4);
+    let select = Button::with_label("All shown");
+    let none = Button::with_label("None");
+    let inspect = Button::with_label("Get Info");
+    let stage = Button::with_label("Send to LinkGrabber");
+    stage.set_tooltip_text(Some("Stage selected links and check availability. Review downloads and packages in LinkGrabber."));
+    let remove = Button::with_label("Dismiss");
+    remove.set_tooltip_text(Some("Forget selected observations only"));
+    for b in [&select, &none, &inspect, &stage, &remove] {
+        tools.pack_start(b, false, false, 0);
+    }
+    let feedback = Label::new(None);
+    feedback.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    feedback.set_xalign(0.);
+    let selected = Rc::new(RefCell::new(std::collections::HashSet::<u64>::new()));
+    let visible = Rc::new(RefCell::new(Vec::<super::discovery::ResourceView>::new()));
+    let in_flight = Rc::new(RefCell::new(None::<tokio::task::AbortHandle>));
+    let cancel_info = {
+        let job = in_flight.clone();
+        let btn = inspect.downgrade();
+        let msg = feedback.downgrade();
+        Rc::new(move || {
+            if let Some(task) = job.borrow_mut().take() {
+                task.abort();
+            }
+            if let Some(b) = btn.upgrade() { b.set_label("Get Info"); }
+            if let Some(m) = msg.upgrade() { m.set_text(""); }
+        })
+    };
+    let summarize = {
+        let ids = selected.clone();
+        let rows = visible.clone();
+        let label = files_summary.downgrade();
+        let buttons = (stage.downgrade(), inspect.downgrade(), remove.downgrade());
+        Rc::new(move || {
+            let rows = rows.borrow();
+            let ids = ids.borrow();
+            let mut bytes = 0u128;
+            let mut unknown = 0;
+            let mut eligible = 0;
+            for r in rows.iter().filter(|r| ids.contains(&r.id)) {
+                if let Some(n) = r.size { bytes += n as u128; } else { unknown += 1; }
+                if !matches!(r.kind, ResourceKind::Manifest | ResourceKind::Torrent) { eligible += 1; }
+            }
+            if let Some(b) = buttons.0.upgrade() { b.set_sensitive(eligible > 0); }
+            if let Some(b) = buttons.1.upgrade() { b.set_sensitive(ids.len() == 1 && eligible == 1); }
+            if let Some(b) = buttons.2.upgrade() { b.set_sensitive(!ids.is_empty()); }
+            if let Some(l) = label.upgrade() {
+                l.set_text(&format!("{} shown · {} selected · {bytes} B + {unknown} unknown", rows.len(), ids.len()));
+            }
+        })
+    };
+    pop_root.pack_start(&search, false, false, 0);
+    pop_root.pack_start(&tools, false, false, 0);
+    pop_root.pack_start(&feedback, false, false, 0);
+    let search_r = search.downgrade();
+    let minimum_r = minimum.downgrade();
+    let rows_r = visible.clone();
+    let ids_r = selected.clone();
+    let summary_r = summarize.clone();
+    let cancel_r = cancel_info.clone();
     let list_box = gtk::Box::new(Vertical, 2);
     let scroller = ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -697,7 +764,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     let disc_render = discovered.clone();
     let fb_render = files_btn.downgrade();
     let lb_render = list_box.downgrade();
-    let sum_render = files_summary.downgrade();
+
     let kind_r = kind_cb.downgrade();
     let ext_r = ext_cb.downgrade();
     let sort_r = sort_cb.downgrade();
@@ -710,6 +777,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     let render_files: Rc<dyn Fn()> = Rc::new(move || {
         let store = disc_render.borrow();
         let total = store.count();
+        if let Some(fb) = fb_render.upgrade() { fb.set_tooltip_text(Some(&format!("{} bytes of discovery metadata", store.retained_bytes()))); }
         if let Some(fb) = fb_render.upgrade() {
             if total == 0 {
                 fb.set_label("Files");
@@ -758,6 +826,8 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
         let filter = ResourceFilter {
             kind,
             ext,
+            search: search_r.upgrade().map(|e| e.text().trim().to_lowercase()).unwrap_or_default(),
+            minimum: minimum_r.upgrade().map(|v| v.value_as_int() as u64 * 1000),
             hide_small: small_r.upgrade().is_some_and(|c| c.is_active()),
             sort,
         };
@@ -765,14 +835,10 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
         for child in lb.children() {
             lb.remove(&child);
         }
-        if let Some(sum) = sum_render.upgrade() {
-            sum.set_text(&format!(
-                "{} shown / {} observed · {} kB in memory",
-                items.len(),
-                total,
-                (store.retained_bytes() + 999) / 1000
-            ));
-        }
+        let shown: std::collections::HashSet<_> = items.iter().map(|r| r.id).collect();
+        ids_r.borrow_mut().retain(|id| shown.contains(id));
+        *rows_r.borrow_mut() = items.clone();
+        summary_r();
         if items.is_empty() {
             let empty = Label::new(Some(if total == 0 {
                 "No downloadable resources observed on this tab."
@@ -782,8 +848,20 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
             empty.set_margin_top(12);
             lb.pack_start(&empty, false, false, 0);
         } else {
-            for it in items.into_iter().take(150) {
+            for it in items {
                 let row = gtk::Box::new(Horizontal, 6);
+                let check = CheckButton::new();
+                check.set_active(ids_r.borrow().contains(&it.id));
+                let ids = ids_r.clone();
+                let update = summary_r.clone();
+                let cancel = cancel_r.clone();
+                let key = it.id;
+                check.connect_toggled(move |b| {
+                    cancel();
+                    if b.is_active() { ids.borrow_mut().insert(key); } else { ids.borrow_mut().remove(&key); }
+                    update();
+                });
+                row.pack_start(&check, false, false, 0);
                 let name = Label::new(Some(&it.name));
                 name.set_xalign(0.0);
                 name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
@@ -794,6 +872,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
                     it.host,
                     format_size(it.size)
                 )));
+                meta.set_max_width_chars(32);
                 meta.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 let rev = Button::with_label("Review");
                 rev.set_tooltip_text(Some("Send URL only (no cookies) to Maglev review banner"));
@@ -821,6 +900,94 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
         lb.show_all();
     });
 
+    for (button, all, dismiss) in [(&select,true,false),(&none,false,false),(&remove,false,true)] {
+        let rows = visible.clone();
+        let ids = selected.clone();
+        let store = discovered.clone();
+        let render = render_files.clone();
+        let cancel = cancel_info.clone();
+        button.connect_clicked(move |_| {
+            cancel();
+            if dismiss {
+                for id in ids.borrow().iter() { store.borrow_mut().remove(*id); }
+            }
+            ids.borrow_mut().clear();
+            if all { ids.borrow_mut().extend(rows.borrow().iter().map(|r| r.id)); }
+            render();
+        });
+    }
+    let redraw = render_files.clone();
+    search.connect_search_changed(move |_| redraw());
+    let redraw = render_files.clone();
+    minimum.connect_value_changed(move |_| redraw());
+    for (button, info) in [(&stage,false),(&inspect,true)] {
+        let host = state.host.clone();
+        let store = discovered.clone();
+        let rows = visible.clone();
+        let ids = selected.clone();
+        let msg = feedback.downgrade();
+        let cancel = cancel_info.clone();
+        let running = in_flight.clone();
+        let summarize = summarize.clone();
+        button.connect_clicked(move |button| {
+            let Some(label) = msg.upgrade() else { return; };
+            let pending = running.borrow().is_some();
+            cancel();
+            if info && pending { label.set_text("Inspection cancelled"); return; }
+            let links: Vec<_> = rows.borrow().iter()
+                .filter(|row| ids.borrow().contains(&row.id))
+                .filter(|row| !matches!(row.kind, ResourceKind::Manifest | ResourceKind::Torrent))
+                .filter_map(|row| store.borrow().resolve_url(row.id)).collect();
+            let skipped = ids.borrow().len() - links.len();
+            if links.is_empty() || (info && links.len()!=1) { return; }
+            let app = host.clone();
+            let task = tauri::async_runtime::spawn(async move {
+                let h = app.state::<crate::Host>();
+                let guard = h.session.lock().await;
+                let Some(session) = guard.as_ref() else { return "Session closed".to_string(); };
+                if info {
+                    let grab = session.grabber.clone();
+                    drop(guard);
+                    return grab.inspect_resource(&links[0]).await.unwrap_or_else(|_| "Unable to verify".into());
+                }
+                let existing = session.engine.existing_urls();
+                let mut dup = 0;
+                let fresh: Vec<_> = links.into_iter().filter(|url| {
+                    if existing.contains(url) { dup+=1; false } else { true }
+                }).collect();
+                match session.grabber.add_links(&fresh.join("\n"), None, session.settings.prefs.folder.clone().into(), &existing) {
+                    Ok(r) => format!("{} staged · {} duplicates · {} need review", r.added_ids.len(), dup+r.duplicate_staging, skipped+r.rejected.len()),
+                    Err(_) => "Could not stage links. Check LinkGrabber.".into(),
+                }
+            });
+            if info {
+                button.set_label("Cancel");
+                label.set_text("Checking…");
+            } else {
+                label.set_text("Staging…");
+                button.set_sensitive(false);
+            }
+            let abort = task.inner().abort_handle();
+            let task_id = abort.id();
+            *running.borrow_mut() = Some(abort);
+            let current = running.clone();
+            let btn = button.downgrade();
+            let msg = msg.clone();
+            let refresh = summarize.clone();
+            glib::MainContext::default().spawn_local(async move {
+                let result = task.await;
+                if !current.borrow().as_ref().is_some_and(|a| a.id()==task_id) { return; }
+                current.borrow_mut().take();
+                if info { if let Some(b) = btn.upgrade() { b.set_label("Get Info"); } }
+                if let Some(m) = msg.upgrade() {
+                    let text = result.unwrap_or_else(|_| "Operation interrupted".into());
+                    m.set_text(&text);
+                    m.set_tooltip_text(Some(&text));
+                }
+                refresh();
+            });
+        });
+    }
     let pop_toggle = files_pop.downgrade();
     let rf_btn = render_files.clone();
     files_btn.connect_clicked(move |_| {
@@ -844,9 +1011,11 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     hide_small.connect_toggled(move |_| rf_h());
     let rf_ref = render_files.clone();
     scan_btn.connect_clicked(move |_| rf_ref());
+    let cancel_clr = cancel_info.clone();
     let d_clr = discovered.clone();
     let rf_clr = render_files.clone();
     clear_btn.connect_clicked(move |_| {
+        cancel_clr();
         d_clr.borrow_mut().reset_navigation();
         rf_clr();
     });
@@ -867,16 +1036,19 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
             .on_request_started(gen, req_id, &uri, method.as_deref());
 
         let d_redir = d_res.clone();
-        resource.connect_sent_request(move |_, req, redirect_resp| {
-            // Only treat as a redirect when WebKit supplies a prior response.
-            if redirect_resp.status_code() == 0 {
-                return;
-            }
-            let next_u = req.uri().map(|g| g.to_string()).unwrap_or_default();
-            let next_m = req.http_method().map(|g| g.to_string());
-            d_redir
-                .borrow_mut()
-                .on_redirect(gen, req_id, &next_u, next_m.as_deref());
+        // WebKit sends NULL for the initial response. The generated 3.1.0
+        // trampoline assumes a non-null URIResponse and aborts debug builds.
+        resource.connect_local("sent-request", false, move |args| {
+            let Some(response) = args.get(2).and_then(|v| v.get::<Option<URIResponse>>().ok()) else {
+                d_redir.borrow_mut().on_request_done(req_id);
+                return None;
+            };
+            response?;
+            let req = args.get(1)?.get::<URIRequest>().ok()?;
+            let next_u = req.uri().unwrap_or_default();
+            let next_m = req.http_method();
+            d_redir.borrow_mut().on_redirect(gen, req_id, &next_u, next_m.as_deref());
+            None
         });
 
         let d_resp = d_res.clone();
@@ -1038,6 +1210,7 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     let f = forward.downgrade();
     let sp = spinner.clone();
     let filter_note = state.clone();
+    let cancel_nav = cancel_info.clone();
     let d_nav = discovered.clone();
     let rf_nav = render_files.clone();
     view.connect_load_changed(move |v, event| {
@@ -1048,7 +1221,8 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
             f.set_sensitive(v.can_go_forward())
         }
         if event == LoadEvent::Started {
-            d_nav.borrow_mut().reset_navigation();
+            cancel_nav();
+        d_nav.borrow_mut().reset_navigation();
             rf_nav();
             sp.show();
             sp.start();
@@ -1130,9 +1304,11 @@ fn tab(state: &Rc<BrowserState>, initial_url: Option<&str>) {
     });
     let st_drop = Rc::downgrade(state);
     let view_drop = view.downgrade();
+    let cancel_drop = cancel_info.clone();
     let d_drop = discovered.clone();
     let id = RefCell::new(Some(key));
     page.connect_destroy(move |_| {
+        cancel_drop();
         d_drop.borrow_mut().reset_navigation();
         if let Some(v) = view_drop.upgrade() {
             v.stop_loading();
