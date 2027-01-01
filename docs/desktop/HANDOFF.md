@@ -1,3 +1,18 @@
+# desktop-dev · MD-080..083 verified · writer released
+
+Resumed from Codex at `ae129d680` (`origin/desktop-dev` at `533691b5267266e47cc3e7f0bde984b864dc73d0`). No new pushes, tags, releases, or PRs performed. Windows browsing remains disabled by default; R1/R2/R2B untouched.
+
+Completed and verified:
+- **MD-080 (`D-010` hosted verified):** `533691b52` passed **both** `Desktop Rust` [`53172575562`](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/53172575562) (Linux `1,275/1,275` core, `1,336/1,336` `desktop-cli`; Windows Server 2025 MSVC `1,260/1,260` core, `1,320/1,320` `desktop-cli`, incl. both `D-010` stopmark tests, `concurrent_queue_advancement_collisions_and_events`, scheduler, EventHub, archives, linkgrabber, and torrents) and `Desktop GUI` [`53172575415`](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/53172575415) (both OSes, `model.test.mjs` `13/13`, WebView2 probe `status: passed`, `profile_remaining: false`, all 5 `SHA256SUMS` manifests `OK`).
+- **MD-081 (Browser `Files` discovery & `Get Info`):** Verified release `scripts/desktop/browser/smoke.sh --discovery` (`DISCOVERY_SMOKE_OK`, screenshots inspected at `1366×768` & `960×600`).
+- **MD-082 (`e8ddf478d`, opt-in system tray):** Reviewed & refined Codex's `tray.rs` (`md.quit` reset on close error, decimal SI speed formatting, `tray-smoke.sh` cleanup, `rustfmt`); verified `TRAY_SMOKE_OK` on both debug and release builds.
+- **MD-083 (`01c998312`, opt-in Linux DBus notifications):** Zero new crates (`gtk::gio`, `NO_AUTO_START`), defaults OFF, quiet mode, batch grouping, dedup cooldown, zero startup history replay, filename-only sanitization; `notify::` + `browser::` `26/26`, release `NOTIFY_SMOKE_OK`.
+- **Full local regression at `01c998312` (`-j 2`, offline/locked):** `check.sh` (core `1,275/1,275`, `desktop-cli` `1,337/1,337`), JNI `cargo check` exit `0`, CLI `5/5`, `model.test.mjs` `13/13`, `tsc && vite build`, release `maglev-desktop` (`44,193,920` B) passed **all 8 smoke modes** (`tray`, `notify`, `browser` HTTP/blocking/torrent/discovery, `queue`, `archive` `202` files/`108 ms`), `test-backup.py` `1/1`, `test-package-windows-qa.py` `2/2`, `WINDOWS-DEVELOPMENT.md` privacy check clean.
+
+Open: `D-004`, `D-005` (`250.5 MiB` idle / `300.3 MiB` browser+torrent release PSS), `D-006`, `D-008`, `D-009` (`D-010` is hosted verified). Physical Windows 10 testing remains deferred.
+
+Next: inspect `git log -1` and `maglev.backupDir` for the latest `checkpoint-<short-sha>`; when ready for the next authorized push, verify `e8ddf478d` (`tray-icon`) and `01c998312` (`notify.rs`) on hosted Windows MSVC (`Desktop GUI`), or review `V0.5-READINESS.md` prerelease packaging/licensing items.
+
 # MD-082 · Codex writing desktop-dev · opt-in native tray. Check builds and unavailable-host fallback.
 
 # MD-081 · Codex writing desktop-dev · Files selection, guarded inspection and review staging. Verify loopback and GTK build.

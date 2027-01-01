@@ -1,5 +1,12 @@
 # Desktop changelog
 
+## Local development · MD-080..083
+
+- **MD-080 (D-010 hosted verified):** `533691b52` passed both `Desktop Rust` (`53172575562`: Linux `1,275/1,275` core, `1,336/1,336` `desktop-cli`; Windows Server 2025 MSVC `1,260/1,260` core, `1,320/1,320` `desktop-cli`) and `Desktop GUI` (`53172575415`: both platforms + WebView2 probe passed, all 5 `SHA256SUMS` manifests verified). Closed `D-010` as hosted verified.
+- **MD-081:** Bounded discovery request/response identity hardening, nullable WebKit `connect_sent_request` fix, category counts, multi-select, guarded `Get Info`, bulk LinkGrabber staging, and compact `960×600` layout verified via `scripts/desktop/browser/smoke.sh --discovery` (`DISCOVERY_SMOKE_OK`).
+- **MD-082 (`e8ddf478d`):** Opt-in native system tray (`tray.rs`, Tauri `tray-icon` feature, `Close`/`Minimize`/`Start hidden` defaults OFF, safe fallback on missing status notifier, single-instance restore, decimal SI speed label, graceful `Quit` releasing `owner.lock` + reset on close error). Verified via isolated `scripts/desktop/tray-smoke.sh` (`TRAY_SMOKE_OK`).
+- **MD-083 (`01c998312`):** Opt-in Linux DBus desktop notifications (`notify.rs`, zero new crates via `gtk::gio`, quiet mode, batch grouping, dedup cooldown, no startup history replay, filename-only sanitization). Verified via `notify::` unit tests and isolated `scripts/desktop/notify-smoke.sh` (`NOTIFY_SMOKE_OK`).
+
 ## Local development · MD-077..079
 
 - **MD-077:** Verified MD-076 scheduler manual `Resume All` override, same-window HTTP cap restoration across restart, and `Stop All` persistence in disposable Xvfb release GUI.
