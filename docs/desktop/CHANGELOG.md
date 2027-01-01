@@ -1,5 +1,11 @@
 # Desktop changelog
 
+## Local development · MD-077..079
+
+- **MD-077:** Verified MD-076 scheduler manual `Resume All` override, same-window HTTP cap restoration across restart, and `Stop All` persistence in disposable Xvfb release GUI.
+- **MD-078:** Added bounded tab-local browser resource discovery (`browser_discovery.rs`, `500` items / `1 MiB` budget, opaque IDs, navigation generation & HTTP method gating, tainted redirect & segment suppression) and floating trusted GTK `Files (N)` popover with type/ext/sort/`Hide <100 kB`, `Refresh`, `Clear`, and URL-only `Review` handoff.
+- **MD-079:** Added `torrentSpaceStatus()` free-space comparison and `aria-checked="mixed"` folder checkboxes in `TorrentDialog.tsx`.
+
 ## Local development · MD-068 & MD-075
 
 - **MD-075:** persistent HTTP stopmark (`http-stopmark.json`, row `■` badge, clickable status bar pill, context menu toggle), `Dialog.tsx` initial input focus fix (`Restart with new URL…`) & `0.4.0-dev.1` About alignment, taller context menu (`min(540px, calc(100vh - 16px))`), compact 2-column `Keyboard shortcuts` reference in `SettingsPane.tsx`.

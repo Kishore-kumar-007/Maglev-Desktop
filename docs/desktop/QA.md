@@ -656,3 +656,24 @@ Desktop adapter filter passed 50 tests. desktop_queue_gate uses ten checked loop
 Read-only GitHub checks for commits 69d68967f, bbb1bcb22, f44ce5a5c, b46c9e303 respectively: Rust 53117238057 / 53119150391 / 53121187428 / 53122396462 failed. GUI 53117238006 / 53119150354 / 53121187459 / 53122396437 succeeded. Last Rust failure confirmed in Windows MSVC logs at tests.rs:2236. No new hosted runs.
 
 Two stopmark tests passed in 21 successive runs (Cargo plus 20 direct binary runs). Synthetic interposition exercises stale ProbeOk and SlotFree for Verifying and Finished and checks mismatch release. Loopback fixture separates cancelled and queued names, checks target requests, contents, zero held bytes, manual pause and restart. It does not prove the historical failing interleaving. Event saturation and late subscription test passed. scripts/desktop/check.sh passed locked check, 1275 core and 1336 desktop tests in parallel. Locked GUI Rust tests passed 18 including cap restoration. Node model.test.mjs passed. Backup fixture passed. Windows QA tooling passed 2 on Linux with loopback access after restricted self-test failed. No physical Windows, GUI interaction, release build, JNI or CLI acceptance evidence for this revision.
+
+## MD-077..079 · Scheduler GUI, Browser Files Discovery & Torrent Space Comparison (local Linux, no push)
+
+- **MD-077 (scheduler GUI overrides + restart, `dade9d411` release binary on Xvfb):**
+  - Seeded active `speed_cap` (`300_000` B/s) + `pause_all` window -> initial `http-queue.json = "paused"`, `applied_pause: true`, `applied_http_cap: true`, status bar `HTTP paused` + `Cap: 300.0 kB/s`.
+  - Manual `Resume All` -> `http-queue.json = "running"`, `applied_pause: false`, `applied_http_cap: true`.
+  - Close & restart inside same window -> stayed `"running"` (not re-paused) and restored `Cap: 300.0 kB/s`.
+  - Manual `Stop All` + restart -> persisted `"stopped"`.
+- **MD-078 (Browser `Files` discovery & LinkGrabber handoff):**
+  - Added pure Rust `desktop/gui/src-tauri/src/browser_discovery.rs` (`500` items / `1 MiB` byte budget, generation invalidation on navigation/destroy, exact observed HTTP method tracking, tainted redirect & unsafe scheme rejection, `.m4s`/chrome suppression, distinct signed queries, `None` for unknown lengths, opaque UI IDs only).
+  - Wired `WebResource` observers before navigation and a floating trusted GTK `Files (N)` popover in `browser_linux.rs` (type/ext/sort/`Hide <100 kB`, `Refresh`, `Clear`, per-row `Review` resolving opaque ID only on click into existing review banner -> LinkGrabber without cookies or probing).
+  - Loopback Xvfb fixture: `7` page requests (`GET /`, `GET /file.zip?sig=alpha` 150 kB, `GET /file.zip?sig=beta` chunked/unknown, `POST /export.zip` attachment, `GET /master.m3u8`, `GET /seg01.m4s`, `GET /linux.torrent`) yielded **exact `Files (4)`**; popover rendered both `file.zip` rows (one `Unknown`, one `150 kB`), `master.m3u8` (`Stream`), `linux.torrent` (`Torrent`) with zero raw `sig=` queries in UI or logs; `Hide <100 kB` & `Clear` verified visually; server log stayed `7 == 7` (zero hidden probes).
+- **MD-079 (torrent selection):** `torrentSpaceStatus()` in `model.ts`, `aria-checked="mixed"` on `TreeView` folder checkboxes, inline `Selected vs Available` status in `TorrentDialog.tsx`.
+- **Verification (Linux, offline, locked, `-j 2`):**
+  - `model.test.mjs`: **`13/13`** (`330.8 ms`); `tsc --noEmit && vite build`: exit `0` (`2.76s`).
+  - `maglev-desktop` `browser::` + `restart_restores_only`: **`21/21`** (`0.02s`, incl. 3 new `browser::discovery::tests::*`, zero new warnings).
+  - Release `maglev-desktop` build: exit `0` (`1m46s`, zero new warnings).
+  - `browser/smoke.sh` (release GUI): `HTTP_SMOKE_OK`, `BLOCKING_SMOKE_OK`, `TORRENT_SMOKE_OK`.
+  - `MAGLEV_QUEUE_SMOKE=1` & `archive-smoke.sh`: passed (`202 exact files and two stable receipts`, `shutdown ms: 110`).
+  - `test-backup.py`: **`1/1`** (`0.476s`); `git diff --check` & privacy check clean.
+- **Open / unverified:** `D-004`, `D-005`, `D-006`, `D-008`, `D-009`, `D-010` remain open; Windows browsing stays disabled by default; no pushes or hosted CI runs performed.

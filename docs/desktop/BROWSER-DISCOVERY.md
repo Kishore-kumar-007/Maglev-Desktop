@@ -1,6 +1,8 @@
 # Browser Files · implementation map
 
-Design only. The desktop browser currently reviews explicit downloads. It does not yet enumerate page resources.
+Status: **Implemented locally on Linux (MD-078)** — pure bounded `browser_discovery.rs` + floating trusted GTK `Files (N)` popover in `browser_linux.rs` with opaque IDs and URL-only `Review` handoff. Windows remains disabled by default.
+
+Design notes & upstream map (implemented core row set; opt-in `Get Info` probe deferred):
 
 | Upstream reference | Desktop decision |
 | --- | --- |

@@ -1,3 +1,17 @@
+# desktop-dev · MD-077..079 local Linux verified · writer released
+
+Resumed from Codex at `dade9d411394b22ff7f965389dcf317d39512844` (verified `checkpoint-dade9d411`). Published `origin/desktop-dev` remains `b46c9e303` (no pushes, workflow triggers, tags, releases, or physical Windows tests). Windows browsing remains disabled by default.
+
+Completed locally (all verified on Linux, `-j 2`, offline/locked):
+- **MD-077 (scheduler GUI override + restart verification):** Xvfb release GUI test (`dade9d411`) confirmed active `speed_cap` + `pause_all` window -> manual `Resume All` clears `applied_pause` while keeping `applied_http_cap` -> restart stays `"running"` and restores `Cap: 300.0 kB/s` -> manual `Stop All` persists `"stopped"` across restart.
+- **MD-078 (Browser `Files` discovery & LinkGrabber handoff):** Pure bounded `desktop/gui/src-tauri/src/browser_discovery.rs` (`MAX_DISCOVERED_ITEMS = 500`, `MAX_DISCOVERED_BYTES = 1 MiB`, navigation generation invalidation, exact method tracking, tainted redirect rejection, segment/chrome suppression, opaque UI IDs, exact query-preserving dedup, `None` for unknown sizes) wired into `browser_linux.rs` with native `WebResource` observers attached before navigation and a floating trusted GTK `Files (N)` popover (type/ext/sort/`Hide <100 kB`, `Refresh`, `Clear`, per-row `Review` sending URL-only to LinkGrabber/review banner without cookies or probing).
+- **MD-079 (torrent mixed folder selection & free-space check):** `torrentSpaceStatus()` in `model.ts` + `aria-checked="mixed"` + inline `Selected vs Available` status in `TorrentDialog.tsx` (`unknown`, `empty`, `ok`, `tight`, `insufficient` — never treating unknown space as zero).
+- **Verified:** `model.test.mjs` `13/13`, `tsc && vite build`, `maglev-desktop` `browser::` + `restart_restores_only` `21/21` (zero new warnings), release `maglev-desktop` (`1m46s`), loopback Browser `Files` Xvfb fixture (`Files (4)` exact, duplicate `file.zip` distinct queries kept with zero query leaks, `POST /export.zip` & `seg01.m4s` suppressed, chunked `Unknown` size, `Hide <100 kB` + `Clear`, `7 == 7` zero hidden probes), `browser/smoke.sh` (`HTTP_SMOKE_OK`, `BLOCKING_SMOKE_OK`, `TORRENT_SMOKE_OK`), `MAGLEV_QUEUE_SMOKE=1`, `archive-smoke.sh` (`202` exact files, `2` stable receipts, `shutdown ms: 110`), `test-backup.py` `1/1`.
+
+Open: `D-004`, `D-005`, `D-006`, `D-008`, `D-009`, `D-010` (keep `D-010` open pending authorized Windows CI). Check `scripts/desktop/workspace.sh` and `maglev.backupDir` for the latest `checkpoint-<short-sha>`.
+
+Next: wire an explicit `Get Info` guarded probe button (opt-in only, no cookies) inside the Browser `Files` popover if desired, or review `V0.5-READINESS.md` prerelease checklist before authorizing a single clean `desktop-dev` CI run covering `D-010` + `MD-077..079`.
+
 # MD-076 · Linux reliability checkpoint · writer released
 
 Local desktop-dev. Read MD-076 in QA.md. No pushes. Next inspect the scheduler ownership changes and exercise manual pause plus restart against the GUI. Then implement the bounded tab-local resource model in BROWSER-DISCOVERY.md. Files UI and torrent selection work remain pending. Keep D-010 open until authorized Windows CI. Older receipt below.
