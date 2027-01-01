@@ -104,6 +104,7 @@ export type Prefs = {
   folder: string;
   confirm: boolean;
   automatic: boolean;
+  tray: { enabled: boolean; minimize: boolean; close: boolean; start_hidden: boolean };
   limits: Limits;
   bandwidth?: Bandwidth;
   extraction?: ExtractPolicy;

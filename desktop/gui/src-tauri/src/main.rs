@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod torrent;
+mod tray;
 mod browser;
 use maglev_core::http_dl::driver::desktop::{
     archives::{ArchiveManager, ExtractPolicy},
@@ -48,6 +49,7 @@ struct Preferences {
     theme: String,
     automatic: bool,
     confirm: bool,
+    tray: tray::Options,
     limits: ConcurrencyLimits,
     bandwidth: Bandwidth,
     extraction: ExtractPolicy,
@@ -67,6 +69,7 @@ impl Default for Preferences {
             theme: "Graphite".into(),
             automatic: true,
             confirm: true,
+            tray: Default::default(),
             limits: Default::default(),
             bandwidth: Default::default(),
             extraction: Default::default(),
@@ -114,6 +117,7 @@ struct Session {
 }
 #[derive(Default)]
 struct Host {
+    tray: tray::Tray,
     #[cfg(windows)]
     maximize_on_exit: AtomicBool,
     torrent: torrent::Bridge,
@@ -333,6 +337,9 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
         baseline_torrent_rate,
         seq: 0,
     });
+    if host.tray.configure(&app, &s.settings.prefs.tray, true).is_err() {
+        tray::show(&app);
+    }
     let app_sched = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -376,6 +383,7 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
                 let h = app_dl.state::<Host>();
                 let mut guard = h.session.lock().await;
                 let Some(s) = guard.as_mut() else { break };
+                h.tray.update(previous.stats.active_jobs as usize, previous.stats.total_down_bps);
                 s.auto_extract();
                 let _ = app_dl.emit_to("main", "desktop-update", s.view());
             }
@@ -475,8 +483,16 @@ async fn apply(action: Action, app: tauri::AppHandle, host: State<'_, Host>) -> 
     let mut outcome = None;
     match action {
         Action::Preferences { prefs } => {
+            prefs.validate()?;
+            let old = settings.prefs.tray.clone();
+            if old != prefs.tray {
+                host.tray.configure(&app, &prefs.tray, false)?;
+            }
             settings.prefs = prefs;
-            s.save(settings)?;
+            if let Err(e) = s.save(settings) {
+                let _ = host.tray.configure(&app, &old, false);
+                return Err(e);
+            }
             let _ = s.apply_scheduler_tick(LocalClock::now_local()).await;
         }
         Action::Package { id, name, folder, options } => {
@@ -837,14 +853,15 @@ fn main() {
             .on_navigation(|view, url| view.label() == "main" && browser::trusted(url))
             .build())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+            tray::show(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .on_menu_event(tray::menu)
         .on_window_event(|window, event| {
+            if window.label() == "main" && window.state::<Host>().tray.intercept(window, event) {
+                return;
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
                 #[cfg(windows)]
                 if let Ok(maximized) = window.is_maximized() {

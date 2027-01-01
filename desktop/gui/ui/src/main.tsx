@@ -226,6 +226,20 @@ function App() {
     return () => { void listener.then(stop => stop()); };
   }, []);
 
+  useEffect(() => {
+    const action = listen<string>("tray-action", ({ payload }) => {
+      if (payload === "md.add") {
+        setWorkspace("downloads");
+        dialog({ mode: "add" });
+      } else if (payload === "md.settings") setWorkspace("settings");
+    });
+    const fail = listen<string>("tray-error", ({ payload }) => warn(payload));
+    return () => {
+      void action.then(off => off());
+      void fail.then(off => off());
+    };
+  }, []);
+
   // Preserve per-tab scroll position on workspace switch.
   const switchTab = (next: Workspace) => {
     if (workspace === "downloads" && grid.current) {

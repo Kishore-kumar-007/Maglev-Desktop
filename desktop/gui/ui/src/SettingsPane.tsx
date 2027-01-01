@@ -134,6 +134,22 @@ export function SettingsPane({
               onChange={() => setP({ ...p, automatic: !p.automatic })}
             />
           </label>
+          {([
+            ["enabled", "Enable system tray"],
+            ["minimize", "Minimize to tray"],
+            ["close", "Close to tray (use Quit to exit)"],
+            ["start_hidden", "Start in tray when available"],
+          ] as const).map(([key, label]) => (
+            <label key={key}>
+              {label}
+              <input
+                type="checkbox"
+                disabled={key !== "enabled" && !p.tray.enabled}
+                checked={p.tray[key]}
+                onChange={() => setP({ ...p, tray: { ...p.tray, [key]: !p.tray[key] } })}
+              />
+            </label>
+          ))}
           <label>
             Confirm cancellation
             <input
