@@ -614,6 +614,7 @@ impl Desktop {
 
     /// Starts or wakes a single job without affecting unrelated active or manually paused jobs.
     pub fn start(&self, id: &str) -> Result<()> {
+        self.ensure_enabled(id)?;
         self.ensure_open()?;
         let state = self
             .jobs
@@ -690,6 +691,7 @@ impl Desktop {
 
     /// Resumes an individual paused or queued job, respecting concurrency limits.
     pub fn resume(&self, id: &str) -> Result<()> {
+        self.ensure_enabled(id)?;
         self.ensure_open()?;
         let state = self
             .jobs
@@ -830,7 +832,7 @@ impl Desktop {
             let mut paused: Vec<&DlRecord> = inner
                 .records
                 .values()
-                .filter(|r| r.state == State::Paused(PauseReason::User))
+                .filter(|r| r.state == State::Paused(PauseReason::User) && r.paused_tag.as_deref() != Some("disabled"))
                 .collect();
             paused.sort_by_key(|r| (std::cmp::Reverse(r.priority), r.added_at, &r.id));
             paused.into_iter().map(|r| r.id.clone()).collect()

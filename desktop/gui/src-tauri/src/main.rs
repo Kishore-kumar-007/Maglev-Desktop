@@ -427,7 +427,7 @@ async fn apply(action: Action, app: tauri::AppHandle, host: State<'_, Host>) -> 
         }
         Action::Queue { op, ids, scope } => {
             let scope = scope.unwrap_or(TransferScope::Http);
-            if !matches!(scope, TransferScope::Http) && (ids.is_some() || op == QueueAction::Retry) {
+            if !matches!(scope, TransferScope::Http) && (ids.is_some() || !matches!(op, QueueAction::Start | QueueAction::Pause | QueueAction::Resume | QueueAction::Stop)) {
                 return Err("Use a global transfer command.".into());
             }
             let (mut eligible, mut skipped) = if matches!(scope, TransferScope::Torrents) {

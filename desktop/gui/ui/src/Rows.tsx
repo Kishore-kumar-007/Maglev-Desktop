@@ -99,7 +99,10 @@ export const Row = memo(
         j.state === "downloading"
           ? `${j.segments_active}/${j.segments_requested}`
           : "0",
-      state: labels[j.state] || j.state,
+      state: j.paused_by === "disabled" ? "Disabled" :
+        j.paused_by === "skipped" ? "Skipped" :
+        j.paused_by === "stopped" ? "Stopped" :
+        j.paused_by === "desktop_queue" ? "Queue held" : labels[j.state] || j.state,
       down_bps: j.state === "downloading" ? bytes(j.down_bps) + "/s" : "—",
       eta: duration(j.eta),
       downloaded: bytes(j.downloaded),

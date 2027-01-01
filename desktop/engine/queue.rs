@@ -19,6 +19,10 @@ pub enum QueueAction {
     Resume,
     Stop,
     Retry,
+    Disable,
+    Enable,
+    Skip,
+    Force,
 }
 
 impl QueueMode {
@@ -44,6 +48,20 @@ impl QueueMode {
 }
 
 impl Desktop {
+    pub(super) fn ensure_enabled(&self, id: &str) -> Result<()> {
+        if self
+            .jobs
+            .inner
+            .lock()
+            .records
+            .get(id)
+            .is_some_and(|r| r.paused_tag.as_deref() == Some("disabled"))
+        {
+            return Err("Enable this download first.".into());
+        }
+        Ok(())
+    }
+
     pub fn queue_mode(&self) -> QueueMode {
         *self.queue_mode.lock()
     }
@@ -82,7 +100,7 @@ impl Desktop {
                 *self.queue_mode.lock() = mode;
             }
         } else if current != QueueMode::Running
-            && matches!(op, Retry | Resume | Start)
+            && matches!(op, Retry | Resume | Start | Force)
             && !(op == Start && current == QueueMode::Stopped)
         {
             return Err("Release the HTTP queue first".into());
@@ -101,7 +119,7 @@ impl Desktop {
                     r.added_at,
                     r.id.clone(),
                     r.state,
-                    r.paused_tag.as_deref() == Some("desktop_queue"),
+                    r.paused_tag.clone(),
                 )
             })
             .collect();
@@ -112,14 +130,81 @@ impl Desktop {
         if global {
             self.jobs.govern();
         }
-        for (_, _, id, state, held) in rows {
+        if op == Force {
+            let promote: Vec<_> = rows
+                .iter()
+                .filter(|(_, _, _, state, tag)| {
+                    (*state == State::Queued || *state == State::Paused(PauseReason::User))
+                        && tag.as_deref() != Some("disabled")
+                })
+                .map(|r| r.2.clone())
+                .collect();
+            if !promote.is_empty() {
+                self.move_queue(&promote, QueueMove::Top)?;
+            }
+        }
+        for (_, _, id, state, tag) in rows {
+            let reason = tag.as_deref();
+            let held = reason == Some("desktop_queue");
+            if reason == Some("disabled") && op != Enable {
+                continue;
+            }
             match op {
-                Pause | Stop
+                Enable if reason == Some("disabled") => {
+                    self.jobs
+                        .update(&id, |r, _| r.paused_tag = Some("user".into()));
+                }
+                Skip if state == State::Queued => {
+                    if self
+                        .jobs
+                        .dispatch_if(&id, None, None, |rec, _| {
+                            if rec.state != State::Queued || rec.start_paused {
+                                return None;
+                            }
+                            rec.allowed_anyway = false;
+                            Some(Event::UserPause)
+                        })
+                        .is_none()
+                    {
+                        continue;
+                    }
+                    self.jobs
+                        .update(&id, |r, _| r.paused_tag = Some("skipped".into()));
+                }
+                Force if state == State::Queued => {}
+                Force if state == State::Paused(PauseReason::User) => {
+                    self.jobs.resume(&id).map_err(failure)?;
+                }
+                Start if global && reason == Some("skipped") => {
+                    self.jobs.resume(&id).map_err(failure)?;
+                }
+                Disable | Pause | Stop
                     if matches!(state, State::Resolving | State::Downloading | State::Queued)
-                        || (!global && held) =>
+                        || (!global
+                            && (held
+                                || reason == Some("skipped")
+                                || (op == Disable
+                                    && state == State::Paused(PauseReason::User)))) =>
                 {
                     if !global {
                         self.jobs.pause(&id).map_err(failure)?;
+                        let marked = self.jobs.update(&id, |r, _| {
+                            if r.state != State::Paused(PauseReason::User) {
+                                return false;
+                            }
+                            r.paused_tag = Some(
+                                match op {
+                                    Disable => "disabled",
+                                    Stop => "stopped",
+                                    _ => "user",
+                                }
+                                .into(),
+                            );
+                            true
+                        });
+                        if marked != Some(true) {
+                            continue;
+                        }
                     }
                     if let Some(turn) = self.jobs.update(&id, |_, l| l.turn.clone()) {
                         turns.push((id, turn));

@@ -1678,9 +1678,13 @@ async fn torrent_saved_history_visible_before_session_init() {
     active_id_opt.replace(active_id);
     db.start_torrent(active_id).await.unwrap();
     use QueueAction::*;
-    assert_eq!(db.control_live_torrents(Pause).await.unwrap().0, 1);
-    assert!(active_h.is_paused());
-    assert_eq!(db.control_live_torrents(Resume).await.unwrap().0, 1);
+    // The completed handle remains live in this adapter-only fixture (no GUI
+    // auto-stop observer). Pause both, resume only the unfinished handle.
+    assert!(done_h.stats().finished && done_h.stats().live.is_some());
+    assert_eq!(db.control_live_torrents(Pause).await.unwrap(), (2, 1));
+    assert!(active_h.is_paused() && done_h.is_paused());
+    assert_eq!(db.control_live_torrents(Resume).await.unwrap(), (1, 2));
+    assert!(!active_h.is_paused() && done_h.is_paused());
     assert_eq!(db.control_live_torrents(Stop).await.unwrap().0, 1);
     assert_eq!(db.control_live_torrents(Resume).await.unwrap().0, 0);
     assert_eq!(db.control_live_torrents(Start).await.unwrap().0, 1);
@@ -1916,7 +1920,44 @@ async fn desktop_queue_gate() {
     db.control_queue(Pause, Some(vec![ids[8].clone(); 2]))
         .await
         .unwrap();
+    let disabled = Some(vec![ids[9].clone()]);
+    db.control_queue(Disable, disabled.clone()).await.unwrap();
     assert_eq!(db.control_queue(Resume, None).await.unwrap(), (8, 2));
+    let queued = db
+        .tick()
+        .unwrap()
+        .jobs
+        .into_iter()
+        .find(|j| j.state == "queued")
+        .unwrap();
+    db.control_queue(Skip, Some(vec![queued.id.clone()]))
+        .await
+        .unwrap();
+    assert_eq!(
+        db.info(&queued.id).unwrap().paused_by.as_deref(),
+        Some("skipped")
+    );
+    assert_eq!(
+        db.control_queue(Force, disabled.clone()).await.unwrap(),
+        (0, 1)
+    );
+    assert!(db.start(&ids[9]).is_err());
+    let next = db
+        .snapshot()
+        .jobs
+        .into_iter()
+        .rev()
+        .find(|j| j.state == "queued")
+        .unwrap();
+    assert_eq!(
+        db.control_queue(Force, Some(vec![next.id.clone()]))
+            .await
+            .unwrap(),
+        (1, 0)
+    );
+    let reordered = db.snapshot();
+    assert_eq!(reordered.jobs[0].id, next.id);
+    assert!(reordered.stats.active_jobs <= 3);
     wait_until(Duration::from_secs(10), || {
         db.tick()
             .unwrap()
@@ -1938,6 +1979,15 @@ async fn desktop_queue_gate() {
     assert_eq!(db.queue_mode(), QueueMode::Stopped);
     assert!(db.control_queue(Resume, None).await.is_err());
     assert_eq!(db.tick().unwrap().stats.paused_jobs, 10);
+    assert_eq!(
+        db.info(&ids[9]).unwrap().paused_by.as_deref(),
+        Some("disabled")
+    );
+    assert_eq!(
+        db.info(&queued.id).unwrap().paused_by.as_deref(),
+        Some("skipped")
+    );
+    db.control_queue(Enable, disabled).await.unwrap();
     assert_eq!(db.info(&job.id).unwrap().downloaded, job.downloaded);
     db.control_queue(Start, Some(vec![job.id.clone()]))
         .await
@@ -2035,4 +2085,61 @@ async fn replacement_keeps_original_and_rejects_same_length_different_bytes() {
     }
     db.shutdown().await.unwrap();
     fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queue_controls_preserve_large_manual_histories() {
+    for n in [100, 1000, 5000] {
+        let (root, state, out) = temp_pair(&format!("bulk-{n}"));
+        fs::create_dir_all(&state).unwrap();
+        let jobs: Vec<_> = (0..n)
+            .map(|i| {
+                json!({
+                   "id":format!("dl_{i:012x}"),"name":format!("history-{i}.bin"),
+                   "folder":out,"url":format!("http://127.0.0.1:1/history-{i}.bin"),
+                   "state":{"Paused":"User"},"paused_tag":"user","added_at":1700000000+i,
+                   "segments":1
+                })
+            })
+            .collect();
+        fs::write(
+            state.join("maglev-downloads.json"),
+            serde_json::to_vec(&json!({"version":1,"downloads":jobs})).unwrap(),
+        )
+        .unwrap();
+        let db =
+            Desktop::open_with_config(Handle::current(), cfg(&state, ConcurrencyLimits::default()))
+                .unwrap();
+        let snap = db.snapshot();
+        assert_eq!(snap.stats.paused_jobs as usize, n);
+        let last = snap.jobs.last().unwrap().id.clone();
+        let t = Instant::now();
+        assert_eq!(
+            db.control_queue(QueueAction::Pause, None).await.unwrap(),
+            (0, n)
+        );
+        let pause = t.elapsed();
+        let t = Instant::now();
+        assert_eq!(
+            db.control_queue(QueueAction::Resume, None).await.unwrap(),
+            (0, n)
+        );
+        let resume = t.elapsed();
+        let t = Instant::now();
+        db.move_queue(std::slice::from_ref(&last), QueueMove::Top)
+            .unwrap();
+        eprintln!(
+            "{n} manual rows: pause {pause:?} resume {resume:?} reorder {:?}",
+            t.elapsed()
+        );
+        let snap = db.snapshot();
+        assert_eq!(snap.jobs[0].id, last);
+        assert!(snap
+            .jobs
+            .iter()
+            .all(|j| j.state == "paused" && j.paused_by.as_deref() == Some("user")));
+        assert!(!db.torrents_initialized());
+        db.shutdown().await.unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
 }

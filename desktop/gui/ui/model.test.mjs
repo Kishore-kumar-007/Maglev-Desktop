@@ -173,3 +173,11 @@ test("cleanup preserves unfinished, undated, and pending extraction records", ()
   for (const state of ["waiting_for_parts","extracting","interrupted","failed"])
     assert.ok(!removable(job, {extractions:{a:{state}}}));
 });
+
+test("disabled rows need enable before explicit admission", () => {
+  const job = {state:"paused", paused_by:"disabled"};
+  for (const op of ["resume","force","disable","skip"]) assert.equal(can(op,job), false);
+  assert.ok(can("enable",job));
+  assert.ok(can("skip",{state:"queued"}));
+  assert.ok(can("pause",{state:"paused", paused_by:"desktop_queue"}));
+});

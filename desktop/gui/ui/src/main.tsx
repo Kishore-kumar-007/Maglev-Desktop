@@ -333,7 +333,7 @@ function App() {
   }
 
   function action(op: string, items = selected) {
-    if (["pause", "resume", "stop", "retry"].includes(op))
+    if (["pause", "resume", "stop", "retry", "force", "disable", "enable", "skip"].includes(op))
       return queue(op === "resume" ? "start" : op, items.map(j => j.id));
     const ids = items.filter((j) => op === "remove" ? v && removable(j, v) : can(op, j)).map((j) => j.id);
     if (!ids.length) return;
@@ -1312,7 +1312,7 @@ function App() {
             <>
               <div className="menu-title">{menu.id ? "Entire package" : "Selection"} · {context.length} HTTP jobs</div>
               <button
-                disabled={v.queue === "paused" || !context.some(j => j.state === "paused")}
+                disabled={v.queue === "paused" || !context.some(j => j.state === "paused" && can("resume",j))}
                 onClick={() => action("resume", context)}
               >
                 <Play />
@@ -1340,6 +1340,16 @@ function App() {
                 <RotateCw />
                 Retry
               </button>
+              {([
+                ["force","Force start · next eligible slot"],
+                ["disable","Disable"],
+                ["enable","Enable · keep paused"],
+                ["skip","Skip until Start All"],
+              ] as const).map(([op,title]) => context.some(j => can(op,j)) &&
+                <button key={op} disabled={op === "force" && v.queue !== "running"}
+                  onClick={() => { if (op === "force") order(undefined); action(op,context); }}>
+                  {title}
+                </button>)}
               <button
                 disabled={!context.some((j) => can("cancel", j))}
                 onClick={() => action("cancel", context)}

@@ -392,13 +392,21 @@ export function computeOverview(
 export const active = (j: Job) =>
   ["resolving", "downloading", "verifying", "queued"].includes(j.state);
 
-export function can(op: string, j: Job) {
+export function can(op: string, j: Job): boolean {
   switch (op) {
     case "resume":
-      return ["paused", "queued"].includes(j.state);
+      return ["paused", "queued"].includes(j.state) && j.paused_by !== "disabled";
+    case "force":
+      return j.state === "queued" || (j.state === "paused" && ["user","stopped","skipped"].includes(j.paused_by || ""));
+    case "disable":
+      return can("pause",j) || ["user","stopped"].includes(j.paused_by || "");
+    case "enable":
+      return j.paused_by === "disabled";
+    case "skip":
+      return j.state === "queued";
     case "stop":
     case "pause":
-      return (active(j) && j.state !== "verifying") || j.paused_by === "desktop_queue";
+      return (active(j) && j.state !== "verifying") || ["desktop_queue","skipped"].includes(j.paused_by || "");
     case "retry":
       return j.state === "error";
     case "remove":
