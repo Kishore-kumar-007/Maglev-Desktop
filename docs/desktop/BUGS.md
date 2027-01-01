@@ -76,3 +76,6 @@ Archive follow-up · An interrupted multi-file merge can leave published files a
 
 ### Queue control follow-up
 D-004, D-005, D-006, D-008 and D-009 remain open. Linux loopback and Xvfb checks do not qualify Windows. Group controls have no transactional rollback across engines. Large active queues and slow volumes still need timing measurements. A failed job cannot be safely classified as transient from HTTP status alone. No automatic bulk retry policy has been enabled.
+
+### D-010 · Open · Windows `stopmark` admission during `Verifying` (`stopmark_holds` local fix unpushed)
+On Windows Server 2025 MSVC (`Desktop Rust` `53119150391`, `53121187428`, `53122396462`), `stopmark_persists_triggers_stopped_and_clears_safely` failed at `assert!(!out.join("second.bin").exists())` (`1,317/1,318`). `Downloads::active_count()` counts `State::Downloading` only (not `State::Verifying`), and `Event::ProbeOk` (`transfer.rs:53`) did not check `stopmark_id`. Local unpushed `Downloads::stopmark_holds()` fix guards both `govern.rs` and `transfer.rs` under `start_lock` for `State::Verifying | State::Finished`. Needs Codex review and one Windows CI run (do not rerun blindly; confirm `second.bin` vs `queued` diagnostics if it recurs).

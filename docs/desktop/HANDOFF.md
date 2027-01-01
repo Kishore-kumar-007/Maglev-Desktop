@@ -1,3 +1,33 @@
+# desktop-dev · Writer released for Codex · stopmark_holds local fix pending Windows CI
+
+Stopped pushing/rerunning CI per user instruction. Published `origin/desktop-dev` is `b46c9e3036b8bf23a815c3208ba594c1d4cf4937` (no further pushes, tags, or releases).
+
+## Hosted CI state (exact SHAs)
+- **`69d68967f`** (`MD-068` + `MD-075` + `apply_schedule_http` + required CI list):
+  - `Desktop GUI` [`53117238006`](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/53117238006): **success** (Linux & Windows Server 2025 MSVC, incl. Windows `LocalClock` and WebView2 probe).
+  - `Desktop Rust` [`53117238057`](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/53117238057): Linux **success**; Windows **1,317/1,318** (`slow_consumer_receives_terminal_events_and_never_blocks_shutdown` dropped `Shutdown` because `Added`+`StateChanged` filled the reserved 4 slots of `buffer=16`).
+- **`bbb1bcb22`** (8-line `EventHub::send_event` terminal-slot reservation fix):
+  - `Desktop GUI` [`53119150354`](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/53119150354): **success** (Linux & Windows).
+  - `Desktop Rust` [`53119150391`](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/53119150391): Linux **success**; Windows **1,317/1,318** (`slow_consumer` **fixed & passed**; `stopmark_persists_triggers_stopped_and_clears_safely` failed at `assert!(!out.join("second.bin").exists())`).
+- **`f44ce5a5c`** (`stopmark_id` checked for `Finished` in `govern.rs`):
+  - `Desktop GUI` [`53121187459`](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/53121187459): **success** (Linux & Windows).
+  - `Desktop Rust` [`53121187428`](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/53121187428): Linux **success**; Windows **1,317/1,318** (same `stopmark` assertion).
+- **`b46c9e303`** (test waits for `first` to hold slot 1 with `40 ms`/chunk before queueing `second`):
+  - `Desktop Rust` [`53122396462`](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/53122396462): Linux **success**; Windows **1,260/1,260** core, **1,317/1,318** `desktop-cli` (still `stopmark` line 2236: `assert!(!out.join("second.bin").exists())`).
+  - `Desktop GUI` [`53122396437`](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/53122396437): Linux **success**, Windows was `in_progress` at handoff.
+
+## Root cause found & local unpushed fix for Codex
+- **Root cause (confirmed in source):**
+  1. `Downloads::active_count()` (`native/maglev-core/src/http_dl/driver/dispatch.rs:190`) counts `State::Downloading` **only**, NOT `State::Verifying`.
+  2. When the stopmarked job (`first.bin`, which has `sha256: Some(...)`) finishes downloading and enters `State::Verifying`, slot 1 frees immediately.
+  3. Previously `govern.rs` only checked `State::Finished`, and `Event::ProbeOk` (`native/maglev-core/src/http_dl/driver/transfer.rs:53`) did not check `stopmark_id` at all — so on Windows `second.bin` won slot 1 while `first.bin` was hashing and finished before `check_stopmark()` ran!
+- **Local unpushed fix (committed locally above `b46c9e303`):** `Downloads::stopmark_holds(&self, id)` (`#[cfg(feature = "desktop-cli")]`) checks `t != id && matches!(self.state_of(&t), Some(State::Verifying | State::Finished))` under `start_lock` in both `govern.rs` and `transfer.rs`.
+- **Also double-check if Codex still sees `second.bin` on Windows:** confirm whether `out.join("second.bin")` is actually created by `queued` OR by `second` (before `cancel`) OR by any `start_task` path that bypasses `govern.rs`/`transfer.rs`, AND check `second.bin.part` / `db.info(&queued)` in diagnostics if needed.
+
+Open: `D-004`, `D-005`, `D-006`, `D-008`, `D-009` (physical Windows 10 testing deferred; R1/R2/R2B untouched; Windows browsing disabled by default). Run `scripts/desktop/workspace.sh` and check `maglev.backupDir` for the latest `checkpoint-<short-sha>`.
+
+Next for Codex: review the local `stopmark_holds` commit above `b46c9e303`, verify `53122396437` final status, run one full check (note: `second.bin` URL path is also used by both cancelled `second` and `queued` — consider distinct filenames `/queued.bin` and `/cancelled.bin` for diagnostics!), and only push when approved.
+
 # desktop-dev · MD-068 & MD-075 local Linux verified · writer released
 
 Took over from Codex at `a747b13a9` (after verifying `3c0e5c08f` release GUI in Xvfb). Published `origin/desktop-dev` remains `74611ebb0` (no pushes, releases, or milestone tags).
