@@ -118,9 +118,17 @@ impl EventHub {
             0
         };
         let is_progress = kind == EventKind::Progress;
+        let is_terminal = matches!(
+            kind,
+            EventKind::Completed | EventKind::Failed | EventKind::Shutdown
+        );
         let mut subs = self.subscribers.lock();
         subs.retain_mut(|sub| {
             if is_progress && reserve > 0 && sub.tx.capacity() <= reserve {
+                sub.missed = sub.missed.saturating_add(1);
+                return !sub.tx.is_closed();
+            }
+            if !is_progress && !is_terminal && self.buffer >= 8 && sub.tx.capacity() <= 2 {
                 sub.missed = sub.missed.saturating_add(1);
                 return !sub.tx.is_closed();
             }
