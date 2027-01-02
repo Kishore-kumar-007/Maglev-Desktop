@@ -12,8 +12,9 @@ tauri-plugin-clipboard-manager="2"
 tauri-plugin-opener="2"
 serde={version="1",features=["derive"]}
 serde_json="1"
-tokio={version="1",features=["rt-multi-thread","sync"]}
+tokio={version="1",features=["rt-multi-thread","sync","time","net","io-util"]}
 directories="6"
+maglev-native={path="../../native-host"}
 maglev-core={path="../../../native/maglev-core",default-features=false,features=["desktop-cli"]}
 [patch.crates-io]
 librqbit = { path = "../../../native/maglev-core/vendor/librqbit" }

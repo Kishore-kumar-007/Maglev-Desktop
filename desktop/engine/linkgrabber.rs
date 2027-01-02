@@ -793,6 +793,28 @@ impl LinkGrabber {
         folder: PathBuf,
         existing_urls: &HashSet<String>,
     ) -> Result<GrabAddResult> {
+        self.stage(raw_text, package_id, folder, existing_urls, true)
+    }
+
+    /// External input must not trigger probes or mark a file available.
+    pub fn stage_unchecked(
+        self: &Arc<Self>,
+        links: &[String],
+        folder: PathBuf,
+        existing_urls: &HashSet<String>,
+    ) -> Result<GrabAddResult> {
+        for url in links { Desktop::validate_url(url)?; }
+        self.stage(&links.join("\n"), None, folder, existing_urls, false)
+    }
+
+    fn stage(
+        self: &Arc<Self>,
+        raw_text: &str,
+        package_id: Option<String>,
+        folder: PathBuf,
+        existing_urls: &HashSet<String>,
+        inspect: bool,
+    ) -> Result<GrabAddResult> {
         if !folder.is_absolute() {
             return Err("Choose an absolute destination folder".into());
         }
@@ -801,6 +823,7 @@ impl LinkGrabber {
         let mut to_inspect: Vec<(String, String, bool)> = Vec::new();
         {
             let mut g = self.inner.lock();
+            let original = (g.data.next, g.data.items.len());
             let mut seen: HashSet<String> = g.data.items.iter().map(|i| i.url.clone()).collect();
             let added_at = now_unix();
             for (idx, raw) in raw_text.lines().enumerate() {
@@ -830,6 +853,7 @@ impl LinkGrabber {
                 }
                 if existing_urls.contains(url) {
                     result.duplicate_history += 1;
+                    if !inspect { continue; }
                 }
                 if g.data.items.len() >= MAX_STAGED_LINKS {
                     result.rejected.push(GrabRejected {
@@ -850,8 +874,8 @@ impl LinkGrabber {
                     size: None,
                     content_type: None,
                     resumable: None,
-                    status: GrabStatus::Checking,
-                    detail: None,
+                    status: if inspect { GrabStatus::Checking } else { GrabStatus::Unknown },
+                    detail: (!inspect).then(|| "Review source before checking".into()),
                     is_share_link: is_share,
                     expiring_hint: expiring,
                     source_kind: "http".into(),
@@ -863,11 +887,15 @@ impl LinkGrabber {
                 result.added_ids.push(id.clone());
                 to_inspect.push((id, url.to_string(), is_share));
             }
-            Self::persist_locked(&self.path, &g.data)?;
+            if let Err(err) = Self::persist_locked(&self.path, &g.data) {
+                g.data.next = original.0;
+                g.data.items.truncate(original.1);
+                return Err(err);
+            }
         }
         if !to_inspect.is_empty() {
             self.bump();
-            self.spawn_checks(to_inspect);
+            if inspect { self.spawn_checks(to_inspect); }
         }
         Ok(result)
     }

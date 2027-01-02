@@ -103,6 +103,7 @@ export type Prefs = {
   theme: string;
   folder: string;
   confirm: boolean;
+  integration: boolean;
   automatic: boolean;
   tray: { enabled: boolean; minimize: boolean; close: boolean; start_hidden: boolean };
   notifications?: {

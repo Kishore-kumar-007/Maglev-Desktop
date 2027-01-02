@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import {
@@ -75,6 +76,9 @@ export function SettingsPane({
   preview: (t: string) => void;
   send: Send;
 }) {
+  const [bridge, setBridge] = useState("");
+  const diagnose = () => invoke<string>("integration_status").then(setBridge).catch(() => setBridge("Unavailable"));
+  useEffect(() => { void diagnose(); }, [prefs.integration]);
   const [p, setP] = useState<Prefs>(prefs);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
@@ -191,6 +195,17 @@ export function SettingsPane({
             />
           </label>
         </fieldset>
+        <fieldset>
+          <legend>Browser integration · v1</legend>
+          <label>Allow external browser review
+            <input type="checkbox" disabled={!bridge || bridge === "Unsupported platform"}
+              checked={p.integration} onChange={() => setP({...p, integration: !p.integration})} />
+          </label>
+          <p>Linux · Firefox and Chromium-family developer builds. Sent URLs, including queries, are saved in LinkGrabber. No cookies or automatic downloads.</p>
+          <p>Save, register the native host for your browser and load the extension as described in docs/desktop/EXTENSION.md. If disconnected, check registration and restart the extension.</p>
+          <button type="button" onClick={diagnose}>Check listener</button> <output>{bridge}</output>
+        </fieldset>
+
 
         <fieldset>
           <legend>Bandwidth (HTTP global · decimal SI)</legend>

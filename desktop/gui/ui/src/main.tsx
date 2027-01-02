@@ -231,7 +231,8 @@ function App() {
       if (payload === "md.add") {
         setWorkspace("downloads");
         dialog({ mode: "add" });
-      } else if (payload === "md.settings") setWorkspace("settings");
+      } else if (payload === "md.grab") setWorkspace("linkgrabber");
+      else if (payload === "md.settings") setWorkspace("settings");
     });
     const fail = listen<string>("tray-error", ({ payload }) => warn(payload));
     return () => {

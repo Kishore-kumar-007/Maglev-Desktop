@@ -3216,6 +3216,7 @@ dependencies = [
  "glib",
  "gtk",
  "maglev-core",
+ "maglev-native",
  "serde",
  "serde_json",
  "tauri",
@@ -3229,6 +3230,16 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "maglev-native"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

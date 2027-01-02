@@ -3,6 +3,7 @@ mod torrent;
 mod tray;
 mod notify;
 mod browser;
+mod bridge;
 use maglev_core::http_dl::driver::desktop::{
     archives::{ArchiveManager, ExtractPolicy},
     catalog::{PackageOptions, Packages}, linkgrabber::LinkGrabber,
@@ -50,6 +51,7 @@ struct Preferences {
     theme: String,
     automatic: bool,
     confirm: bool,
+    integration: bool,
     tray: tray::Options,
     notifications: notify::Options,
     limits: ConcurrencyLimits,
@@ -71,6 +73,7 @@ impl Default for Preferences {
             theme: "Graphite".into(),
             automatic: true,
             confirm: true,
+            integration: false,
             tray: Default::default(),
             notifications: Default::default(),
             limits: Default::default(),
@@ -110,6 +113,7 @@ struct Settings {
     comments: BTreeMap<String, String>,
 }
 struct Session {
+    bridge: Option<bridge::Server>,
     engine: Arc<Desktop>,
     grabber: Arc<LinkGrabber>,
     archives: Arc<ArchiveManager>,
@@ -350,7 +354,9 @@ async fn snapshot(app: tauri::AppHandle, host: State<'_, Host>) -> Result<Value,
     ) {
         engine.set_global_http_limit(cap)?;
     }
+    let bridge = settings.prefs.integration.then(|| bridge::start(&app).ok()).flatten();
     let s = slot.insert(Session {
+        bridge,
         engine,
         grabber,
         archives,
@@ -512,6 +518,9 @@ async fn apply(action: Action, app: tauri::AppHandle, host: State<'_, Host>) -> 
     match action {
         Action::Preferences { prefs } => {
             prefs.validate()?;
+            let server = if prefs.integration && s.bridge.is_none() {
+                Some(bridge::start(&app)?)
+            } else { None };
             let old = settings.prefs.tray.clone();
             if old != prefs.tray {
                 host.tray.configure(&app, &prefs.tray, false)?;
@@ -521,6 +530,8 @@ async fn apply(action: Action, app: tauri::AppHandle, host: State<'_, Host>) -> 
                 let _ = host.tray.configure(&app, &old, false);
                 return Err(e);
             }
+            if !s.settings.prefs.integration { s.bridge = None; }
+            else if server.is_some() { s.bridge = server; }
             let _ = s.apply_scheduler_tick(LocalClock::now_local()).await;
         }
         Action::Package { id, name, folder, options } => {
@@ -900,7 +911,7 @@ fn main() {
         })
         .manage(Host::default())
         .invoke_handler(tauri::generate_handler![
-            browser::supported, browser::browse,
+            bridge::integration_status, browser::supported, browser::browse,
             snapshot,
             torrent::torrent,
             apply,

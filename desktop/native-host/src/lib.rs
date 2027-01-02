@@ -110,6 +110,9 @@ pub mod linux {
         linux::net::SocketAddrExt,
         unix::net::{SocketAddr, UnixStream},
     };
+    pub fn uid() -> u32 {
+        geteuid().as_raw()
+    }
     pub fn address() -> io::Result<SocketAddr> {
         let scope = std::env::var("MAGLEV_BRIDGE_TEST_ID").unwrap_or_default();
         if scope.len() > 40 || !scope.bytes().all(|x| x.is_ascii_alphanumeric()) {
