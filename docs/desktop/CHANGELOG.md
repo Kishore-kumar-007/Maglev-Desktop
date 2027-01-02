@@ -112,3 +112,8 @@ Added the Graphite Classic desktop manager with five appearance modes, logical p
 ### MD-076 · local
 - Recheck HTTP stopmarks at admission. Retain the latest snapshot for late subscribers.
 - Restore owned HTTP speed limits at startup and respect manual queue overrides.
+
+### Unreleased · external browser developer preview
+
+- Added optional Linux native messaging, manual Firefox link discovery and review in LinkGrabber. Generated an unpacked Chromium variant for testing.
+- Fixed notification redaction for multibyte filenames. Browser downloads and clipboard behavior remain unchanged.

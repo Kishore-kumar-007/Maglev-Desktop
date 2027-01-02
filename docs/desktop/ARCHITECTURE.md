@@ -66,3 +66,7 @@ The desktop-only ArchiveManager owns one blocking worker permit and watch-based 
 ## Transfer controls
 
 [Queue semantics](QUEUE.md) live in desktop/engine/queue.rs. Tauri serializes GUI requests through the session mutex. The adapter serializes each engine operation with shutdown and uses driver governance for admission, then drains worker turns before synchronizing offsets. HTTP holds are durable. Torrent exceptions bind to live handles and expire on process exit. No extra runtime or queue database. Bulk IPC reduces frontend round trips but individual driver updates can still persist separately.
+
+### External browser review
+
+The [extension](EXTENSION.md) is separate from the integrated browser. The popup sends bounded requests through desktop/native-host to the opted-in GUI session in src/bridge.rs. HTTP staging uses the existing LinkGrabber catalog without probing. Magnets use the main window review event. There is no second engine or browser-facing HTTP server. Upstream Maglev attribution and Android initialization are unchanged.

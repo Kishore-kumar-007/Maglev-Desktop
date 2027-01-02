@@ -1,4 +1,10 @@
-# MD-084 · Codex writing desktop-dev · Native Messaging framing, peer checks and explicit review. Test malformed input and disposable Firefox.
+# desktop-dev · MD-084..086 · writer released
+
+Linux external browser review through a67901ecf (verified checkpoint-a67901ecf) and batch regression 60db83d18. See EXTENSION.md and QA.md. Local only, tracking ref 533691b52. Screenshots outside checkout in ../desktop-package/md085-firefox relative to repository root.
+
+Next verify the latest docs receipt checkpoint on the mounted external HDD or create it if missing. Then test Chromium MV3 in a disposable profile if available, Firefox context activation and magnet review. No personal profiles, automatic interception, clipboard monitoring, Windows enablement or publication. Keep two Cargo jobs. Further release smoke and resource testing pending.
+
+## Prior receipt
 
 # desktop-dev · MD-080..083 verified · writer released
 

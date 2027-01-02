@@ -697,3 +697,13 @@ Published 03457bc2f after 70 focused Rust and 22 GUI tests on Linux. Windows evi
   - Android/JNI default `cargo check`: exit `0` (`5` baseline warnings). CLI unit tests (`--bin maglev`): **`5/5`** (`0.00s`).
   - `test-backup.py`: **`1/1`** (`0.501s`); `test-package-windows-qa.py`: **`2/2`** (`3.146s`); `WINDOWS-DEVELOPMENT.md` privacy check clean.
 - **Open / unverified:** `D-004`, `D-005`, `D-006`, `D-008`, `D-009` remain open; `D-010` is hosted verified; Windows compilation/runtime of `e8ddf478d` (`tray-icon`) & `01c998312` (`notify.rs`) pending next authorized push; physical Windows 10 testing remains deferred.
+
+## MD-084..086 · Linux developer integration
+
+Source a67901ecf, expanded fixture 60db83d18. Two build jobs, locked offline Rust. scripts/desktop/check.sh passed check and 1,275 core tests then stopped with exit 143 during desktop compilation. The same desktop-cli library command separately passed 1,337 tests. GUI debug build and 28 Rust tests passed, including five notification tests. Native host 3, extension Node 3, frontend model 13 passed. TypeScript and Vite production build passed. Windows package fixtures 2 passed on Linux with loopback access after restricted run failed. Backup fixture passed. Host formatting and bridge rustfmt clean.
+
+Disposable Xvfb 1366×768 Firefox popup, actual debug host and GUI passed IPC_OK, FIREFOX_STAGE_OK and DISCONNECT_OK. Verified manifest install/check/remove in test HOME for five browsers, both caller formats, ID conflict/replay, unsafe file rejection, two initial staged records plus two unique browser selections, unknown status, zero ZIP/PDF requests and empty download directory. Inspected Firefox context entry and LinkGrabber screenshot. Context activation and magnet UI still need separate tests. Portal FUSE initialization warnings appeared in Xvfb. No dependency on the portal was tested.
+
+One debug run including host process startup measured median 1.88 ms over 20 status calls, single stage 2.88 ms and 100 links 13.59 ms. Both repeated batches reported only duplicates. These are local observations. No release resource baseline, large-page timing, full eight-mode smoke rerun, Chromium runtime, Windows or hosted evidence for these commits. Checkpoint a67901ecf independently verified on the external drive.
+
+Default JNI check, CLI unit tests (5/5) and scripts/desktop/test-cli.py against the freshly built debug binary passed, including partial reuse, restart, collision, cancellation and concurrent recovery.

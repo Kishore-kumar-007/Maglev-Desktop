@@ -81,3 +81,7 @@ D-004, D-005, D-006, D-008 and D-009 remain open. Linux loopback and Xvfb checks
 On Windows Server 2025 MSVC (`Desktop Rust` `53119150391`, `53121187428`, `53122396462`), `stopmark_persists_triggers_stopped_and_clears_safely` failed at `assert!(!out.join("second.bin").exists())` (`1,317/1,318`). `Downloads::active_count()` counts `State::Downloading` only (not `State::Verifying`), and `Event::ProbeOk` (`transfer.rs:53`) did not check `stopmark_id`. Fixed across `ffa3cc39d` (`Downloads::stopmark_holds()`), `36d10a936` (record-lock recheck under `start_lock` + serialized policy changes), and split fixture filenames.
 
 Verified passed on BOTH Ubuntu 24.04 (`1,336/1,336`) and Windows Server 2025 MSVC (`1,320/1,320`) in `Desktop Rust` [`53172575562`](https://github.com/Kishore-kumar-007/Maglev-Desktop/actions/runs/53172575562) at `533691b5267266e47cc3e7f0bde984b864dc73d0` (both `stopmark_persists_triggers_stopped_and_clears_safely` and `stopmark_rechecks_stale_admission_at_commit` passed; both had also passed at `03457bc2f` in `53170857309`). Physical Windows 10 testing remains deferred.
+
+### MD-084..086 verification limits
+
+External browser review requires an already-running Linux desktop. Chromium service-worker execution and Windows transport remain unverified or unavailable. No change to D-004, D-005, D-006, D-008 or D-009. D-010 retains its hosted evidence.

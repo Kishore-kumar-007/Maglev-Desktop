@@ -72,3 +72,7 @@ Settings lists ZIP, TAR and gzip TAR. The inspector shows streaming byte and fil
 ## Queue operations · MD-069–074
 
 See [Queue rules](QUEUE.md). Downloads uses HTTP controls by default. The scope menu beside Stop includes live torrents. Ctrl+L adds links, Space toggles selected work, Shift+F10 opens actions, arrow keys move in action menus and Escape dismisses them. Use Alt+Up/Down or Alt+Home/End to move selections. More actions includes cleanup. LinkGrabber Start All and Add All Paused include hidden candidates, with a second eligibility check in Rust. The staged context menu applies the chosen target and can clear existing-history duplicates. Automatic clipboard monitoring remains off.
+
+### Browser integration (Linux developer preview)
+
+Enable **Allow external browser review** and save. **Check listener** reports the desktop endpoint only. Confirm end-to-end connectivity in the [extension popup](EXTENSION.md). Unknown staged rows require explicit review and Recheck. No clipboard monitoring or automatic download interception.

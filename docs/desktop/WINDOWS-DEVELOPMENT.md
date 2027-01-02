@@ -36,3 +36,7 @@ The shared Rust adapter in desktop/engine owns transfer state. desktop/gui/ui co
 Run the optional policy suite with `cargo test --locked --manifest-path $gui --features windows-browser-exp browser::`. Keep this feature off by default. Compilation and a server probe cannot establish interactive Windows 10 isolation. For live QA use a matching Desktop GUI workflow test artifact. Extract to a fresh folder, compare SHA256SUMS and build.txt against the tested commit, and run `.\run-webview2-tests.ps1 -SelfCheckOnly` there before the full launcher. Follow WINDOWS-CHECKLIST.md. Use MAGLEV_WV2_DIAGNOSTICS=1 only in disposable test sessions. Share sanitized stage names, elapsed times and error codes. Remove account paths, links, cookies and profile data.
 
 Useful independent tasks include checking native maximize restoration at 125% DPI, auditing keyboard focus after tab close, and testing queue admission on loopback. Target desktop-dev with focused changes, source SHA, OS and runtime versions, exact checks, platform impact and sanitized screenshots. Follow [contributing guidance](../../CONTRIBUTING.md).
+
+### External browser host
+
+MD-084 uses Linux-only peer credentials. Do not register the host on Windows. Before enabling, implement per-user restricted IPC with peer validation, explicit per-browser registration and disposable account tests. Keep this separate from the disabled-by-default integrated WebView2 path.
