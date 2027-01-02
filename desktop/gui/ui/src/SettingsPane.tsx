@@ -201,7 +201,7 @@ export function SettingsPane({
             <input type="checkbox" disabled={!bridge || bridge === "Unsupported platform"}
               checked={p.integration} onChange={() => setP({...p, integration: !p.integration})} />
           </label>
-          <p>Linux · Firefox and Chromium-family developer builds. Sent URLs, including queries, are saved in LinkGrabber. No cookies or automatic downloads.</p>
+          <p>Linux and experimental Windows · Firefox and Chromium-family developer builds. Sent URLs, including queries, are saved in LinkGrabber. No cookies or automatic downloads.</p>
           <p>Save, register the native host for your browser and load the extension as described in docs/desktop/EXTENSION.md. If disconnected, check registration and restart the extension.</p>
           <button type="button" onClick={diagnose}>Check listener</button> <output>{bridge}</output>
         </fieldset>

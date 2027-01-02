@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use maglev_native::pipe as linux;
 use maglev_native::*;
 use std::io;
 fn allowed(a: &[String]) -> bool {
@@ -26,7 +28,7 @@ fn main() {
     let response = match parse(&body) {
         Err(err) => err,
         Ok(r) => {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             {
                 linux::exchange(&body)
                     .ok()
@@ -34,7 +36,7 @@ fn main() {
                     .filter(|v| v["id"] == r.id && v["v"] == 1)
                     .unwrap_or_else(|| reply(&r.id, "disconnected"))
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", windows)))]
             {
                 reply(&r.id, "unsupported")
             }

@@ -14,7 +14,7 @@ impl Drop for Server {
 
 #[tauri::command]
 pub async fn integration_status(host: State<'_, Host>) -> Result<String, String> {
-    if !cfg!(target_os = "linux") {
+    if !cfg!(any(target_os = "linux", windows)) {
         return Ok("Unsupported platform".into());
     }
     let slot = host.session.lock().await;
@@ -27,12 +27,12 @@ pub async fn integration_status(host: State<'_, Host>) -> Result<String, String>
     }
     .into())
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub fn start(_: &tauri::AppHandle) -> Result<Server, String> {
     Err("Unsupported platform".into())
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 fn replay_lookup(
     recent: &std::collections::VecDeque<(maglev_native::Request, Value)>,
     req: &maglev_native::Request,
@@ -49,7 +49,7 @@ fn replay_lookup(
         })
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 fn cache_response(
     recent: &mut std::collections::VecDeque<(maglev_native::Request, Value)>,
     req: maglev_native::Request,
@@ -65,24 +65,45 @@ fn cache_response(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub fn start(app: &tauri::AppHandle) -> Result<Server, String> {
-    use maglev_native::{linux::address, parse, Request, MAX};
-    use std::{collections::VecDeque, io::ErrorKind, os::unix::net::UnixListener, time::Duration};
+    use maglev_native::{parse, Request, MAX};
+    use std::{collections::VecDeque, time::Duration};
+    #[cfg(target_os = "linux")]
+    use std::{io::ErrorKind, os::unix::net::UnixListener};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[cfg(target_os = "linux")]
     let bind = || -> std::io::Result<_> {
-        let l = UnixListener::bind_addr(&address()?)?;
+        let l = UnixListener::bind_addr(&maglev_native::linux::address()?)?;
         l.set_nonblocking(true)?;
         tokio::net::UnixListener::from_std(l)
     };
+    #[cfg(windows)]
+    let mut next =
+        maglev_native::pipe::listen(true).map_err(|_| "Cannot open private Maglev pipe")?;
+    #[cfg(target_os = "linux")]
     let listener = bind()
         .map_err(|_| "Cannot start browser integration. Check for another Maglev session.")?;
     let app = app.clone();
+    #[cfg(target_os = "linux")]
     let uid = maglev_native::linux::uid();
     Ok(Server(tokio::spawn(async move {
         // Serial service bounds concurrency. Retain at most 16 requests (2 MiB of input).
         let mut recent: VecDeque<(Request, Value)> = VecDeque::new();
         loop {
+            #[cfg(windows)]
+            let mut socket = {
+                let connected = next.connect().await;
+                let Ok(replacement) = maglev_native::pipe::listen(false) else {
+                    break;
+                };
+                let current = std::mem::replace(&mut next, replacement);
+                if connected.is_err() {
+                    continue;
+                }
+                current
+            };
+            #[cfg(target_os = "linux")]
             let (mut socket, _) = match listener.accept().await {
                 Ok(conn) => conn,
                 Err(e)
@@ -101,6 +122,7 @@ pub fn start(app: &tauri::AppHandle) -> Result<Server, String> {
                     break;
                 }
             };
+            #[cfg(target_os = "linux")]
             if !socket.peer_cred().is_ok_and(|peer| peer.uid() == uid) {
                 continue;
             }
@@ -137,7 +159,7 @@ pub fn start(app: &tauri::AppHandle) -> Result<Server, String> {
     })))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 async fn deliver(app: &tauri::AppHandle, r: &maglev_native::Request) -> Value {
     use maglev_native::reply;
     let h = app.state::<Host>();
