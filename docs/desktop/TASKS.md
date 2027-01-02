@@ -90,3 +90,7 @@ Use pending, active, blocked or done. Link evidence in QA.md. Separate partial r
 | MD-081 | Linux verified | `03457bc2f` + `24ed06780` + `9298204dd` + `6a8799570`: bounded request/response identity, nullable WebKit `connect_sent_request` fix, category counts, multi-select, guarded `Get Info`, bulk LinkGrabber staging, and compact `960×600` layout verified via release `browser/smoke.sh --discovery` (`DISCOVERY_SMOKE_OK`, screenshots inspected) |
 | MD-082 | Linux verified, Windows compile pending | `e8ddf478d`: opt-in native system tray (`tray.rs`, Tauri `tray-icon`, defaults OFF, safe fallback on missing status notifier, single-instance restore, decimal SI speed, `md.quit` reset on close error + `owner.lock` release); release `tray-smoke.sh` (`TRAY_SMOKE_OK`) |
 | MD-083 | Linux verified, Windows no-op pending | `01c998312`: opt-in Linux DBus notifications (`notify.rs`, zero new crates via `gtk::gio`, quiet mode, batch grouping, dedup cooldown, no startup history replay, filename-only sanitization); `notify::` + `browser::` `26/26`, release `notify-smoke.sh` (`NOTIFY_SMOKE_OK`) |
+
+MD-084 · Active · Codex on desktop-dev. Bounded native messaging and owner-only IPC. Verify frame, caller and retry handling.
+MD-085 · Planned · Shared Firefox / Chromium popup, scoped discovery and review. Test in disposable profiles.
+MD-086 · Planned · Integration preferences, clipboard feasibility and alpha readiness.

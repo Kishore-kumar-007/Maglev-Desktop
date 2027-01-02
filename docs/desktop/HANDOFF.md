@@ -1,3 +1,5 @@
+# MD-084 · Codex writing desktop-dev · Native Messaging framing, peer checks and explicit review. Test malformed input and disposable Firefox.
+
 # desktop-dev · MD-080..083 verified · writer released
 
 Resumed from Codex at `ae129d680` (`origin/desktop-dev` at `533691b5267266e47cc3e7f0bde984b864dc73d0`). No new pushes, tags, releases, or PRs performed. Windows browsing remains disabled by default; R1/R2/R2B untouched.

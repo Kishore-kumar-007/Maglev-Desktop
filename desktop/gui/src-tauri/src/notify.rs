@@ -68,7 +68,7 @@ fn clean_text(raw: &str, max_chars: usize) -> String {
         .trim()
         .to_string();
     for prefix in ["https://", "http://", "ftp://", "magnet:"] {
-        if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        if s.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix)) {
             return "download".into();
         }
     }
@@ -305,6 +305,11 @@ pub fn dispatch(_notes: Vec<Notification>) {}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unicode_prefix_is_not_a_byte_boundary() {
+        assert_eq!(clean_text("1234567大学.zip", 80), "1234567大学.zip");
+        assert_eq!(clean_text("HTTPS://private.example/a", 80), "download");
+    }
     use super::*;
 
     fn job(id: &str, name: &str, state: &str) -> JobSnapshot {
