@@ -126,6 +126,19 @@ try:
     assert msg('stage',['file:///unsafe'])['status']=='invalid'
     print('IPC_OK')
     ff=firefox()
+    samples=[]
+    for _ in range(20):
+        start=time.monotonic()
+        assert msg('status')['status']=='ok'
+        samples.append((time.monotonic()-start)*1000)
+    print('status median ms',round(sum(sorted(samples)[9:11])/2,2))
+    for n in (1,100):
+        batch=[f'https://fixture.invalid/{n}-{i}.bin' for i in range(n)]
+        start=time.monotonic()
+        assert msg('stage',batch)['added']==n
+        print('stage',n,'ms',round((time.monotonic()-start)*1000,2))
+        assert msg('stage',batch)['duplicates']==n
+    assert not list((home/'Downloads').iterdir())
     run(home/'close',window)
     assert gui.wait(timeout=12)==0
     assert msg('status')['status']=='disconnected'
