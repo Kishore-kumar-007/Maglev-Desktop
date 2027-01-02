@@ -71,6 +71,7 @@ const CMD_REVIEW_SEND: usize = 113;
 const CMD_REVIEW_DISMISS: usize = 114;
 const CMD_FOCUS_ADDR: usize = 115;
 const CMD_NEXT_TAB: usize = 116;
+const CMD_FILES: usize = 118;
 const CMD_PREV_TAB: usize = 117;
 const CMD_TAB_BASE: usize = 200; // 200..202 select tab
 const CMD_TAB_CLOSE_BASE: usize = 220; // 220..222 close tab
@@ -136,6 +137,8 @@ struct TabState {
     controller: ICoreWebView2Controller,
     webview: ICoreWebView2,
     tokens: RefCell<TabTokens>,
+    files: RefCell<super::discovery::ResourceStore>,
+    requests: RefCell<Vec<windows::core::IUnknown>>,
     provenance: RefCell<DownloadProvenance>,
     title: RefCell<String>,
     url: RefCell<String>,
@@ -211,6 +214,7 @@ struct Controls {
     btn_go: HWND,
     btn_ext: HWND,
     btn_sites: HWND,
+    btn_files: HWND,
     btn_grab: HWND,
     lbl_review: HWND,
     btn_review_send: HWND,
@@ -617,6 +621,7 @@ impl BrowserWindow {
                     (c.btn_go, scale(dpi, 36)),
                     (c.btn_ext, scale(dpi, 62)),
                     (c.btn_sites, scale(dpi, 48)),
+                    (c.btn_files, scale(dpi, 52)),
                     (c.btn_grab, scale(dpi, 84)),
                 ];
                 let mut lx = pad;
@@ -860,6 +865,8 @@ impl BrowserWindow {
             controller,
             webview,
             tokens: RefCell::new(TabTokens::default()),
+            files: RefCell::new(super::discovery::ResourceStore::new()),
+            requests: RefCell::new(Vec::new()),
             provenance: RefCell::new(DownloadProvenance::default()),
             title: RefCell::new("New tab".into()),
             url: RefCell::new(String::new()),
@@ -913,6 +920,40 @@ impl BrowserWindow {
         }
     }
 
+    // The menu pumps messages. Never hold a RefCell guard across it or trust a stale ID.
+    fn files_menu(&self) {
+        let Some(t) = self.current_tab() else { return };
+        let generation = t.files.borrow().generation();
+        let items = t.files.borrow().views(&Default::default());
+        if items.is_empty() {
+            self.set_status(&t, "No eligible matched GET responses on this page");
+            return;
+        }
+        let choice = unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return };
+            let _ = AppendMenuW(menu, MF_STRING, 1, &HSTRING::from(format!("Clear {} files", items.len())));
+            for (idx, item) in items.iter().enumerate() {
+                let label = format!("{}  {}  {}  {}", item.kind.label(), item.name.chars().take(48).collect::<String>(),
+                    super::discovery::format_size(item.size), item.host);
+                let label: String = label.chars().filter(|c| !c.is_control()).collect();
+                let _ = AppendMenuW(menu, MF_STRING, idx+2, &HSTRING::from(label.replace('&', "&&")));
+            }
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, None, self.hwnd, None);
+            let _ = DestroyMenu(menu);
+            action.0 as usize
+        };
+        if choice == 0 || !self.is_active_tab(&t) || t.files.borrow().generation()!=generation { return; }
+        if choice == 1 {
+            t.requests.borrow_mut().clear();
+            t.files.borrow_mut().reset_navigation();
+        } else if let Some(item) = items.get(choice-2) {
+            let url = t.files.borrow().resolve_url(item.id);
+            if let Some(url) = url { self.show_review_banner(&t, url); }
+        }
+    }
+
     fn handle_cmd(self: &Rc<Self>, cmd: usize) {
         match cmd {
             CMD_RETURN => focus_parent(self.parent_hwnd),
@@ -954,6 +995,7 @@ impl BrowserWindow {
                     }
                 }
             }
+            CMD_FILES => self.files_menu(),
             CMD_SITES => open_sites_dialog(self),
             CMD_GRAB => {
                 if let Some(t) = self.current_tab() {
@@ -1190,6 +1232,8 @@ fn harden_and_wire_tab(
                         t.next_nav_id.set(next);
                         next
                     };
+                    t.requests.borrow_mut().clear();
+                    t.files.borrow_mut().reset_navigation();
                     t.provenance.borrow_mut().on_navigation_starting(
                         nav_id,
                         &uri,
@@ -1242,6 +1286,16 @@ fn harden_and_wire_tab(
                 let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER;
                 let _ = args.ResourceContext(&mut ctx);
                 let is_doc_ctx = ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT;
+                // Fail closed when WebView2 returns a distinct response-side request.
+                // Never pair responses by URL alone or collect request headers.
+                if method == "GET" && uri.len() <= 8192 && t.requests.borrow().len() < 128 {
+                    if let Ok(key) = req.cast::<windows::core::IUnknown>() {
+                        let mut files = t.files.borrow_mut();
+                        let generation = files.generation();
+                        files.on_request_started(generation, key.as_raw() as u64, &uri, Some(&method));
+                        t.requests.borrow_mut().push(key);
+                    }
+                }
                 t.provenance.borrow_mut().on_request_started(
                     &uri,
                     &method,
@@ -1313,6 +1367,26 @@ fn harden_and_wire_tab(
                     }
                     Err(_) => (None, None),
                 };
+                if let Ok(key) = req.cast::<windows::core::IUnknown>() {
+                    let index = t.requests.borrow().iter().position(|k| k.as_raw()==key.as_raw());
+                    if let Some(index) = index {
+                        t.requests.borrow_mut().swap_remove(index);
+                        let header = |name: PCWSTR| {
+                            let mut p = PWSTR::null();
+                            resp.Headers().ok()?.GetHeader(name, &mut p).ok()?;
+                            Some(take_pwstr(p))
+                        };
+                        let mime = header(w!("Content-Type"));
+                        let size = header(w!("Content-Length")).and_then(|s| s.parse::<u64>().ok());
+                        let mut files = t.files.borrow_mut();
+                        let generation = files.generation();
+                        let id = key.as_raw() as u64;
+                        if method == "GET" {
+                            files.on_response(generation, id, &uri, status.max(0) as u32, mime.as_deref(), size, disp.as_deref());
+                        }
+                        files.on_request_done(id);
+                    }
+                }
                 t.provenance.borrow_mut().on_response_received(
                     &uri,
                     &method,
@@ -1686,6 +1760,7 @@ fn build_controls(win_hwnd: HWND, hinst: HINSTANCE) -> Result<Controls, String> 
         btn_go: btn("Go", CMD_GO)?,
         btn_ext: btn("External", CMD_EXT)?,
         btn_sites: btn("Sites", CMD_SITES)?,
+        btn_files: btn("Files", CMD_FILES)?,
         btn_grab: btn("LinkGrabber", CMD_GRAB)?,
         lbl_review: lbl("")?,
         btn_review_send: btn("Review in Maglev", CMD_REVIEW_SEND)?,
