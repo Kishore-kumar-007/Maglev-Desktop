@@ -282,10 +282,25 @@ export function TorrentDialog({
     [available, space] = useState<number | null>(null);
   const files = preview?.meta.files || [];
   const selected = torrentSelection(files, ids);
+  const mounted = useRef(false);
   useEffect(() => {
     ref.current?.showModal();
     if (initial === null) void inspect();
   }, []);
+  useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    if (initial === null || busy) return;
+    if (preview) void call("discard");
+    link(initial);
+    set(undefined);
+    select([]);
+    rename("");
+    auto(false);
+    error("");
+  }, [initial]);
   useEffect(() => {
     let live = true;
     call<number | null>("free", { parent }).then((x) => {

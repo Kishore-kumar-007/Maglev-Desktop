@@ -8,6 +8,8 @@ digest = hashlib.sha256(base64.b64decode(key)).hexdigest()[:32]
 assert ''.join(chr(97+int(c,16)) for c in digest) == 'dokdagpkpajnflfdblodkflikgcbcoai'
 for name in ('firefox','chromium'):
     out = root/'dist'/name
+    if out.exists():
+        shutil.rmtree(out)
     out.mkdir(parents=True,exist_ok=True)
     for src in (root/'src').iterdir():
         if src.suffix in ('.js','.css','.html'):

@@ -518,7 +518,7 @@ async fn apply(action: Action, app: tauri::AppHandle, host: State<'_, Host>) -> 
     match action {
         Action::Preferences { prefs } => {
             prefs.validate()?;
-            let server = if prefs.integration && s.bridge.is_none() {
+            let server = if prefs.integration && !s.bridge.as_ref().is_some_and(|b| b.is_alive()) {
                 Some(bridge::start(&app)?)
             } else { None };
             let old = settings.prefs.tray.clone();

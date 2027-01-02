@@ -16,6 +16,18 @@ pub struct Request {
     pub links: Vec<String>,
 }
 
+fn is_magnet(s: &str) -> bool {
+    s.get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("magnet:"))
+}
+
+fn is_valid_btih(h: &str) -> bool {
+    (h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        || (h.len() == 32
+            && h.bytes()
+                .all(|b| b.is_ascii_alphabetic() || (b'2'..=b'7').contains(&b)))
+}
+
 pub fn valid_link(s: &str) -> bool {
     if s.len() > 8192
         || s.contains('\\')
@@ -30,16 +42,29 @@ pub fn valid_link(s: &str) -> bool {
     let Ok(u) = url::Url::parse(s) else {
         return false;
     };
-    if s.starts_with("magnet:?") {
-        return u.query_pairs().any(|(k, v)| {
-            k == "xt"
-                && v.strip_prefix("urn:btih:").is_some_and(|h| {
-                    (h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-                        || (h.len() == 32
-                            && h.bytes()
-                                .all(|b| b.is_ascii_alphabetic() || (b'2'..=b'7').contains(&b)))
-                })
-        });
+    if is_magnet(s) {
+        if !s
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("magnet:?"))
+        {
+            return false;
+        }
+        let mut has_valid_btih = false;
+        for (k, v) in u.query_pairs() {
+            if k.eq_ignore_ascii_case("xt") {
+                if let Some(h) = v
+                    .get(..9)
+                    .filter(|p| p.eq_ignore_ascii_case("urn:btih:"))
+                    .and_then(|_| v.get(9..))
+                {
+                    if !is_valid_btih(h) {
+                        return false;
+                    }
+                    has_valid_btih = true;
+                }
+            }
+        }
+        return has_valid_btih;
     }
     matches!(u.scheme(), "http" | "https")
         && s.get(u.scheme().len()..)
@@ -69,13 +94,9 @@ pub fn parse(bytes: &[u8]) -> Result<Request, Value> {
         "status" | "focus" | "open" => r.links.is_empty(),
         "stage" => {
             (1..=100).contains(&r.links.len())
-                && r.links
-                    .iter()
-                    .all(|s| valid_link(s) && !s.starts_with("magnet:"))
+                && r.links.iter().all(|s| valid_link(s) && !is_magnet(s))
         }
-        "magnet" => {
-            r.links.len() == 1 && r.links[0].starts_with("magnet:") && valid_link(&r.links[0])
-        }
+        "magnet" => r.links.len() == 1 && is_magnet(&r.links[0]) && valid_link(&r.links[0]),
         _ => false,
     };
     if !ok {
@@ -173,6 +194,33 @@ mod tests {
         ] {
             req["links"] = json!([u]);
             assert!(parse(req.to_string().as_bytes()).is_err());
+        }
+    }
+    #[test]
+    fn magnet_case_and_mixed_xt() {
+        let hex = "0123456789abcdef0123456789abcdef01234567";
+        let b32 = "AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH";
+        for ok in [
+            format!("magnet:?xt=urn:btih:{hex}"),
+            format!("MAGNET:?XT=URN:BTIH:{hex}"),
+            format!("Magnet:?xt=Urn:Btih:{b32}"),
+            format!("magnet:?xt=urn:btih:{hex}&xt=urn:btmh:1220deadbeef"),
+        ] {
+            assert!(valid_link(&ok), "expected valid: {ok}");
+            let mag = json!({"id":"m1","v":1,"op":"magnet","links":[ok]});
+            assert!(parse(mag.to_string().as_bytes()).is_ok());
+            let stage = json!({"id":"s1","v":1,"op":"stage","links":[ok]});
+            assert!(parse(stage.to_string().as_bytes()).is_err());
+        }
+        for bad in [
+            format!("magnet:?xt=urn:btih:bad&xt=urn:btih:{hex}"),
+            format!("magnet:?xt=urn:btih:{hex}&xt=urn:btih:bad"),
+            format!("MAGNET:?xt=URN:BTIH:nothex&xt=urn:btih:{hex}"),
+            format!("MAGNET:xt=urn:btih:{hex}"),
+        ] {
+            assert!(!valid_link(&bad), "expected invalid: {bad}");
+            let mag = json!({"id":"m2","v":1,"op":"magnet","links":[bad]});
+            assert!(parse(mag.to_string().as_bytes()).is_err());
         }
     }
 }

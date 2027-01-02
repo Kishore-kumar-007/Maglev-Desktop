@@ -2,8 +2,27 @@
 const el=id=>document.getElementById(id);
 let tab,items=[],shown=[],enabled=false,connected=false,busy=false;
 const selected=new Set();
+function urlOrigin(raw) {
+  if (typeof raw!=='string') return '';
+  try {
+    const u=new URL(raw);
+    return u.protocol==='http:'||u.protocol==='https:'?u.origin:'';
+  } catch {return '';}
+}
 function ignored(host) {
-  return el('exclude').value.toLowerCase().split(/\s+/).some(x=>x && (host===x || host.endsWith('.'+x)));
+  const h=(host||'').toLowerCase();
+  return el('exclude').value.toLowerCase().split(/\s+/).some(x=>x && (h===x || h.endsWith('.'+x)));
+}
+function clearResults(message) {
+  items=[];
+  shown=[];
+  selected.clear();
+  el('rows').replaceChildren();
+  el('kind').replaceChildren();
+  el('search').value='';
+  document.querySelector('main').hidden=true;
+  el('result').textContent=message;
+  summary();
 }
 function render() {
   const q=el('search').value.trim().toLowerCase();
@@ -27,27 +46,60 @@ function summary(){
   el('send').textContent=magnet?'Review magnet':'Send to LinkGrabber';
   el('send').disabled=!enabled||!connected||busy||!selected.size||(magnet&&selected.size!==1);
 }
-async function collect(scan,explicit=[]) {
+async function currentTab() {
+  if (tab?.id!=null) {
+    const fresh=await api.tabs.get(tab.id).catch(()=>undefined);
+    if (fresh) tab=fresh;
+  } else {
+    const [fresh]=await api.tabs.query({currentWindow:true,active:true}).catch(()=>[]);
+    if (fresh) tab=fresh;
+  }
+  return tab;
+}
+async function collect(scan,explicit=[],fallbackUrl='') {
   try {
-    if(!enabled||!tab||tab.incognito||!/^https?:\/\//.test(tab.url)||ignored(new URL(tab.url).hostname))
+    const pageUrl=(typeof tab?.url==='string'&&tab.url)?tab.url:(!scan?fallbackUrl:'');
+    if(!enabled||!tab||tab.incognito||!/^https?:\/\//.test(pageUrl)||ignored(new URL(pageUrl).hostname))
       throw Error();
-    const urls=scan?(await api.scripting.executeScript({target:{tabId:tab.id},func:()=>{
-      const out=[];let bytes=0,n=0;
+    const urls=scan?(await api.scripting.executeScript({target:{tabId:tab.id},args:[Maglev.extensions],func:(exts)=>{
+      const out=[],seen=new Set(),enc=new TextEncoder();
+      let bytes=0,n=0;
       const walker=document.createTreeWalker(document,NodeFilter.SHOW_ELEMENT);
       while(walker.nextNode() && ++n<=25000 && out.length<500){
         const e=walker.currentNode;
         if(!e.matches('a[href],img[src],audio[src],video[src],source[src]'))continue;
-        const url=e.href||e.currentSrc||e.src;
-        if(typeof url==='string'&&url.length<=8192&&(bytes+=url.length)<=128000)out.push(url);
+        const raw=e.href||e.currentSrc||e.src;
+        if(typeof raw!=='string'||!raw||raw.length>8192||/[\s\\\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(raw))continue;
+        let u;
+        try {u=new URL(raw);} catch {continue;}
+        let key=raw;
+        if(u.protocol==='magnet:'){
+          const xts=u.searchParams.getAll('xt');
+          const btih=xts.filter(x=>/^urn:btih:/i.test(x));
+          if(!btih.length||!btih.every(x=>/^urn:btih:([a-f0-9]{40}|[a-z2-7]{32})$/i.test(x)))continue;
+        } else if(u.protocol==='http:'||u.protocol==='https:'){
+          if(u.username||u.password||raw.includes('#'))continue;
+          const leaf=u.pathname.split('/').pop();
+          const dot=leaf.lastIndexOf('.');
+          const ext=dot>0&&dot<leaf.length-1?leaf.slice(dot+1).toLowerCase():'';
+          if(!exts.includes(ext))continue;
+          key=u.href;
+        } else continue;
+        if(seen.has(key))continue;
+        const len=enc.encode(raw).length;
+        if(len>8192||bytes+len>128000)continue;
+        seen.add(key);
+        bytes+=len;
+        out.push(raw);
       }
       return out;
     }}))[0].result:explicit;
-    const skip=el('extensions').value.toLowerCase().split(/\s+/).filter(Boolean);
+    const skip=Maglev.parseExtensions(el('extensions').value);
     const seen=new Set();
     items=[];
     for(const url of urls){
       const x=Maglev.classify(url,!scan);
-      if(!x||seen.has(x.url)||ignored(x.host)||skip.includes(x.ext))continue;
+      if(!x||seen.has(x.url)||ignored(x.host)||(x.ext&&skip.includes(x.ext)))continue;
       seen.add(x.url);items.push(x);
       if(items.length===100)break;
     }
@@ -60,7 +112,7 @@ async function collect(scan,explicit=[]) {
     document.querySelector('main').hidden=false;
     el('result').textContent=items.length?'':'No eligible links found.';
     render();
-  } catch {el('result').textContent='Page unavailable, restricted or excluded.';}
+  } catch {clearResults('Page unavailable, restricted or excluded.');}
 }
 async function connect(){
   connected=false;
@@ -71,23 +123,46 @@ async function connect(){
   } else {el('status').textContent=status;el('stats').textContent='';}
   el('focus').disabled=!connected;el('scan').disabled=el('current').disabled=!enabled;summary();
 }
+async function takePending(hashId) {
+  const all=await api.storage.session.get(null);
+  const now=Date.now();
+  const toRemove=[];
+  let match;
+  for(const [k,v] of Object.entries(all)){
+    if(k==='pending'){toRemove.push(k);continue;}
+    if(!k.startsWith('pending:'))continue;
+    const expired=!v||typeof v.at!=='number'||now-v.at>60000;
+    if(hashId && k==='pending:'+hashId){
+      toRemove.push(k);
+      if(!expired && v.id===hashId) match=v;
+    } else if(expired){
+      toRemove.push(k);
+    }
+  }
+  if(toRemove.length) await api.storage.session.remove(toRemove);
+  return match;
+}
 el('send').onclick=async()=>{
   if(el('send').disabled)return;
   busy=true;summary();
-  const links=[...selected].map(x=>x.url);
-  const r=await Maglev.send(links[0].startsWith('magnet:')?'magnet':'stage',links);
-  el('result').textContent=typeof r==='string'?r:r.added+' staged · '+r.duplicates+' duplicates · '+r.rejected+' rejected';
-  busy=false;summary();
+  try {
+    const chosen=[...selected];
+    const op=chosen[0].kind==='Magnet'?'magnet':'stage';
+    const r=await Maglev.send(op,chosen.map(x=>x.url));
+    el('result').textContent=typeof r==='string'?r:r.added+' staged · '+r.duplicates+' duplicates · '+r.rejected+' rejected';
+  } finally {
+    busy=false;summary();
+  }
 };
 el('focus').onclick=async()=>{const r=await Maglev.send('focus');if(typeof r==='string')el('result').textContent=r;};
-el('current').onclick=()=>collect(false,[tab?.url]);
-el('scan').onclick=()=>collect(true);
+el('current').onclick=async()=>{await currentTab();await collect(false,tab?.url?[tab.url]:[]);};
+el('scan').onclick=async()=>{await currentTab();await collect(true);};
 el('all').onclick=()=>{shown.forEach(x=>selected.add(x));render()};
 el('none').onclick=()=>{selected.clear();render()};
 el('search').oninput=el('kind').onchange=render;
 for(const id of ['enabled','exclude','extensions'])el(id).onchange=async()=>{
   enabled=el('enabled').checked;
-  selected.clear();document.querySelector('main').hidden=true;
+  clearResults('');
   await api.storage.local.set({disabled:!enabled,exclude:el('exclude').value,extensions:el('extensions').value});
   await connect();
 };
@@ -97,10 +172,21 @@ for(const id of ['enabled','exclude','extensions'])el(id).onchange=async()=>{
  el('exclude').value=prefs.exclude||'';el('extensions').value=prefs.extensions||'';
  await connect();
  if(location.hash){
-   const {pending}=await api.storage.session.get('pending');
-   if(!pending||pending.id!==location.hash.slice(1)||Date.now()-pending.at>60000)return;
-   await api.storage.session.remove('pending');
-   tab=await api.tabs.get(pending.tab);
-   await collect(!pending.urls.length,pending.urls);
- }else [tab]=await api.tabs.query({currentWindow:true,active:true});
-})().catch(()=>el('result').textContent='Reopen the extension on a regular web page.');
+   const pending=await takePending(location.hash.slice(1));
+   if(!pending){clearResults('This review request expired or was already used.');return;}
+   tab=await api.tabs.get(pending.tab).catch(()=>undefined);
+   if(tab?.incognito){clearResults('Page unavailable, restricted or excluded.');return;}
+   const clickUrl=typeof pending.pageUrl==='string'?pending.pageUrl:'';
+   const clickOrigin=urlOrigin(clickUrl)||(typeof pending.origin==='string'?pending.origin:'');
+   const liveReadable=typeof tab?.url==='string'&&tab.url.length>0;
+   if(liveReadable&&(!clickOrigin||urlOrigin(tab.url)!==clickOrigin)){
+     clearResults('Page changed since menu click. Reopen from the page.');
+     return;
+   }
+   const isScan=typeof pending.scan==='boolean'?pending.scan:!pending.urls?.length;
+   await collect(isScan,pending.urls||[],clickUrl);
+ }else {
+   await takePending('');
+   [tab]=await api.tabs.query({currentWindow:true,active:true});
+ }
+})().catch(()=>clearResults('Reopen the extension on a regular web page.'));

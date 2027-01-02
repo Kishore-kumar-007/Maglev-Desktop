@@ -68,7 +68,9 @@ fn clean_text(raw: &str, max_chars: usize) -> String {
         .trim()
         .to_string();
     for prefix in ["https://", "http://", "ftp://", "magnet:"] {
-        if s.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix)) {
+        if s.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        {
             return "download".into();
         }
     }
