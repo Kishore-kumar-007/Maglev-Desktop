@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Maglev Desktop</title>
+<link rel="stylesheet" href="popup.css">
+<header><img src="apex.png" width="24" height="24" alt=""><strong>Maglev Desktop</strong><button id="focus">Show desktop</button></header>
+<section><output id="status" role="status">Checking connection…</output><div id="stats"></div></section>
+<div class="bar"><button id="current">Review this link</button><button id="scan">Find files on page</button></div>
+<main hidden>
+<div class="bar"><input type="search" id="search" placeholder="Filename or host" aria-label="Filter by filename or host"><select id="kind" aria-label="Category"></select></div>
+<div class="bar"><button id="all">Select shown</button><button id="none">Clear</button><span id="count"></span></div>
+<div id="rows"></div>
+<p>Selected URLs, including queries, will be saved for review. Use Recheck in LinkGrabber before downloading. Review magnets individually.</p>
+<button id="send" disabled>Send to LinkGrabber</button>
+</main>
+<output id="result" role="status"></output>
+<details><summary>Settings</summary>
+<label><input type="checkbox" id="enabled"> Enable integration</label>
+<label>Exclude sites (one hostname per line)<textarea rows="2" id="exclude"></textarea></label>
+<label>Ignore file extensions (space separated)<input id="extensions"></label>
+<p>Manual review only. Browser downloads remain unchanged. File sizes are unknown until checked.</p>
+</details>
+<script src="shared.js"></script><script src="popup.js"></script></html>
