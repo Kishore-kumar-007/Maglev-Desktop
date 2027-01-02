@@ -1,3 +1,14 @@
+# desktop-dev · MD-084..086 Linux verified · writer released
+
+Completed local MD-084..086 audit, fixes (`323a8677d`), release builds/smokes, and live disposable Firefox `162.0.1` + Brave Origin Nightly (`Chrome/160.0.8195.60`, MV3) verification. Docs receipt commit immediately follows `323a8677d`. No pushes, tags, releases, or CI triggered; Windows browsing remains disabled by default; `v0.5.0-alpha` stays **Blocked**.
+
+- **Checkpoints:** Pre-fix `checkpoint-dda91cffb` verified (`84M`, `54,652` objects, `test-backup.py` `1/1`). Verify the new `checkpoint-<doc-short-sha>` created after this receipt commit via `maglev.backupDir`.
+- **Verified at `323a8677d`:** Audit `0 Crit · 0 High · 7 Med · 7 Low · 5 Info` (Mediums fixed & reviewed clean); `shared.test.cjs` `8/8`, `test_register.py` `5/5`, `native-host` `3` + `1`, GUI `bridge:: notify:: browser::` `29/29`, `model.test.mjs` `13/13`, `tsc && vite build`; release `maglev-native` `920,064` B (`0` warnings) & `maglev-desktop` `44,334,488` B (`0` new warnings); 8/8 release smokes + 3/3 targeted re-run; idle PSS `250.2 MB` disabled vs `254.2 MB` enabled (`+4.0 MB`); `3.25 ms` 100-link release `stage`; Firefox `162.0.1` (`6/6`) and Brave Origin Nightly MV3 (all checks) passed with zero peer discovery on magnet review and clean socket/lock exit. See `QA.md`, `EXTENSION.md`, `BUGS.md`.
+- **Open defects:** `D-004`, `D-005` (`250.2–254.2 MB` idle release PSS), `D-006`, `D-008`, `D-009` remain open; `D-010` stays hosted verified. Automatic download interception and clipboard monitoring stay OFF / deferred post-alpha.
+- **Next action:** Check `git log -2` and `maglev.backupDir` for `checkpoint-<doc-short-sha>`. When authorized for the next push, qualify `e8ddf478d` (`tray-icon`), `01c998312` (`notify.rs`), and `323a8677d` (`native-host`/bridge) on hosted CI, or work through `V0.5-READINESS.md` packaging/licensing items; physical Windows 10 R2B and Windows native-messaging transport remain pending.
+
+## Prior receipt
+
 # desktop-dev · MD-084..086 · writer released
 
 Linux external browser review through a67901ecf (verified checkpoint-a67901ecf) and batch regression 60db83d18. See EXTENSION.md and QA.md. Local only, tracking ref 533691b52. Screenshots outside checkout in ../desktop-package/md085-firefox relative to repository root.

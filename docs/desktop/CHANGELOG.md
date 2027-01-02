@@ -1,5 +1,10 @@
 # Desktop changelog
 
+## Local development · MD-084..086 hardening & live browser verification (`323a8677d`)
+
+- **Audit & fixes (`323a8677d`):** Resolved all 7 Medium findings from the MD-084..086 review (`0 Crit · 0 High · 7 Med · 7 Low · 5 Info`): `bridge.rs` caches `magnet` (`"review_requested"`) and `stage` (`"ok"`) for replay/conflict detection, retries transient `accept()` errors, returns `"disconnected"` while closing, and guards response frame size; `main.rs` restarts a dead listener via `Server::is_alive()`; `native-host/src/lib.rs` and `shared.js` align ASCII case-insensitive `MAGNET:?`/`URN:BTIH:` and multi-`xt` validation; `TorrentDialog.tsx` updates its input and drops prior previews when a second magnet arrives while idle-open; `background.js`/`popup.js`/`shared.js` switch to per-nonce `pending:<id>` keys with click-time `pageUrl`/`origin` capture, 60s expiry sweep, stale-result clearing, non-mutating UTF-8 byte-budget checks, and extensionless-path fixes; `register.py` adds `brave-origin`/`brave-origin-nightly`, honors absolute `XDG_CONFIG_HOME`, checks `st_uid == os.getuid()`, and handles unreadable manifests cleanly (`test_register.py` `5/5`, `shared.test.cjs` `8/8`, `build.py` prunes `dist/`); `notify.rs` formatted with `rustfmt`.
+- **Live Linux release verification:** Passed release builds (`maglev-native` `920,064` B, `maglev-desktop` `44,334,488` B), 8/8 release smokes + 3/3 targeted re-run, idle memory `250.2 MB` disabled vs `254.2 MB` enabled (`+4.0 MB` PSS), `3.25 ms` 100-link release `stage`, Firefox `162.0.1` (`6/6`), and Brave Origin Nightly MV3 (`Chrome/160.0.8195.60`, all checks). Automatic download interception and clipboard monitoring remain OFF / deferred post-alpha.
+
 ## Local development · MD-080..083
 
 - **MD-080 (D-010 hosted verified):** `533691b52` passed both `Desktop Rust` (`53172575562`: Linux `1,275/1,275` core, `1,336/1,336` `desktop-cli`; Windows Server 2025 MSVC `1,260/1,260` core, `1,320/1,320` `desktop-cli`) and `Desktop GUI` (`53172575415`: both platforms + WebView2 probe passed, all 5 `SHA256SUMS` manifests verified). Closed `D-010` as hosted verified.
